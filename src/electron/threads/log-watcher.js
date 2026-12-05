@@ -1,6 +1,7 @@
 // TODO: This can be accomplished using web workers.  Buckle up and do it.
 const { ipcRenderer } = require( 'electron' );
 const fs = require( 'fs' );
+const crypto = require( 'crypto' );
 const { Trigger, TriggerAction, ActionTypes, TriggerConditionTypes, OperatorTypes, CharacterClassLevel, TriggerSubAction, TriggerFolder, TriggerCondition, CapturePhrase, Phrase, TriggerParseHistoryModel, getActionLabel, LogTypes, ErrorMessages } = require( '../data/models/trigger' );
 const { QuickShareAuthorListTypes, SimulationProgress, NConditionalModel, VConditionalOperationModel, SConditionalModel, LConditionalOperationModel, SConditionalOperationModel } = require( '../data/models/common' );
 const { PhraseParse, LogTrigger, LogList } = require( './log.model' );
@@ -738,6 +739,7 @@ function LogWatcher(character, logPosition) {
     } );
 
     ipcRenderer.on( 'tick', function ( event, data ) {
+        const previousTriggers = triggers;
         triggers = data.triggers;
         triggerFolders = data.folders;
         enableFct = data.enableFct;
@@ -770,6 +772,8 @@ function LogWatcher(character, logPosition) {
                 } );
             }
         }
+
+        carryTriggerState( previousTriggers, triggers );
 
         const perfStart = perf.enabled ? perf.now() : 0;
         applyFolderConditions( triggerFolders );
@@ -1080,9 +1084,49 @@ function compilePlayerPattern( patternSource, patternFlags, owningTrigger ) {
 
 
 /**
- * Initializes all counter trigger actions.
+ * Carries the runtime state (open sequences and cooldowns) of each trigger over to its replacement
+ * from a tick, so a settings change such as a volume slider does not wipe it.  State is kept only
+ * when the trigger's definition and its per-character disabled flag are unchanged; an edited or
+ * toggled trigger starts fresh and a deleted one is dropped.
+ *
+ * @param {LogTrigger[]} previous The triggers of the previous tick.
+ * @param {LogTrigger[]} next The triggers of the current tick.
+ */
+function carryTriggerState( previous, next ) {
+    const previousById = new Map();
+    previous?.forEach( trigger => {
+        if ( trigger._signature !== undefined ) {
+            previousById.set( trigger.triggerId, trigger );
+        }
+    } );
+
+    next?.forEach( trigger => {
+        const definition = JSON.stringify( trigger, ( key, value ) => key.startsWith( '_' ) ? undefined : value );
+        trigger._signature = crypto.createHash( 'sha1' ).update( definition ).update( trigger._profileDisabled === true ? 'disabled' : 'enabled' ).digest( 'hex' );
+        const old = previousById.get( trigger.triggerId );
+        if ( old?._signature === trigger._signature ) {
+            trigger._sequentialMatchs = old._sequentialMatchs;
+            trigger._onCooldown = old._onCooldown;
+            trigger._cooldownStart = old._cooldownStart;
+        }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Initializes all counter trigger actions.  A counter keeps its value across ticks while its reset
+ * settings are unchanged, so a tick that only changes volume does not zero it.
  */
 function initCounters() {
+    const previousCounters = counters;
     counters = {};
     triggers?.forEach( trigger => {
         if ( ( isDev || !trigger.onlyExecuteInDev ) && trigger.capturePhrases?.length > 0 ) {
@@ -1092,10 +1136,14 @@ function initCounters() {
                     let renderedPhrases = resetsOnPhrases ? renderPhrases( action.resetCounterPhrases ) : [];
                     /** @type {RegExp[]} */
                     let renderedPhraseRegExps = [];
+                    const definition = JSON.stringify( [ action.duration, action.resetCounterPhrases ] );
+                    const previous = previousCounters[ action.displayText ];
+                    const keepValue = previous?._definition === definition;
                     counters[ action.displayText ] = {
-                        value: 0,
-                        lastUpdate: new Date(),
+                        value: keepValue ? previous.value : 0,
+                        lastUpdate: keepValue ? previous.lastUpdate : new Date(),
                         resetDelay: action.duration,
+                        _definition: definition,
                         _parse: logEntry => {
                             if ( resetsOnPhrases ) {
                                 let matched = false;
@@ -1498,7 +1546,7 @@ function generateTriggerFns() {
                 let _phraseParsers = [];
     
                 /** @type {{groups: Record<string, string>, hasGroups: boolean, captureIndex: number, time: number, logValue: string}[]} */
-                let _sequentialMatchs = [];
+                const _sequentialMatchs = trigger._sequentialMatchs ?? ( trigger._sequentialMatchs = [] );
     
                 /** @type {Record<string, string>} */
                 let _renderedPhrases = {};
@@ -1889,7 +1937,7 @@ function generateTriggerFns() {
                 }
     
                 // Grab condition values and store them
-                trigger.conditions.forEach( condition => {
+                trigger.conditions?.forEach( condition => {
                     const values = parseConditionValues( condition.variableValue );
                     if ( values ) {
                         usedConditionValues[ condition.variableName ] = usedConditionValues[ condition.variableName ] ? usedConditionValues[ condition.variableName ] : [];
@@ -2093,7 +2141,7 @@ function generateTriggerFns() {
             }
 
         } catch ( error ) {
-            logHistoryMgr.logError( error, raw, simulating, padTime, ErrorMessages.triggerGeneration(), trigger );
+            logHistoryMgr.logError( error, null, false, null, ErrorMessages.triggerGeneration(), trigger );
         }
 
     } );
@@ -2350,7 +2398,7 @@ function parseLogEntries( raw, simulating, padTime ) {
                         // duration is greater than the reset delay specified by the 
                         // user.
                         let timeSinceLastUpdate = Math.abs( ( new Date() ) - counters[ key ].lastUpdate ) / 1000;
-                        if ( timeSinceLastUpdate >= counters[ key ].resetDelay ) {
+                        if ( counters[ key ].resetDelay > 0 && timeSinceLastUpdate >= counters[ key ].resetDelay ) {
                             counters[ key ].value = 0;
                             counterChanged( key );
                             // If the timer is reset, no need to check the reset 
@@ -2422,7 +2470,7 @@ function parseLogEntries( raw, simulating, padTime ) {
                 perfPrefilterCandidates++;
             }
 
-            if ( !!trigger.enabled && !trigger._profileDisabled ) {
+            if ( !!trigger.enabled && !trigger._profileDisabled && typeof trigger._parse === 'function' ) {
                 const perfStart = perfTriggers ? perf.now() : 0;
                 trigger._parse( log, ( res, deltaTime ) => {
 
@@ -4828,9 +4876,11 @@ async function backfind() {
     }
 
     await fileMonitor.backfind( lines => {
-        if ( lines?.length > 1 ) {
-            for ( let i = lines.length - 1; i > 0; i-- ) {
-                
+        // Emitted lines are all complete (the monitor holds back the partial one),
+        // so index 0 is searched too. Skipping it lost one line per chunk.
+        if ( lines?.length > 0 ) {
+            for ( let i = lines.length - 1; i >= 0; i-- ) {
+
                 if ( !valuesMissing() )
                     // If all values are found, stop looking.
                     return false;
@@ -4841,6 +4891,10 @@ async function backfind() {
                 if ( log ) {
                     try {
                         _triggers.forEach( trigger => {
+                            if ( typeof trigger._parse !== 'function' ) {
+                                return;
+                            }
+
                             trigger._parse( log, res => {
                                 trigger.actions.forEach( action => {
                                     if ( action.phrases?.indexOf( res.phraseId ) > -1 && action.actionType === ActionTypes.StoreVariable ) {
