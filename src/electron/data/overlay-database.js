@@ -994,9 +994,21 @@ class OverlayDatabaseStore extends Store {
             this.storeDataFile( this.#data );
         }
 
+        // An overlay that already exists here under the same id needs no prompt, e.g. when the
+        // packaged overlays were exported from this profile.
+        packageOverlays?.forEach( packageOverlay => {
+            const isUnmapped = overlayMap[ packageOverlay.overlayId ] === null || overlayMap[ packageOverlay.overlayId ] === undefined;
+            if ( isUnmapped && this.find( packageOverlay.overlayId ) ) {
+                overlayMap[ packageOverlay.overlayId ] = packageOverlay.overlayId;
+            }
+        } );
+
         let missingOverlays = packageOverlays?.filter( f => overlayMap[ f.overlayId ] == null ) ?? [];
         let myDisplaySize = screen.getPrimaryDisplay().size;
-        let sizeRatio = { heightRatio: myDisplaySize.height / packagePrimaryDisplaySize?.height ?? 1, widthRatio: myDisplaySize.width / packagePrimaryDisplaySize?.width ?? 1 };
+        const sizeRatio = {
+            heightRatio: packagePrimaryDisplaySize ? myDisplaySize.height / packagePrimaryDisplaySize.height : 1,
+            widthRatio: packagePrimaryDisplaySize ? myDisplaySize.width / packagePrimaryDisplaySize.width : 1,
+        };
         
         let installOverlay =
             /**
@@ -1028,8 +1040,8 @@ class OverlayDatabaseStore extends Store {
                             // Center the new overlay.
                             missingOverlays[ i ].windowWidth = missingOverlays[ i ].windowWidth * sizeRatio.widthRatio;
                             missingOverlays[ i ].windowHeight = missingOverlays[ i ].windowHeight * sizeRatio.heightRatio;
-                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].x / 2 );
-                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].y / 2 );
+                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].windowWidth / 2 );
+                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].windowHeight / 2 );
 
                         } else {
                             // Position relative to source display.

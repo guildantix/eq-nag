@@ -108,6 +108,24 @@ export enum QuickShareAuthorListTypes {
 
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * Maps each action type to the overlay type its primary overlay picker lists,
+ * or '' when the action has no overlay.
+ * Find Missing Overlays and the overlay reassignment dialog read this map, so
+ * every action type needs a key: a missing key returns undefined, not '', and
+ * wrongly counts the action as an overlay user.
+ * List is '' because it has no overlay picker: it renders in its own window
+ * at a static position.
+ */
 export const actionOverlayMap: Record<number, 'Log' | 'Alert' | 'Timer' | 'FCT' | 'Chart' | ''> = {
     0: 'Alert',
     1: '',
@@ -122,6 +140,10 @@ export const actionOverlayMap: Record<number, 'Log' | 'Alert' | 'Timer' | 'FCT' 
     10: 'Timer',
     11: '',
     12: '',
+    13: '',
+    14: 'Timer',
+    15: '',
+    16: '',
 };
 
 export function ActionTypeLabels(actionType: ActionTypes): string {

@@ -3148,7 +3148,7 @@ function renderFct2( model ) {
 
         let fctOverlay = overlayInstances[ renderGroup.overlayId ];
         if ( !fctOverlay ) {
-            logError( { errorMessage: '[Error:Undefined:Overlay] (renderFct2) fctOverlay is undefined!' }, 'fct', overlayId, model );
+            logError( { errorMessage: '[Error:Undefined:Overlay] (renderFct2) fctOverlay is undefined!' }, 'fct', renderGroup.overlayId, model );
             return;
         }
         fctOverlay.overlayFctComponents.push( model );
