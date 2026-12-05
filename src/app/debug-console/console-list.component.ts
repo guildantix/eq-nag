@@ -298,9 +298,12 @@ export class ConsoleListComponent implements OnInit, OnChanges {
 
     
     /**
-     * Clears all trigger history.
+     * Clears all lines in the console, including the system messages and errors, so the list is
+     * empty afterwards. Running progress bars stay, since their operation is still going.
      */
     public clear() {
+        this.consoleMessages = [];
+        this.ipcService.clearConsoleData();
         this.histories = { successful: [], exceptions: [] };
         this.triggerHistories = { successful: [], failed: [] };
         this.triggerId = null;

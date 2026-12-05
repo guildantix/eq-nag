@@ -1,7 +1,7 @@
 import { Injectable, NgZone } from '@angular/core';
 import * as Electron from 'electron';
 import { UpdateInfo } from 'electron-updater';
-import { Observable, Observer, Subject } from 'rxjs';
+import { Observable, Observer, ReplaySubject, Subject } from 'rxjs';
 import { map, catchError } from 'rxjs/operators';
 import { DataTickModel, DkpEntryModel, TriggerModel, OverlayWindowModel, ActionTypes, FocusEffectSettings, CharacterModel, BasicError, TriggerFolder, FileModel, Tag, AuthorModel, PackageFileModel, TriggerPackageMetaModel, TriggerPackageVersion, FctStylesModel, OverlayBoundsChangedEventArgs, DialogEventArgs, QuickShareMetaModel, LogFileLocation, IpcMessage, DeathRecapPreferences, QuickShareAuthorListTypes, Progress, QuitFailureData, DuplicateTriggerAction, ScrapedSpell, ScrapedClickEffect, TriggerParseHistoryModel, SimulationProgress, FctCombatGroup, CombatTypes, StylePropertiesModel, CombatAnimations, TriggersProfileModel, ConsoleMessageModel, LogTypes, ServerCombatModel, ProgressModel, ServerConsoleMessage, ChatRoomLinkReceivedEventArgs, RenderTokenModel, TokenChangeModel, ShareInstallResult, SanitizedQuickShare, PushRecapPreferences, ShareFilePayload, ShareFileReadResult, ShareFileSaveResult, PushRecapSummary, PushScanProgress, PushScanStatus, PushTabView, PushScanPickedFile } from './core.model';
 import { GinaConfiguration, GinaTriggerGroups } from './gina.model';
@@ -77,8 +77,7 @@ export class IpcService {
     private _onCombatGroupMigrationRequestObservers: Observer<boolean>[] = [];
     private _settingsObservableCache: Record<string, Observable<any>> = {};
     private _settingsCacheObservers: Record<string, Observer<any>[]> = {};
-    private _watchedSettings: string[] = [];
-    private _settingsWatchObservers: Record<string, Observer<any>[]> = {};
+    private _settingsWatchSubjects: Record<string, ReplaySubject<any>> = {};
     private _onChatRoomDisconnected: Observer<string>[] = [];
     private _onChatRoomConnected: Observer<string>[] = [];
     private _onChatRoomServerLog: Observer<ServerConsoleMessage>[] = [];
@@ -927,6 +926,26 @@ export class IpcService {
         window.api.ipc.send( 'app:clear-log-history', null );
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Empties the console lines cached here. The console list is destroyed when hidden and reloads
+     * from this cache, so without this the cleared lines come back when it is opened again.
+     * Progress bars stay, because they belong to operations that are still running.
+     */
+    public clearConsoleData(): void {
+        this._successfulParses = [];
+        this._failedParses = [];
+        this._consoleMessages = [];
+    }
+
     public mainWindowLoaded(): void {
         window.api.ipc.send( 'app:main-window-loaded', null );
     }
@@ -1084,31 +1103,26 @@ export class IpcService {
      * @param key The setting key.
      */
     public watchSetting<T>( key: string ): Observable<T> {
-        let obs: Observable<T> = new Observable<T>( ( observer: Observer<T> ) => {
+        return new Observable<T>( ( observer: Observer<T> ) => {
 
-            if ( !this._watchedSettings.includes( key ) ) {
-                this._watchedSettings.push( key );
+            let subject: ReplaySubject<any> = this._settingsWatchSubjects[ key ];
+
+            if ( !subject ) {
+                subject = new ReplaySubject<any>( 1 );
+                this._settingsWatchSubjects[ key ] = subject;
 
                 window.api.ipc.on( `settings:get:${key}:generic`, ( e, value: T ) => {
                     this.ngZone.run( () => {
-                        observer.next( value );
-
-                        if ( this._settingsWatchObservers[ key ]?.length > 0 ) {
-                            this._settingsWatchObservers[ key ].forEach( f => {
-                                f.next( value );
-                            } );
-                        }
+                        subject.next( value );
                     } );
                 } );
-            } else {
-                this._settingsWatchObservers[ key ].push( observer );
+
+                window.api.ipc.send( 'settings:get', { key: key, subscribe: true } );
             }
 
-            window.api.ipc.send( 'settings:get', { key: key, subscribe: true } );
+            return subject.subscribe( observer );
 
         } );
-
-        return obs;
     }
 
     /**
@@ -2606,16 +2620,27 @@ export class IpcService {
                 window.api.ipc.once( 'gina:get:configuration', ( e, ginaConfig: GinaConfiguration ) => {
                     this.ngZone.run( () => {
 
+                        // Null means the GINA file was missing, unreadable or malformed.
+                        if ( ginaConfig === null || ginaConfig === undefined ) {
+                            observer.next( null );
+                            observer.complete();
+                            return;
+                        }
+
                         // Because the source is XML, we need to process all arrays so that even if an array has a single element it's still an array.  I just don't want a bunch of "if property is array" statements in other areas of the code.
-                        if ( !( ginaConfig.BehaviorGroups.Behavior instanceof Array ) ) {
-                            ginaConfig.BehaviorGroups.Behavior = [ ginaConfig.BehaviorGroups.Behavior ];
+                        const behaviorGroups = ginaConfig.BehaviorGroups;
+                        if ( behaviorGroups?.Behavior !== undefined && !( behaviorGroups.Behavior instanceof Array ) ) {
+                            behaviorGroups.Behavior = [ behaviorGroups.Behavior ];
                         }
 
-                        if ( !( ginaConfig.Settings.PhoneticTransforms.Transform instanceof Array ) && ginaConfig.Settings.PhoneticTransforms ) {
-                            ginaConfig.Settings.PhoneticTransforms.Transform = [ ginaConfig.Settings.PhoneticTransforms.Transform ];
+                        const phoneticTransforms = ginaConfig.Settings?.PhoneticTransforms;
+                        if ( phoneticTransforms && !( phoneticTransforms.Transform instanceof Array ) ) {
+                            phoneticTransforms.Transform = [ phoneticTransforms.Transform ];
                         }
 
-                        this.processGinaTriggerGroup( ginaConfig.TriggerGroups );
+                        if ( ginaConfig.TriggerGroups ) {
+                            this.processGinaTriggerGroup( ginaConfig.TriggerGroups );
+                        }
 
                         this._ginaConfigCache = ginaConfig;
                         observer.next( ginaConfig );
