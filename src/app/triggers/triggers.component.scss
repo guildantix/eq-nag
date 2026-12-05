@@ -3,7 +3,7 @@ div.tab-content {
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--nag-console-height, 24px);
     top: 176px;
 
     > fieldset:not(:first-child) {
@@ -49,4 +49,41 @@ mat-progress-bar {
     right: 0;
     position: absolute;
     height: 10px;
+}
+
+.ft-row {
+    flex-wrap: nowrap;
+}
+
+.ft-divider {
+    flex: 0 0 6px;
+    align-self: stretch;
+    cursor: col-resize;
+    position: relative;
+    outline: none;
+
+    &::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 2px;
+        width: 2px;
+        background-color: currentColor;
+        opacity: 0;
+        transition: opacity 0.15s;
+    }
+
+    &:hover::after {
+        opacity: 0.25;
+    }
+
+    &:focus-visible::after {
+        background-color: #69f0ae;
+        opacity: 1;
+    }
+
+    &.dragging::after {
+        opacity: 0.5;
+    }
 }

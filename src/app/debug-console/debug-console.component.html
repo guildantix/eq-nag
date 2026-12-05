@@ -1,4 +1,4 @@
-<div class="debug-console-container nag-scrollbar" *ngIf="show" nagResizeable location="top" resizeVisibility="hidden" resizeMax="80%" #container>
+<div class="debug-console-container nag-scrollbar" *ngIf="show" nagResizeable resizeLocation="top" resizeVisibility="hidden" resizeMax="80%" (resizeEnd)="onResizeEnd()" #container>
     <div class="console-toolbar">
         <button mat-button (click)="clear()">Clear</button>
         <button mat-button (click)="show = false">Hide</button>
