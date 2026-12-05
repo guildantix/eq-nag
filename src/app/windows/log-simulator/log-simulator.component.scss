@@ -78,7 +78,7 @@ section {
 }
 
 .table-container {
-    overflow: scroll;
+    overflow: auto;
     height: calc(100% - 106px);
     
     table {

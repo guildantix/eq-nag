@@ -12,7 +12,7 @@
             </button>
         </mat-toolbar>
     </header>
-    <section class="show-scrollbar">
+    <section class="nag-scrollbar">
         <form #triggerForm="ngForm">
             <button mat-button color="accent" type="button" class="new-action-button" *ngIf="isActionsTabSelected" (click)="addNewAction()"><mat-icon>add</mat-icon>New</button>
             <mat-tab-group class="modal-menu" animationDuration="0ms" (selectedTabChange)="onChangeTabs($event)" [selectedIndex]="0">

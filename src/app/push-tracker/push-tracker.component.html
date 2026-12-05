@@ -14,7 +14,7 @@
 </mat-toolbar>
 <div class="tab-content nag-scrollbar">
 
-    <div class="list-area show-scrollbar">
+    <div class="list-area nag-scrollbar">
 
         <div class="filter-rows" *ngIf="loaded">
             <div class="filters">
@@ -129,7 +129,7 @@
             <button mat-button (click)="copySummary()" [disabled]="( totals === null || totals === undefined )">Copy summary</button>
             <button mat-icon-button (click)="closeDetails()" matTooltip="Close the details"><mat-icon class="material-icons-outlined">close</mat-icon></button>
         </div>
-        <div class="panel-body show-scrollbar">
+        <div class="panel-body nag-scrollbar">
             <p class="note" *ngIf="totalsLoading">Loading the selected fights...</p>
             <ng-template [ngIf]="( totals !== null && totals !== undefined )">
                 <p class="note" *ngIf="totalsNote !== ''">{{totalsNote}}</p>
@@ -254,7 +254,7 @@
             <span class="spacer"></span>
             <button mat-icon-button (click)="closeDetails()" matTooltip="Close the details"><mat-icon class="material-icons-outlined">close</mat-icon></button>
         </div>
-        <div class="panel-body show-scrollbar">
+        <div class="panel-body nag-scrollbar">
             <app-push-timeline [recap]="detail" [hiddenTexts]="hiddenTexts"></app-push-timeline>
             <div class="detail-layout">
                 <div class="detail-grid">

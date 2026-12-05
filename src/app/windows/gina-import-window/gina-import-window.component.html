@@ -14,7 +14,7 @@
                 <p>Loading ...</p>
                 <mat-progress-bar mode="indeterminate"></mat-progress-bar>
             </div>
-            <div class="tab-content" *ngIf="!loadingGinaConfig" #scrollingElement>
+            <div class="tab-content nag-scrollbar" *ngIf="!loadingGinaConfig" #scrollingElement>
 
                 <div class="ft-row">
                     <div class="ft-item" style="margin: 3px; width: 32%;">
@@ -29,7 +29,7 @@
                                 </button>
                             </div>
     
-                            <mat-tree [dataSource]="dataSource" [treeControl]="treeControl" style="overflow-y: scroll; max-height: 575px;">
+                            <mat-tree class="nag-scrollbar" [dataSource]="dataSource" [treeControl]="treeControl" style="overflow-y: auto; max-height: 575px;">
             
                                 <!-- This is the tree node template for leaf nodes -->
                                 <!-- [ngClass]="{selected: node.folderId === selectedFolderId}" [appContextMenu]="getFolderContextMenu(node.folderId, node.name)" -->

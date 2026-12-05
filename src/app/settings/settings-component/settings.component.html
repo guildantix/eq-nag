@@ -6,13 +6,13 @@
 <div class="tab-content">
 <div class="settings-shell">
 
-    <nav class="settings-nav" aria-label="Settings sections">
+    <nav class="settings-nav nag-scrollbar" aria-label="Settings sections">
         <button type="button" class="nav-item" *ngFor="let s of sections" [class.on]="section === s.id" (click)="selectSection( s.id )">
             <span>{{s.label}}</span>
         </button>
     </nav>
 
-    <div class="settings-content">
+    <div class="settings-content nag-scrollbar">
 
     <section class="pane" [class.pane-hidden]="section !== 'status'">
         <h2 class="pane-title">Status</h2>

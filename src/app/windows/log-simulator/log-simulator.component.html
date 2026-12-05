@@ -38,7 +38,7 @@
             <button mat-icon-button class="color-blue" [disabled]="characterId == null || true"><mat-icon>fast_forward</mat-icon></button>
 
         </div>
-        <div class="table-container">
+        <div class="table-container nag-scrollbar">
             
             <table (wheel)="onTableScroll($event)" *ngIf="lines?.length < 50000">
                 <!-- [ngClass]="{'current': i === simulationLineIndex}" -->

@@ -6,7 +6,7 @@
 
     <div class="share-author" *ngFor="let author of fileShareAuthors">Shared by {{author}} (unverified, from a file)</div>
     
-    <div class="tree-container">
+    <div class="tree-container nag-scrollbar">
         <mat-tree [dataSource]="dataSource" [treeControl]="treeControl" #tree>
                 
             <!-- This is the tree node template for leaf/trigger nodes -->
