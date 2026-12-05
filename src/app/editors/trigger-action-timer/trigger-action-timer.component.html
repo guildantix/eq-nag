@@ -6,18 +6,16 @@
             <div class="card-property">
                 <div>
                     <mat-form-field style="width: 100%;">
-                        <mat-label></mat-label>
+                        <mat-label>Overlay window</mat-label>
                         <mat-select [(ngModel)]="action.overlayId" name="ddlDotTimerOverlay">
                             <mat-option *ngFor="let option of timerOverlays" [value]="option.overlayId">{{option.name}}</mat-option>
                         </mat-select>
-                        <mat-hint>Overlay Window</mat-hint>
                     </mat-form-field>
                 </div>
                 <div>
                     <mat-form-field style="width: 100%;">
-                        <mat-label></mat-label>
+                        <mat-label>Timer name</mat-label>
                         <input matInput [(ngModel)]="action.displayText" name="txtDisplayText" />
-                        <mat-hint>Timer name</mat-hint>
                     </mat-form-field>
                 </div>
             </div>
@@ -40,14 +38,13 @@
                 <div class="content-middle">When triggered again, how do you want the timer to behave?</div>
                 <div>
                     <mat-form-field style="width: 100%;">
-                        <mat-label></mat-label>
+                        <mat-label>Restart behavior</mat-label>
                         <mat-select [(ngModel)]="action.restartBehavior" name="rdoRestartBehavior_{{action.actionId}}">
                             <mat-option [value]="timerRestartBehaviors.StartNewTimer">Always start new timer</mat-option>
                             <mat-option [value]="timerRestartBehaviors.RestartOnDuplicate">Restart only if the name matches</mat-option>
                             <mat-option [value]="timerRestartBehaviors.RestartTimer">Restart timer regardless of the name</mat-option>
                             <mat-option [value]="timerRestartBehaviors.DoNothing">Do nothing and ignore trigger</mat-option>
                         </mat-select>
-                        <mat-hint>Restart behavior</mat-hint>
                     </mat-form-field>
                 </div>
             </div>
@@ -61,7 +58,7 @@
                 <div class="content-middle"><mat-checkbox [(ngModel)]="action.repeatTimer" name="cbxRepeatTimer">Repeat timer</mat-checkbox></div>
                 <div class="content-middle content-right">
                     <mat-form-field *ngIf="action.repeatTimer">
-                        <mat-label></mat-label>
+                        <mat-label>Repeat count</mat-label>
                         <input matInput type="number" [(ngModel)]="action.repeatCount" name="txtRepeatCount" />
                         <mat-hint>Leave blank to repeat indefinitely</mat-hint>
                     </mat-form-field>
@@ -77,7 +74,7 @@
                 <div class="content-middle">Cast time</div>
                 <div class="content-middle">
                     <mat-form-field style="width: 100%;">
-                        <mat-label></mat-label>
+                        <mat-label>Cast time</mat-label>
                         <input matInput type="number" [(ngModel)]="action.castTime" name="txtCastTime" required />
                         <mat-hint>Base casting time in milliseconds. (ex: 2.5 is 2500)</mat-hint>
                     </mat-form-field>
@@ -168,21 +165,19 @@
             <!-- Display text -->
             <div class="card-property" *ngIf="action.ifEndingSoon && action.endingDuration > 0">
                 
-                <div class="content-top"><mat-checkbox [(ngModel)]="action.endingSoonDisplayText" name="cbxEndingSoonDisplayText" *ngIf="action.endingDuration > 0">Display text</mat-checkbox></div>
+                <div class="content-top"><mat-checkbox [(ngModel)]="action.endingSoonDisplayText" name="cbxEndingSoonDisplayText" *ngIf="action.endingDuration > 0">Show text</mat-checkbox></div>
 
                 <div class="content-vertical content-right">
                     <mat-form-field *ngIf="action.endingSoonDisplayText">
-                        <mat-label></mat-label>
+                        <mat-label>Show text</mat-label>
                         <input matInput [(ngModel)]="action.endingSoonText" name="txtEndingSoonText" placeholder="Enter the text to display" />
-                        <mat-hint>Display Text</mat-hint>
                     </mat-form-field>
 
                     <mat-form-field *ngIf="action.endingSoonDisplayText">
-                        <mat-label></mat-label>
+                        <mat-label>Overlay window</mat-label>
                         <mat-select [(ngModel)]="action.endingSoonTextOverlayId" name="ddlEndingSoonTextOverlayId">
                             <mat-option *ngFor="let option of alertOverlays" [value]="option.overlayId">{{option.name}}</mat-option>
                         </mat-select>
-                        <mat-hint>Overlay Window</mat-hint>
                     </mat-form-field>
 
                     <app-duration [(ngModel)]="action.endingSoonTextDuration" name="durEndingSoonTextDuration" *ngIf="action.endingSoonDisplayText"></app-duration>
@@ -197,9 +192,8 @@
 
                 <div class="content-vertical content-right">
                     <mat-form-field *ngIf="action.endingSoonSpeak">
-                        <mat-label></mat-label>
+                        <mat-label>Phrase</mat-label>
                         <input matInput [(ngModel)]="action.endingSoonSpeakPhrase" name="txtEndingSoonSpeakPhrase" placeholder="Enter text to speak." />
-                        <mat-hint>Phrase</mat-hint>
                     </mat-form-field>
                     <mat-checkbox class="align-left head-room" [(ngModel)]="action.endingSoonInterruptSpeech" name="cbxEndingSoonInterruptSpeech" *ngIf="action.endingSoonSpeak" title="If the TTS engine is currently speaking, that speech will be interrupted when this trigger action executes.">Interrupt speech</mat-checkbox>
                 </div>
@@ -213,9 +207,8 @@
 
                 <div class="content-right">
                     <mat-form-field class="fill-width" *ngIf="action.endingClipboard">
-                        <mat-label></mat-label>
+                        <mat-label>Clipboard text</mat-label>
                         <input matInput [(ngModel)]="action.endingClipboardText" name="txtEndingClipboardText" placeholder="Enter text to copy." />
-                        <mat-hint>Clipboard text</mat-hint>
                     </mat-form-field>
                 </div>
                 
@@ -232,11 +225,10 @@
 
                     <div class="align-content-justify">
                         <mat-form-field>
-                            <mat-label></mat-label>
+                            <mat-label>Saved audio clips</mat-label>
                             <mat-select [(ngModel)]="action.endingPlayAudioFileId" name="ddlEndingPlayAudioFileId">
                                 <mat-option *ngFor="let option of audioFiles" [value]="option.fileId">{{option.fileName}}</mat-option>
                             </mat-select>
-                            <mat-hint>Saved audio clips</mat-hint>
                         </mat-form-field>
 
                         <div class="self-center"><button mat-icon-button *ngIf="action.endingPlayAudioFileId != null" (click)="playAudioFile(action.endingPlayAudioFileId)"><mat-icon>play_circle_outline</mat-icon></button></div>
@@ -312,22 +304,20 @@
             <!-- Display text -->
             <div class="card-property" *ngIf="action.notifyWhenEnded" style="margin-top:10px; clear: both;">
                 
-                <div class="content-top"><mat-checkbox [(ngModel)]="action.endedDisplayText" name="cbxEndedDisplayText">Display text</mat-checkbox></div>
+                <div class="content-top"><mat-checkbox [(ngModel)]="action.endedDisplayText" name="cbxEndedDisplayText">Show text</mat-checkbox></div>
 
                 <div class="content-vertical content-right">
 
                     <mat-form-field *ngIf="action.endedDisplayText">
-                        <mat-label></mat-label>
+                        <mat-label>Show text</mat-label>
                         <input matInput [(ngModel)]="action.endedText" name="txtEndedText" placeholder="Enter the text to display" />
-                        <mat-hint>Display Text</mat-hint>
                     </mat-form-field>
 
                     <mat-form-field *ngIf="action.endedDisplayText">
-                        <mat-label></mat-label>
+                        <mat-label>Overlay window</mat-label>
                         <mat-select [(ngModel)]="action.endedTextOverlayId" name="ddlEndedTextOverlayId">
                             <mat-option *ngFor="let option of alertOverlays" [value]="option.overlayId">{{option.name}}</mat-option>
                         </mat-select>
-                        <mat-hint>Overlay Window</mat-hint>
                     </mat-form-field>
 
                     <app-duration [(ngModel)]="action.endedTextDuration" name="durEndedTextDuration" *ngIf="action.endedDisplayText"></app-duration>
@@ -343,9 +333,8 @@
 
                 <div class="content-vertical content-right">
                     <mat-form-field *ngIf="action.endedSpeak">
-                        <mat-label></mat-label>
+                        <mat-label>Phrase</mat-label>
                         <input matInput [(ngModel)]="action.endedSpeakPhrase" name="txtEndedSpeakPhrase" placeholder="Enter text to speak." />
-                        <mat-hint>Phrase</mat-hint>
                     </mat-form-field>
                     <mat-checkbox class="align-left head-room" [(ngModel)]="action.endedInterruptSpeech" name="cbxEndedInterruptSpeech" *ngIf="action.endedSpeak" title="If the TTS engine is currently speaking, that speech will be interrupted when this trigger action executes.">Interrupt speech</mat-checkbox>
                 </div>
@@ -359,9 +348,8 @@
 
                 <div class="content-right">
                     <mat-form-field class="fill-width" *ngIf="action.endedClipboard">
-                        <mat-label></mat-label>
+                        <mat-label>Clipboard text</mat-label>
                         <input matInput [(ngModel)]="action.endedClipboardText" name="txtEndedClipboardText" placeholder="Enter text to copy." />
-                        <mat-hint>Clipboard text</mat-hint>
                     </mat-form-field>
                 </div>
                 
@@ -378,11 +366,10 @@
 
                     <div class="align-content-justify">
                         <mat-form-field>
-                            <mat-label></mat-label>
+                            <mat-label>Saved audio clips</mat-label>
                             <mat-select [(ngModel)]="action.endedPlayAudioFileId" name="ddlEndedPlayAudioFileId">
                                 <mat-option *ngFor="let option of audioFiles" [value]="option.fileId">{{option.fileName}}</mat-option>
                             </mat-select>
-                            <mat-hint>Saved audio clips</mat-hint>
                         </mat-form-field>
 
                         <div class="self-center"><button mat-icon-button *ngIf="action.endedPlayAudioFileId != null" (click)="playAudioFile(action.endedPlayAudioFileId)"><mat-icon>play_circle_outline</mat-icon></button></div>

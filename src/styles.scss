@@ -168,3 +168,18 @@ app-push-tracker {
         }
     }
 }
+
+/* Floating labels in the editor windows and dialogs. Only these are covered, so a field inside a container that clips its content keeps Material's own label position. Toolbar fields have no wrapper padding, so the lift would push the label out of the border. */
+.modal,
+.mat-dialog-container {
+    .mat-form-field-appearance-legacy.mat-form-field-can-float.mat-form-field-should-float:not( .toolbar-field ) {
+        .mat-form-field-label-wrapper {
+            overflow: visible;
+        }
+        .mat-form-field-label {
+            font-size: 13px;
+            width: 100%;
+            transform: translateY( -1.85em ) !important;
+        }
+    }
+}
