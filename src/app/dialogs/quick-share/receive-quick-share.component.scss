@@ -34,6 +34,15 @@ mat-tree-node {
     }
 }
 
+.node-note {
+    margin-left: 10px;
+}
+
+.nothing-selected {
+    font-size: 13px;
+    color: rgba(255,255,255,.6);
+}
+
 .disabled-label {
     color: rgba(255,255,255,.3);
 }
