@@ -1776,7 +1776,10 @@ export class ShareFileReadResult {
     /** Null when the file was a raw json share. */
     public manifest?: ShareFileManifest | null;
     public warnings?: ShareFileWarning[];
-    /** One of: wrongType, tooLarge, unpackTooLarge, notNagFile, damaged, cancelled. */
+    /**
+     * One of: wrongType, tooLarge, unpackTooLarge, notNagFile, damaged, zipUnavailable,
+     * cancelled.
+     */
     public code?: string;
     public fileName: string;
     public details?: string;

@@ -256,6 +256,8 @@ export class ShareFileService {
             message = `${name} would unpack to ${size ?? 'a very large size'}, so Nag stopped before extracting it.`;
         } else if ( result.code === 'notNagFile' ) {
             message = `${name} doesn't contain Nag triggers. If someone sent it to you, ask them to save it again from Nag's share dialog.`;
+        } else if ( result.code === 'zipUnavailable' ) {
+            message = `Nag can't open zip files safely, so it didn't open ${name}. Please reinstall Nag.`;
         } else {
             message = `${name} is damaged and can't be read. Ask the sender to save it again.`;
         }
