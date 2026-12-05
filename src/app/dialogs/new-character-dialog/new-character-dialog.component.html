@@ -2,14 +2,14 @@
 
 <mat-dialog-content>
 
-    <p class="loading" *ngIf="panel === 'missingInstallFolder'"><mat-spinner></mat-spinner><span>Searching for EverQuest folder.</span></p>
-    <p *ngIf="eqFolder === null">
+    <p class="loading" *ngIf="eqFolder === undefined"><mat-spinner></mat-spinner><span>Searching for EverQuest folder.</span></p>
+    <p *ngIf="eqFolder === null && panel === 'missingInstallFolder'">
         <span>Could not locate your EverQuest folder.  Please select your character's log file.</span>
         <br />
         <button mat-button color="accent" (click)="showFileSelector()">Select Log File</button>
 
     </p>
-    <ng-template [ngIf]="panel === 'selectCharacter'">
+    <ng-template [ngIf]="eqFolder !== undefined && panel === 'selectCharacter'">
         
         <p>Please select the server of the character you are adding.</p>
 
@@ -95,5 +95,6 @@
     <button mat-button class="color-orange" (click)="cancelCharacter()" *ngIf="model != null"><mat-icon>chevron_left</mat-icon>&nbsp;Back</button>
     <button mat-button mat-dialog-close class="t-confirm-no" color="warn">Cancel</button>
     <button mat-button (click)="create()" class="t-confirm-yes" color="accent" [disabled]="model == null || panel === 'manualInput'">Create</button>
+    <span class="create-hint" *ngIf="model == null">Choose a character or log file first</span>
 
 </mat-dialog-actions>

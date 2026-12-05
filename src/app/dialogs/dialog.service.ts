@@ -184,6 +184,7 @@ export class DialogService {
      * @param yesText The description of the action taken when the user confirms the question.
      * @param noText The description of the action taken when the user declines the question.
      * @param cancelText The description of the action taken when the user declines the question. If no value is provided, the cancel button is not rendered.
+     * @param title The dialog title. Defaults to Confirm when not provided.
      */
     public showConfirmationDialog(
         message: string | ( string | ColoredString )[],
@@ -191,12 +192,14 @@ export class DialogService {
         cancelText: string | null = null,
         size: 'narrow' | 'normal' | 'wide' = 'normal',
         moreInfo: () => void | null = null,
-        buttonTexts: { 'Yes'?: string, 'No'?: string, 'Cancel'?: string } = null
+        buttonTexts: { 'Yes'?: string, 'No'?: string, 'Cancel'?: string } = null,
+        title: string | null = null
     ): Observable<boolean | null> {
         size = size ? size : 'normal';
         let dialogRef: MatDialogRef<ConfirmDialogComponent, boolean | null> = this.dialog.open<ConfirmDialogComponent, any, boolean | null>( ConfirmDialogComponent, {
             width: size === 'narrow' ? '450px' : size === 'wide' ? '650px' : '550px',
             data: {
+                title: title,
                 message: message,
                 yesMessage: yesText,
                 noMessage: noText,
