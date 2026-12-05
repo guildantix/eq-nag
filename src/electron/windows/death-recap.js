@@ -131,7 +131,7 @@ function guardRecapCallback( drawRecap, characterName ) {
     return ( data, error ) => {
         if ( error !== null && error !== undefined ) {
             if ( error.kind === 'no-death' ) {
-                showRecapMessage( `No death found in this log. Nag looked for “You have been slain by …” in ${characterName}'s current log. Archived logs aren't searched.` );
+                showRecapMessage( `No death found in this log. Nag looked for “You were slain by …” (or “You have been slain by …”) in ${characterName}'s current log. Archived logs aren't searched.` );
             } else if ( error.kind === 'open-failed' ) {
                 showRecapMessage( `Nag couldn't open the log file: ${error.message}` );
             } else {

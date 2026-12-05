@@ -686,8 +686,9 @@ export class SettingsComponent implements OnInit, OnDestroy {
             capturePhrase.phrase = '^(?:~ )?${Character} wonders how they died\\.$';
         } else {
 
-            // Sample line: "You have been slain by a gnoll pup!"
-            capturePhrase.phrase = '^You have been slain by (?<slayer>[^!]*)!$';
+            // Sample lines: "You have been slain by a gnoll pup!" (older servers) and
+            // "You were slain by Xyzzy!" (2026 live wording).
+            capturePhrase.phrase = '^You (?:have been|was|were) slain by (?<slayer>[^!]*)!$';
         }
 
         return capturePhrase;
