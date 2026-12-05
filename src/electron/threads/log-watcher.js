@@ -1405,12 +1405,54 @@ function triggerGateChanged() {
 
 
 /**
+ * Counts how often each stored variable has changed, so a value worked out from a variable
+ * can be reused until the variable changes, instead of being worked out again for every line.
+ *
+ * @type {Map<string, number>}
+ */
+const storedVariableVersions = new Map();
+/** Bumped when every stored variable may have changed at once, such as after loading them. */
+let allStoredVariablesVersion = 0;
+
+
+
+
+
+
+
+
+
+
+/**
+ * Builds a key that differs whenever any of the given stored variables has changed.
+ *
+ * @param {string[]} variableNames The stored variables a cached value depends on.
+ */
+function getStoredVariablesVersionKey( variableNames ) {
+    let versionKey = String( allStoredVariablesVersion );
+    for ( const variableName of variableNames ) {
+        versionKey += ':' + ( storedVariableVersions.get( variableName ) ?? 0 );
+    }
+    return versionKey;
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Tells the gate that a stored variable changed, so the triggers that use it
  * are checked again.
  *
  * @param {string} key The name of the stored variable that changed.
  */
 function variableChanged( key ) {
+    storedVariableVersions.set( key, ( storedVariableVersions.get( key ) ?? 0 ) + 1 );
     if ( triggerGate ) {
         triggerGate.variableChanged( key );
         if ( key === 'CurrentZone' ) {
@@ -1456,6 +1498,7 @@ function counterChanged( key ) {
  * as after loading the cached variables or restoring a simulation.
  */
 function allVariablesChanged() {
+    allStoredVariablesVersion++;
     if ( triggerGate ) {
         triggerGate.allChanged();
         triggerGateChanged();
@@ -1681,6 +1724,13 @@ function generateTriggerFns() {
                             const hasListShortCode = typeof phrase.phrase === 'string' && /{L([0-9]*?)}/i.test( phrase.phrase );
                             const staticLiterals = typeof phrase.phrase === 'string' && !phrase.phrase.includes( '${' ) ? [ phrase.phrase ] : null;
                             const staticLiteralsLower = staticLiterals?.map( p => p.toLowerCase() );
+                            let hasReportedLiteralCap = false;
+                            // The combinations of stored values only change when a variable
+                            // the phrase uses does, so they are kept until then.
+                            const referencedVariableNames = staticLiterals ? [] : StringUtilities.getStoredVariableNames( phrase.phrase );
+                            let expandedLiteralsVersionKey = null;
+                            let expandedLiterals = [];
+                            let expandedLiteralsLower = [];
 
                             _phraseParsers.push( ( value, hasGroups, matchGroups ) => {
 
@@ -1697,14 +1747,35 @@ function generateTriggerFns() {
 
                                 if ( value?.length > 0 ) {
                                     // We won't care about case sensitivity.
-                                    const _phrs = staticLiterals
-                                        ?? StringUtilities.parseStoredVariablesToLiteralArray( phrase.phrase, storedVariables );
+                                    if ( !staticLiterals ) {
+                                        const versionKey = getStoredVariablesVersionKey( referencedVariableNames );
+                                        if ( versionKey !== expandedLiteralsVersionKey ) {
+                                            expandedLiteralsVersionKey = versionKey;
+                                            expandedLiterals = StringUtilities.parseStoredVariablesToLiteralArray(
+                                                phrase.phrase, storedVariables, () => {
+                                                    // Report once; dropped ones can't match.
+                                                    if ( !hasReportedLiteralCap ) {
+                                                        hasReportedLiteralCap = true;
+                                                        logHistoryMgr.logParseError(
+                                                            'Too many stored variable combinations in this capture phrase.', value, null, null,
+                                                            `Only the first ${StringUtilities.maximumStoredVariableLiteralCount} combinations of stored values are matched.`,
+                                                            trigger, null,
+                                                            'Trigger Generation',
+                                                            phrase.phrase,
+                                                            phrase.phrase );
+                                                    }
+                                                } );
+                                            expandedLiteralsLower = expandedLiterals.map( literal => literal.toLowerCase() );
+                                        }
+                                    }
+                                    const _phrs = staticLiterals ?? expandedLiterals;
+                                    const _phrsLower = staticLiteralsLower ?? expandedLiteralsLower;
                                     let matched = false;
                                     const valueLower = toLowerCached( value );
     
                                     if ( _phrs?.length > 0 ) {
                                         for ( let i = 0; i < _phrs.length; i++ ) {
-                                            if ( valueLower.indexOf( staticLiteralsLower?.[ i ] ?? _phrs[ i ].toLowerCase() ) > -1 ) {
+                                            if ( valueLower.indexOf( _phrsLower[ i ] ) > -1 ) {
                                                 matched = true;
                                                 break;
                                             }
