@@ -6,9 +6,11 @@ import { IpcService } from 'src/app/ipc.service';
 import * as _ from 'lodash-es';
 import { TriggerLibraryService } from '../trigger-library.service';
 import { SettingsService } from 'src/app/settings/settings-http.service';
-import { forkJoin, Observable, timer } from 'rxjs';
+import { forkJoin, Observable, of, timer } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ColoredString } from 'src/app/dialogs/dialog.model';
+import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from 'src/app/utilities/package-file-ids';
 
 @Component( {
     selector: 'app-trigger-package-details',
@@ -244,23 +246,45 @@ export class TriggerPackageDetailsComponent implements OnInit {
      * @param packageFiles The files attached to this package.
      */
     installTriggerPackage( triggerPackage: TriggerPackageMetaModel, packageFiles: PackageFileModel[] ): void {
+        const sizeProblem = findSoundTotalProblem( packageFiles );
+        if ( sizeProblem ) {
+            this.snackBar.open( `${sizeProblem} The package was not installed.`, 'dismiss', { duration: 8000 } );
+            return;
+        }
+
         // Adding a timer makes the following easier and I'm being lazy today.
         let importTasks: Observable<any>[] = [ timer( 1 ) ];
 
         packageFiles?.forEach( file => {
-            importTasks.push( this.ipcService.importPackageFile( file ) );
+            const skipOnError = catchError( error => of( toSkippedSound( file, error ) ) );
+            importTasks.push( this.ipcService.importPackageFile( file ).pipe( skipOnError ) );
         } );
         
         forkJoin( importTasks ).subscribe( results => {
+            // Files that collided with a different local file were stored under new ids.
+            // Skipped files are removed from the actions that use them.
+            remapAudioFileIds( triggerPackage.model?.triggers, buildFileIdMap( packageFiles, results.slice( 1 ) ) );
+            const skippedSounds = getSkippedSounds( results.slice( 1 ) );
+
             // Missing package overlays are caught in the this component's ngInit event.
             this.ipcService.installTriggerPackage( triggerPackage ).subscribe( installResult => {
                 const successMessage = 'Package install complete!';
-                const message = ShareInstallResult.describeOutcome( installResult, successMessage );
+                const outcomeMessage = ShareInstallResult.describeOutcome( installResult, successMessage );
 
-                this.snackBar.open( message, 'dismiss', { duration: message === successMessage ? 2500 : 8000 } );
+                // Sounds that were skipped are named too, so the user knows why a sound is missing.
+                let message = outcomeMessage;
+                if ( skippedSounds.length > 0 ) {
+                    const outcomeText = outcomeMessage === successMessage ? 'Package install complete.' : outcomeMessage;
+                    message = `${outcomeText}  ${describeSkippedSounds( skippedSounds )}`;
+                }
+
+                this.snackBar.open( message, 'dismiss', { duration: skippedSounds.length > 0 ? 15000 : ( outcomeMessage === successMessage ? 2500 : 8000 ) } );
                 this.ipcService.requestTick();
                 this.isInstalled = installResult.installComplete;
             } );
+        }, error => {
+            console.error( 'Could not save a sound from a package.', error );
+            this.snackBar.open( 'A sound from this package could not be saved, so it was not installed.', 'dismiss', { duration: 5000 } );
         } );
     }
 

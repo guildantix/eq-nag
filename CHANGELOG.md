@@ -16,10 +16,12 @@ description, which Nag shows in the Update Notes window.
 - **"Your resolution has changed!"** no longer appears on a new profile, and if your monitors turn off and come back (for example overnight), the warning now closes by itself once the screens are back to normal.
 - **Timers end when an NPC or pet dies on live servers.** Live now reports these deaths as "… was slain by …" instead of "… has been slain by …", so auto-generated DoT, buff and raid timers kept running after the target died. New triggers handle both, and existing ones are updated automatically (End Early phrases that check for "has been slain by"). Emulator servers are unaffected.
 - **SVG timer icons now show** in the Timer, DoT Timer and Stopwatch editors. (Thanks, Maxx!)
+- **Shared sounds never replace or delete a different sound you already have.** Installing a package or quick share overwrote one of your sounds that happened to have the same internal id, and uninstalling a package could delete a sound you also used. The incoming sound now gets its own id when it differs, your sounds are left alone, and an update that changes a sound removes the old copy only when nothing uses it any more.
 
 ### Security
 - **Safer shared triggers.** HTML in trigger text, overlay names and log text is now cleaned before it is shown, so formatting and styles still work but nothing in it can run. Overlays no longer load images, sounds or fonts from other websites, and sound files from shared packages and quick-shares are checked before they are saved.
 - **Timer icons in shares** must be embedded images (PNG, JPEG, GIF, WebP or SVG) up to 256 KB. Other icons are dropped when a share, package or .nag file is installed, and Nag warns you when you share or save a trigger that has one. Icons already in your own triggers keep showing, whatever their image type.
+- **Shared sounds are checked.** Sounds in packages and quick shares must be real audio files, up to 5 MB each and 25 MB per share. A sound that doesn't qualify is skipped, Nag tells you which one and why, and the rest of the package still installs. Sounds you add yourself or import from GINA are not limited, and an update that is skipped for its sounds is not tried again until the package has a newer version.
 
 ### New
 - **Pets in Combat Statistics.** Pets can now be added and assigned to their owner from the Combat Statistics screen, and Nag detects pet ownership from the log, so pet damage is credited to the right player.

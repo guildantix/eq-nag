@@ -11,12 +11,14 @@ import { MatTable } from '@angular/material/table';
 import { customAlphabet } from 'nanoid';
 import { TableVirtualScrollDataSource } from 'ng-table-virtual-scroll';
 import { CdkVirtualScrollViewport } from '@angular/cdk/scrolling';
-import { BehaviorSubject, forkJoin, Observable, timer } from 'rxjs';
+import { BehaviorSubject, forkJoin, Observable, of, timer } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { TriggerLibraryService } from '../windows/trigger-library.service';
 import { QuickShareService } from '../core/quick-share.service';
 import { ShareFileService } from '../core/share-file.service';
 import { FolderConditionsDialogComponent } from './folder-conditions-dialog/folder-conditions-dialog.component';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from '../utilities/package-file-ids';
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
@@ -2216,24 +2218,48 @@ export class TriggersComponent implements OnInit {
                         .getPackageFiles( packageId )
                         .subscribe( packageFiles => {
                     
+                            const sizeProblem = findSoundTotalProblem( packageFiles );
+                            if ( sizeProblem ) {
+                                this.snackBar.open( `${sizeProblem} The package was not installed.`, 'dismiss', { duration: 8000 } );
+                                return;
+                            }
+
                             // Adding a timer makes the following easier and I'm being lazy forever-today-.
                             let importTasks: Observable<any>[] = [ timer( 1 ) ];
                     
                             // Install all of the package files first.
                             packageFiles?.forEach( file => {
-                                importTasks.push( this.ipcService.importPackageFile( file ) );
+                                const skipOnError = catchError( error => of( toSkippedSound( file, error ) ) );
+                                importTasks.push( this.ipcService.importPackageFile( file ).pipe( skipOnError ) );
                             } );
                             
                             // Finally, we can install the package itself after all of the package files have been installed.
                             forkJoin( importTasks ).subscribe( results => {
+                                // Files that collided with a different local file were stored
+                                // under new ids.  Skipped files are removed from the actions
+                                // that use them.
+                                remapAudioFileIds( pkg.model?.triggers, buildFileIdMap( packageFiles, results.slice( 1 ) ) );
+                                const skippedSounds = getSkippedSounds( results.slice( 1 ) );
+
                                 // Missing package overlays are caught in the main component's ngInit event.
                                 this.ipcService.installTriggerPackage( pkg ).subscribe( installResult => {
                                     const successMessage = 'Package install complete!';
-                                    const message = ShareInstallResult.describeOutcome( installResult, successMessage );
+                                    const outcomeMessage = ShareInstallResult.describeOutcome( installResult, successMessage );
 
-                                    this.snackBar.open( message, 'dismiss', { duration: message === successMessage ? 2500 : 8000 } );
+                                    // Sounds that were skipped are named too, so the user knows
+                                    // why a sound is missing.
+                                    let message = outcomeMessage;
+                                    if ( skippedSounds.length > 0 ) {
+                                        const outcomeText = outcomeMessage === successMessage ? 'Package install complete.' : outcomeMessage;
+                                        message = `${outcomeText}  ${describeSkippedSounds( skippedSounds )}`;
+                                    }
+
+                                    this.snackBar.open( message, 'dismiss', { duration: skippedSounds.length > 0 ? 15000 : ( outcomeMessage === successMessage ? 2500 : 8000 ) } );
                                     this.ipcService.requestTick();
                                 } );
+                            }, error => {
+                                console.error( 'Could not save a sound from a package.', error );
+                                this.snackBar.open( 'A sound from this package could not be saved, so it was not installed.', 'dismiss', { duration: 5000 } );
                             } );
                             
                         } );

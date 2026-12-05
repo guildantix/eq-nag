@@ -4,12 +4,12 @@ const crypto = require( 'crypto' );
 const zlib = require( 'zlib' );
 const AdmZip = require( 'adm-zip' );
 const { sanitizeTriggerIcons } = require( './icons' );
-const { fileShareLimits } = require( './share-limits' );
+const { fileShareLimits, soundShareLimits } = require( './share-limits' );
 
 /** @type {string[]} The file extensions that can be imported. */
 const allowedExtensions = [ '.nag', '.zip', '.json' ];
 /** The most sound, in bytes before encoding, a share may hold. */
-const soundShareCapBytes = 25 * 1024 * 1024;
+const soundShareCapBytes = soundShareLimits.maxSoundsTotalBytes;
 /** The room, in bytes, a share's trigger json needs beyond its base64 encoded sounds. */
 const jsonAllowanceBytes = 7 * 1024 * 1024;
 /** The room, in bytes, a zip's manifest needs beyond the share entry. */
