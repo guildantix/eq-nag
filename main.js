@@ -74,6 +74,7 @@ import GinaImporter from "./src/electron/gina-importer.js";
 import RollTracker from "./src/electron/roll-tracker.js";
 import ShareFile from './src/electron/utilities/share-file.js';
 import FileShareOrigin from './src/electron/utilities/file-share-origin.js';
+import { showSplashWindow, closeSplashWindow, closeSplashWindowAndRunPendingCallback, closeSplashWindowWhenShownLongEnough } from './src/electron/utilities/splash-window.js';
 
 import {
   IpcMessage,
@@ -106,6 +107,11 @@ const __dirname = path.dirname( __filename );
 /** @type {BrowserWindow} */
 var mainWindow, logWatcherWindow, testWindow;
 var enableDevMode = false;
+/**
+ * True once the main window has finished loading and may be shown. A second launch must not show
+ * the window before that, because it would appear blank.
+ */
+let mainWindowReadyToShow = false;
 const updateCheckInterval = 10 * 60 * 1000;
 const winManager = new WindowManager(__dirname);
 const userPreferences = new UserPreferencesStore( {} );
@@ -276,6 +282,7 @@ function createWindow() {
     }
 
     mainWindow.on( 'closed', function () {
+        closeSplashWindow();
         mainWindow = null;
     } );
 
@@ -312,10 +319,32 @@ function createWindow() {
         checkCombatGroups();
     } );
 
-    mainWindow.once( 'ready-to-show', () => {
-        if ( !userPreferences.minimizeToTrayOnLoad ) {
-            mainWindow.show();
+    // A load failure or crash while the splash waits out its minimum time must not leave the main
+    // window hidden: the splash closes and the pending "show the main window" step runs now, so the
+    // user sees the failed window instead of nothing. Electron can still fire ready-to-show after a
+    // failed load; that second call finds no splash and simply runs.
+    mainWindow.webContents.on( 'did-fail-load', ( event, errorCode, errorDescription, validatedUrl, isMainFrame ) => {
+        if ( isMainFrame ) {
+            closeSplashWindowAndRunPendingCallback();
         }
+    } );
+    mainWindow.webContents.once( 'render-process-gone', () => {
+        closeSplashWindowAndRunPendingCallback();
+    } );
+
+    mainWindow.once( 'ready-to-show', () => {
+        // The main window appears as the splash closes, so the two never overlap. Nag keeps
+        // loading in the background meanwhile; only the window waits.
+        closeSplashWindowWhenShownLongEnough( () => {
+            if ( !mainWindow || mainWindow.isDestroyed() ) {
+                return;
+            }
+
+            mainWindowReadyToShow = true;
+            if ( !userPreferences.minimizeToTrayOnLoad ) {
+                mainWindow.show();
+            }
+        } );
     } );
 
     if ( userPreferences.setup ) {
@@ -331,6 +360,7 @@ function createWindow() {
 app.commandLine.appendSwitch( 'enable-speech-dispatcher' );
 
 app.on( 'before-quit', async () => {
+    closeSplashWindow();
     pushRecapStore.flushSync();
     pushScanService.shutdown();
     trayMenu.destroy();
@@ -426,7 +456,13 @@ if ( process.env.NAG_DEV !== '0' && ( runningLocal || ( process.argv?.length > 1
 const bootstrapApp = () => {
 
     app.whenReady().then( () => {
-        
+
+        // Shown first, before any startup work, so a slow start never looks like a frozen PC.
+        // Skipped when Nag starts minimized to the tray, where no window is expected.
+        if ( !userPreferences.minimizeToTrayOnLoad ) {
+            showSplashWindow();
+        }
+
         winManager.onReady();
         for ( const displayEvent of [ 'display-metrics-changed', 'display-added', 'display-removed' ] ) {
             screen.on( displayEvent, ( e, display ) => {
@@ -528,7 +564,9 @@ if ( !allowMultipleInstances && !instanceLock ) {
     if ( !allowMultipleInstances ) {
         app.on( 'second-instance', ( event, argv, workingDir, addtnlData ) => {
 
-            if ( mainWindow ) {
+            // Before ready-to-show the splash is already on screen, and showing the main window now
+            // would only show it blank.
+            if ( mainWindow && mainWindowReadyToShow ) {
                 // If the main window has been loaded, then let's make sure that 
                 // appears for the user so they don't think Nag isn't running.
 
