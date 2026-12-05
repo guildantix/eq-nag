@@ -1163,7 +1163,10 @@ const listShortcodePattern = /{L([0-9]*?)}/i;
  * the safe answer whenever the phrases can't be reduced to literals for sure.
  *
  * @param {LogTrigger} trigger The trigger.
- * @returns {{literals: string[], always: boolean, phrases: number, alwaysPhrases: number}|null}
+ * @returns {{
+ *     literals: string[], anchoredLiterals: string[], always: boolean,
+ *     phrases: number, alwaysPhrases: number
+ * }|null}
  */
 function getTriggerPrefilter( trigger ) {
     try {
@@ -1199,19 +1202,27 @@ function getTriggerPrefilter( trigger ) {
 
         /** @type {string[]} */
         const literals = [];
+        /** @type {string[]} */
+        const anchoredLiterals = [];
         let alwaysPhrases = 0;
 
         phrases.forEach( phrase => {
-            let foundLiterals = null;
+            let foundEntries = null;
             if ( phrase.useRegEx ) {
-                foundLiterals = TriggerPrefilter.extractRegexLiterals( phrase.phrase );
+                // The compiler fills in the character name before it builds the regex, so
+                // the literals are read from the same text.  Plain phrases don't get the
+                // name, so they are left alone.
+                const phraseText = typeof phrase.phrase === 'string'
+                    ? StringUtilities.fillCharacterName( phrase.phrase, characterName )
+                    : phrase.phrase;
+                foundEntries = TriggerPrefilter.extractRegexEntries( phraseText );
             } else if ( typeof phrase.phrase === 'string' && !listShortcodePattern.test( phrase.phrase ) ) {
                 const literal = TriggerPrefilter.extractPlainLiteral( phrase.phrase );
-                foundLiterals = literal ? [ literal ] : null;
+                foundEntries = literal ? [ { literal: literal, anchored: false } ] : null;
             }
 
-            if ( foundLiterals ) {
-                literals.push( ...foundLiterals );
+            if ( foundEntries ) {
+                foundEntries.forEach( entry => ( entry.anchored ? anchoredLiterals : literals ).push( entry.literal ) );
             } else {
                 alwaysPhrases++;
             }
@@ -1219,6 +1230,7 @@ function getTriggerPrefilter( trigger ) {
 
         return {
             literals: literals,
+            anchoredLiterals: anchoredLiterals,
             always: alwaysPhrases > 0,
             phrases: phrases.length,
             alwaysPhrases: alwaysPhrases,
@@ -1264,6 +1276,7 @@ function buildTriggerPrefilter() {
             alwaysTriggerCount++;
         } else {
             prefilterInfo.literals.forEach( literal => entries.push( { literal: literal, key: index } ) );
+            prefilterInfo.anchoredLiterals.forEach( literal => entries.push( { literal: literal, key: index, anchored: true } ) );
         }
 
         phraseCount += prefilterInfo?.phrases ?? 0;
@@ -1285,6 +1298,7 @@ function buildTriggerPrefilter() {
             alwaysRunPhrases: alwaysPhraseCount,
             literals: entries.length,
             automatonNodes: triggerPrefilter.automaton.nodeCount,
+            anchoredNodes: triggerPrefilter.automaton.anchoredNodeCount,
         } );
     }
 }

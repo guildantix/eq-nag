@@ -851,6 +851,34 @@ function getDurationFromLabel( label ) {
 
 
 /**
+ * Replaces {C} and ${Character} with the character name, the way the regex
+ * compiler does.  The trigger prefilter calls this too, so the literals it reads
+ * are the text the compiler builds.  The name goes in as raw text (no escaping),
+ * and the replacement is a plain string, so both sides stay byte for byte equal.
+ * An empty or missing name is substituted as it always was (nothing, or the text
+ * null), because the compiler must build the same regex as before.
+ *
+ * @example
+ *      {C} is hit with a silk => Soandso is hit with a silk
+ *
+ * @param {string} value The phrase.
+ * @param {string} characterName The current character's name.
+ * @returns {string} The phrase with the name filled in.
+ */
+function fillCharacterName( value, characterName ) {
+    return value.replace( /{C}/gi, characterName ).replace( /\${Character}/gi, characterName );
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Parses the given string and converts shortcodes into proper regular expressions or simple text.
  * 
  * @example
@@ -955,11 +983,8 @@ function parseShortCodesToRegex( value, characterName ) {
         );
 
 
-        // {C} => current character name
-        value = value.replace( /{C}/gi, characterName );
-
-        // ${Character} => current character name
-        value = value.replace( /\${Character}/gi, characterName );
+        // {C} and ${Character} => current character name
+        value = fillCharacterName( value, characterName );
 
         // {S}, {S1}, {S2}, etc. => lazy captures
         // https://regex101.com/r/k4eq0f/1
@@ -1292,6 +1317,7 @@ let StringUtilities = {
     parsePhoneticTransformsToLiteral: parsePhoneticTransformsToLiteral,
     parseShortCodeValuesToLiteral: parseShortCodeValuesToLiteral,
     parseShortCodesToRegex: parseShortCodesToRegex,
+    fillCharacterName: fillCharacterName,
     parseListCodesToLiteral: parseListCodesToLiteral,
     parseSequentialGroupsToRegexConditionals: parseSequentialGroupsToRegexConditionals,
     parseListCodesToRegexConditionals: parseListCodesToRegexConditionals,
