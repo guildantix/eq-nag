@@ -132,7 +132,13 @@ autoUpdater.logger = log;
 var nagProcessId = undefined;
 const allowMultipleInstances = false;
 const fs = await import( 'fs' );
-var doUpdateCheck = true;
+// A portable exe cannot replace itself, and portable and test builds ship without app-update.yml,
+// so there is nothing to check against.
+let doUpdateCheck = !process.env.PORTABLE_EXECUTABLE_DIR && fs.existsSync( path.join( process.resourcesPath, 'app-update.yml' ) );
+
+if ( !doUpdateCheck ) {
+    log.info( 'Update check disabled: this is a portable build or app-update.yml is missing.' );
+}
 
 
 const configRootPath = path.join( __dirname, 'config.json' );
