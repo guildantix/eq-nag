@@ -107,6 +107,8 @@ const __dirname = path.dirname( __filename );
 var mainWindow, logWatcherWindow, testWindow;
 var enableDevMode = false;
 const updateCheckInterval = 10 * 60 * 1000;
+/** @type {NodeJS.Timeout | undefined} The id of the timer that periodically checks for updates. */
+let updateCheckTimerId = undefined;
 const winManager = new WindowManager(__dirname);
 const userPreferences = new UserPreferencesStore( {} );
 const dkpDatabase = new DkpDatabaseStore();
@@ -299,7 +301,7 @@ function createWindow() {
     mainWindow.webContents.once( 'dom-ready', () => {
         sendTick();
         checkForUpdates();
-        setInterval( () => {
+        updateCheckTimerId = setInterval( () => {
             checkForUpdates();
         }, updateCheckInterval );
 
@@ -832,9 +834,12 @@ autoUpdater.on( 'update-downloaded', () => {
 
     }
 
-    if ( updateCheckInterval > 0 ) {
-        // Once an update is loaded, stop checking for updates.
-        clearInterval( updateCheckInterval );
+    // Once an update is loaded, stop checking for updates.  Otherwise, every check finds the same
+    // newer version and downloads the full installer again.
+    doUpdateCheck = false;
+    if ( updateCheckTimerId !== undefined ) {
+        clearInterval( updateCheckTimerId );
+        updateCheckTimerId = undefined;
     }
 } );
 
