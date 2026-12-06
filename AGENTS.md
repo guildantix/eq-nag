@@ -2,7 +2,9 @@
 
 This file is for AI assistants working on Nag. People should read
 [Code Styles.md](Code%20Styles.md), [RELEASING.md](RELEASING.md) and the
-[README](README.md); everything here is consistent with them.
+[README](README.md); everything here is consistent with them. People
+contributing with AI tools should also read
+[ai-agents/README.md](ai-agents/README.md): what we expect in a pull request.
 
 ## What Nag is
 
