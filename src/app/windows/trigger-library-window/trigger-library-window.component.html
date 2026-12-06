@@ -43,7 +43,7 @@
                             </ng-template>
                             <ng-template [ngIf]="showDetailsModel">
                                 <div><button mat-button class="back-to-list-btn color-green" (click)="showBrowsePackages()"><mat-icon style="transform: rotate(180deg)">forward</mat-icon> Back to List</button></div>
-                                <app-trigger-package-details [packageId]="viewPackageId" (editPackageId)="showEditPackage($event)" (onPackageDeleted)="showBrowsePackages()"></app-trigger-package-details>
+                                <app-trigger-package-details [packageId]="viewPackageId" [versionId]="viewVersionId" (editPackageId)="showEditPackage($event)" (onPackageDeleted)="onPackageDeletedFromDetails()"></app-trigger-package-details>
                             </ng-template>
                             <ng-template [ngIf]="showBrowse">
                                 <div style="display: flex; align-items: center;">
@@ -53,14 +53,14 @@
                                 <div *ngIf="showTagSelector">
                                     <mat-form-field style="width: 100%">
                                         <mat-label>Tags</mat-label>
-                                        <mat-select [(ngModel)]="tags" name="tagsSelector" multiple>
+                                        <mat-select [ngModel]="tags" (ngModelChange)="onTagsChanged( $event )" name="tagsSelector" multiple>
                                             <mat-option *ngFor="let tag of tagOptions" [value]="tag">{{tag}}</mat-option>
                                         </mat-select>
                                       </mat-form-field>
                                 </div>
                                 <div>
 
-                                    <table mat-table #overlaysTable="matTable" style="width: 100%;" [dataSource]="filteredPackages">
+                                    <table mat-table #overlaysTable="matTable" style="width: 100%;" [dataSource]="visiblePackages" [trackBy]="trackByPackageId">
                 
                                         <ng-container matColumnDef="name">
                                             <th mat-header-cell *matHeaderCellDef style="padding-left: 15px;">
@@ -91,7 +91,7 @@
                                         </ng-container>
                 
                                         <tr mat-header-row *matHeaderRowDef="['name', 'author', 'updated']"></tr>
-                                        <tr mat-row *matRowDef="let element; columns: ['name', 'author', 'updated'];" class="package-row" (click)="showTriggerDetails(element.triggerPackageId)"></tr>
+                                        <tr mat-row *matRowDef="let element; columns: ['name', 'author', 'updated'];" class="package-row" (click)="showTriggerDetails(element.triggerPackageId, element.versionId)"></tr>
 
                                     </table>
 

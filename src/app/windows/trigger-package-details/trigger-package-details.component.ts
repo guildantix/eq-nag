@@ -1,4 +1,4 @@
-import { Component, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
+import { Component, EventEmitter, Input, OnChanges, OnInit, Output, ViewChild } from '@angular/core';
 import { MatTable } from '@angular/material/table';
 import { PackageFileModel, PackageFolder, PackageTrigger, TriggerPackageMetaModel, ShareInstallResult } from 'src/app/core.model';
 import { DialogService } from 'src/app/dialogs/dialog.service';
@@ -12,33 +12,20 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { ColoredString } from 'src/app/dialogs/dialog.model';
 import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from 'src/app/utilities/package-file-ids';
 
+/**
+ * Shows one library package with its triggers and lets the user install or uninstall it.
+ */
 @Component( {
     selector: 'app-trigger-package-details',
     templateUrl: 'trigger-package-details.component.html',
     styleUrls: [ 'trigger-package-details.component.scss', '../../core.scss', '../../modal.scss' ]
 } )
-export class TriggerPackageDetailsComponent implements OnInit {
+export class TriggerPackageDetailsComponent implements OnInit, OnChanges {
     
-    private _pkg: TriggerPackageMetaModel;
     public package: TriggerPackageMetaModel = null;
-    @Input() public set packageId( value: string ) {
-        this.package = null;
-
-        this.libraryService.getPackage( [ value ] ).subscribe( packages => {
-            if ( packages?.length > 0 ) {
-                this.package = packages[ 0 ];
-
-                this.libraryService.isAuthor( this.package.triggerPackageId, this.authorId ).subscribe( isAuth => this.isAuthor = isAuth && this.trustedAuthor );
-                this.ipcService.isPackageInstalled( this.package.triggerPackageId ).subscribe( installed => {
-                    this.isInstalled = installed;
-                } );
-                
-                let version = this.package.versionHistory?.find( f => f.versionId === this.package.versionId );
-                this.notes = version.notes;
-            }
-        } );
-        
-    }
+    public triggerFamilies: Record<string, string> = {};
+    @Input() public packageId: string;
+    @Input() public versionId: string;
     public notes: string;
     public isAuthor: boolean = false;
     public isInstalled: boolean = false;
@@ -60,8 +47,9 @@ export class TriggerPackageDetailsComponent implements OnInit {
                 this.authorId = author.authorId;
                 this.settingsService.isTrusted( author.authorId ).subscribe( trusted => {
                     this.trustedAuthor = trusted;
-                    if ( this._pkg ) {
-                        this.libraryService.isAuthor( this._pkg.triggerPackageId, this.authorId ).subscribe( isAuth => this.isAuthor = isAuth && this.trustedAuthor );
+                    if ( this.package ) {
+                        this.libraryService.isAuthor( this.package.triggerPackageId, this.authorId )
+                            .subscribe( isAuth => this.isAuthor = isAuth && this.trustedAuthor );
                     }
                 } );
             }
@@ -78,6 +66,10 @@ export class TriggerPackageDetailsComponent implements OnInit {
         } );
     }
 
+    ngOnChanges() {
+        this.loadPackage( this.packageId, this.versionId );
+    }
+
 
 
 
@@ -87,6 +79,69 @@ export class TriggerPackageDetailsComponent implements OnInit {
 
 
     
+    /**
+     * Fetches the package (from the window's cache when the version matches)
+     * and fills in the view state. It is called from ngOnChanges instead of an input setter
+     * because both inputs must be set first, or the version could be missing.
+     *
+     * @param packageId The id of the package to show.
+     * @param versionId The version listed for the package, used to validate the cached copy.
+     */
+    private loadPackage( packageId: string, versionId: string ): void {
+        this.package = null;
+
+        this.libraryService.getPackageDetails( packageId, versionId ).subscribe( loadedPackage => {
+            if ( loadedPackage !== null && loadedPackage !== undefined ) {
+                this.package = loadedPackage;
+                this.triggerFamilies = this.buildTriggerFamilies( loadedPackage );
+
+                // A cached package can load before the author is known; ngOnInit checks later.
+                if ( this.authorId ) {
+                    this.libraryService.isAuthor( this.package.triggerPackageId, this.authorId )
+                        .subscribe( isAuth => this.isAuthor = isAuth && this.trustedAuthor );
+                }
+                this.ipcService.isPackageInstalled( this.package.triggerPackageId ).subscribe( installed => {
+                    this.isInstalled = installed;
+                } );
+
+                const version = this.package.versionHistory?.find( f => f.versionId === this.package.versionId );
+                this.notes = version.notes;
+            }
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Computes the folder breadcrumb of every trigger once, so the table does not
+     * search the folder tree on each change detection pass.
+     *
+     * @param loadedPackage The package whose triggers are listed.
+     */
+    private buildTriggerFamilies( loadedPackage: TriggerPackageMetaModel ): Record<string, string> {
+        const families: Record<string, string> = {};
+        loadedPackage.model?.triggers?.forEach( trigger => {
+            families[ trigger.triggerId ] = this.getTriggerFamily( trigger );
+        } );
+        return families;
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Returns the list of folder parents, including, the specified folder id.
      * 
@@ -218,14 +273,13 @@ export class TriggerPackageDetailsComponent implements OnInit {
      * Installs the selected package.
      */
     installPackage() {
+        // Cloned because the install remaps audio file ids in place,
+        // and a reinstall must start from the server copy.
+        const triggerPackage = _.cloneDeep( this.package );
         this.libraryService
-            .getPackage( this.package.triggerPackageId )
-            .subscribe( triggerPackage => {
-                this.libraryService
-                    .getPackageFiles( this.package.triggerPackageId )
-                    .subscribe( packageFiles => {
-                        this.installTriggerPackage( triggerPackage[ 0 ], packageFiles )
-                    } );
+            .getPackageFiles( this.package.triggerPackageId )
+            .subscribe( packageFiles => {
+                this.installTriggerPackage( triggerPackage, packageFiles );
             } );
         
     }

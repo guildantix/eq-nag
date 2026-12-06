@@ -32,7 +32,7 @@
     
             <ng-container matColumnDef="family">
                 <th mat-header-cell *matHeaderCellDef style="padding-left: 15px;"> Family </th>
-                <td mat-cell *matCellDef="let element; let i = index" style="padding-left: 15px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;" title="{{getTriggerFamily(element)}}">{{getTriggerFamily(element)}}</td>
+                <td mat-cell *matCellDef="let element; let i = index" style="padding-left: 15px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;" title="{{triggerFamilies[element.triggerId]}}">{{triggerFamilies[element.triggerId]}}</td>
             </ng-container>
     
             <ng-container matColumnDef="comments">
