@@ -1473,6 +1473,11 @@ function triggerGateChanged() {
  * @type {Map<string, number>}
  */
 const storedVariableVersions = new Map();
+/**
+ * How many compiled regexes a phrase keeps for different stored and sequential values.  Enough
+ * for the sequences that run at once, while a long run of changing values can't fill memory.
+ */
+const maximumCompiledRegexesPerPhrase = 8;
 /** Bumped when every stored variable may have changed at once, such as after loading them. */
 let allStoredVariablesVersion = 0;
 
@@ -1611,6 +1616,23 @@ function generateTriggerFns() {
                 /** @type {Record<string, RegExp>} */
                 let _phraseRegEx = {};
 
+                // The version key each phrase regex was last compiled for, so it is only
+                // compiled again after a variable changes.
+                /** @type {Record<string, string>} */
+                const _phraseVariableVersionKeys = {};
+
+                // Regexes compiled for recent version keys, so sequences that are on different
+                // values at the same time don't compile on every line.
+                /** @type {Record<string, Map<string, RegExp>>} */
+                const _phraseCompiledRegexes = {};
+
+                // The operations of each phrase that put values into its regex, and the stored
+                // variables among them, worked out once.
+                /** @type {Record<string, {key: string}[]>} */
+                const _phraseValueOperations = {};
+                /** @type {Record<string, string[]>} */
+                const _phraseStoredVariableNames = {};
+
                 /** @type {Record<string, string>} */
                 let _phraseStaticCache = {};
 
@@ -1690,9 +1712,55 @@ function generateTriggerFns() {
 
                                     // Further, we can do a better job of caching phrases, maybe an array of some type that we can loop through.
 
-                                    // If we really want to, we could divine a way to determine if the variables have changed since last check.
-                                    _phraseRegEx[ phrase.phraseId ] = compilePlayerPattern(
-                                        rgxValue, getPhraseRegexOptions( phrase ), trigger );
+                                    // A phrase with stored or sequential values is compiled below
+                                    // with the values in place; compiling it here would be wasted.
+                                    const hasValueOperations = _phraseVarConditionals[ phrase.phraseId ]?.length > 0
+                                        || _phraseSeqConditionals[ phrase.phraseId ]?.length > 0;
+                                    if ( !hasValueOperations ) {
+                                        _phraseRegEx[ phrase.phraseId ] = compilePlayerPattern(
+                                            rgxValue, getPhraseRegexOptions( phrase ), trigger );
+                                    }
+                                }
+
+                                // A lazy variable group captures too little, so it must hold the
+                                // current values. ex: phrase 'hits ${Mob}', Mob = 'Big Mob',
+                                // line 'Soandso hits Big Mob'
+                                const phraseVariableOperations = _phraseVarConditionals[ phrase.phraseId ];
+                                const phraseSequentialOperations = _phraseSeqConditionals[ phrase.phraseId ];
+                                if ( phraseVariableOperations?.length > 0 || phraseSequentialOperations?.length > 0 ) {
+                                    const variableOperations = phraseVariableOperations ?? [];
+                                    const sequentialOperations = phraseSequentialOperations ?? [];
+                                    if ( !_phraseValueOperations[ phrase.phraseId ] ) {
+                                        _phraseValueOperations[ phrase.phraseId ] = [ ...variableOperations, ...sequentialOperations ];
+                                        _phraseStoredVariableNames[ phrase.phraseId ] = variableOperations
+                                            .map( operation => operation.key );
+                                    }
+                                    // The key only differs after a value changed, so the regex is
+                                    // compiled again only then, not on every line.
+                                    const valuesVersionKey = getStoredVariablesVersionKey( _phraseStoredVariableNames[ phrase.phraseId ] )
+                                        + StringUtilities.getSequentialGroupsVersionKey(
+                                            _phraseValueOperations[ phrase.phraseId ], matchGroups );
+                                    if ( valuesVersionKey !== _phraseVariableVersionKeys[ phrase.phraseId ] ) {
+                                        _phraseVariableVersionKeys[ phrase.phraseId ] = valuesVersionKey;
+                                        const compiledRegexes = _phraseCompiledRegexes[ phrase.phraseId ] ?? new Map();
+                                        _phraseCompiledRegexes[ phrase.phraseId ] = compiledRegexes;
+                                        let compiledRegex = compiledRegexes.get( valuesVersionKey );
+                                        if ( !compiledRegex ) {
+                                            const phraseWithValues = StringUtilities.insertSequentialGroupValues(
+                                                StringUtilities.insertStoredVariableValues(
+                                                    _renderedPhrases[ phrase.phraseId ], variableOperations,
+                                                    storedVariables, matchGroups ),
+                                                sequentialOperations, matchGroups );
+                                            compiledRegex = compilePlayerPattern(
+                                                phraseWithValues, getPhraseRegexOptions( phrase ), trigger );
+                                            // Drop the oldest, the one least likely still in use.
+                                            if ( compiledRegexes.size >= maximumCompiledRegexesPerPhrase ) {
+                                                compiledRegexes.delete( compiledRegexes.keys().next().value );
+                                            }
+                                            compiledRegexes.set( valuesVersionKey, compiledRegex );
+                                        }
+                                        _phraseRegEx[ phrase.phraseId ] = compiledRegex;
+                                    }
                                 }
 
                                 let _res = _phraseRegEx[ phrase.phraseId ].exec( value );

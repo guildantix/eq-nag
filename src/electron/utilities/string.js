@@ -183,8 +183,8 @@ function parseStoredVariablesToRegexConditional( value ) {
                 return true;
             }
             if ( match?.groups[ vConditional.name ] ) {
-                const values = storedVariables[ vConditional.key ];
-                if ( values?.length > 0 ) {
+                const values = getStoredValueList( storedVariables, vConditional.key );
+                if ( values.length > 0 ) {
                     for ( let valueIndex = 0; valueIndex < values.length; valueIndex++ ) {
                         if ( compare( match.groups[ vConditional.name ], values[ valueIndex ] ) ) {
                             // Update the match group, adding a value for the key.
@@ -243,6 +243,168 @@ function parseStoredVariablesToRegexConditional( value ) {
  */
 function getEscapedString( value ) {
     return value.replace( /[-\/\\^$*+?.()|[\]{}]/g, '\\$&' );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a stored variable's values as a list. A legacy restored cache can hold a plain
+ * string, which counts as one value; a number, an object or nothing counts as no value, so
+ * the phrase can't match.
+ *
+ * @param {Record<string, string[]>} storedVariables The dictionary of stored variables.
+ * @param {string} variableName The name of the variable.
+ * @returns {string[]} The values, empty when there are none.
+ */
+function getStoredValueList( storedVariables, variableName ) {
+    const storedValue = storedVariables[ variableName ];
+    if ( Array.isArray( storedValue ) ) {
+        return storedValue;
+    }
+    return typeof storedValue === 'string' && storedValue.length > 0 ? [ storedValue ] : [];
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Lists the texts a variable's group may match: its stored values plus, for a sequential
+ * trigger, the value an earlier phrase of the sequence captured for it.
+ *
+ * @param {VConditionalOperationModel} operation The variable operation the group belongs to.
+ * @param {Record<string, string[]>} storedVariables The dictionary of stored variables.
+ * @param {Record<string, string>} sequentialGroups Groups an earlier sequential phrase matched.
+ * @returns {string[]} The distinct candidate texts, longest first.
+ */
+function getStoredVariableCandidates( operation, storedVariables, sequentialGroups ) {
+    const candidates = [ ...getStoredValueList( storedVariables, operation.key ) ];
+
+    const sequentialValue = sequentialGroups?.[ operation.key ];
+    if ( typeof sequentialValue === 'string' ) {
+        candidates.push( sequentialValue );
+    }
+
+    // Longest first, so a value that starts with another stored value is still found whole.
+    // A Set drops the duplicates in one pass; a list scan per value is quadratic for big lists.
+    return [ ...new Set( candidates ) ]
+        .filter( candidate => typeof candidate === 'string' && candidate.length > 0 )
+        .sort( ( first, second ) => second.length - first.length );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Replaces the lazy placeholder group of each stored variable in a phrase with a group that can
+ * only match the variable's current values. A lazy group captures the shortest text that lets the
+ * pattern match, which is one character for a trailing variable and a wrong start for a leading
+ * one, so the values must be part of the pattern. The group keeps its name, so the validators
+ * still find it.
+ *
+ * @example
+ *      storedVariables['Mob'] = ['Mob', 'Big Mob']
+ *      ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?-i:Big Mob|Mob)) is slain$
+ *
+ * @param {string} renderedPhrase The phrase after parseStoredVariablesToRegexConditional.
+ * @param {VConditionalOperationModel[]} operations The variable operations of the phrase.
+ * @param {Record<string, string[]>} storedVariables The dictionary of stored variables.
+ * @param {Record<string, string>} sequentialGroups Groups an earlier sequential phrase matched.
+ * @returns {string} The phrase with the current values in place.
+ */
+function insertStoredVariableValues( renderedPhrase, operations, storedVariables, sequentialGroups ) {
+    let output = renderedPhrase;
+    operations.forEach( operation => {
+        const candidates = getStoredVariableCandidates( operation, storedVariables, sequentialGroups );
+        // (?-i: ) keeps the values exact under Ignore Case, so the exact validator never sees a
+        // case variant and a later exact match on the line is still found.
+        // With nothing to match, the group must fail, as an unset variable never matches.
+        const alternation = candidates.length > 0
+            ? '(?-i:' + candidates.map( candidate => getEscapedString( candidate ) ).join( '|' ) + ')'
+            : '(?!)';
+        output = output.split( `(?<${operation.name}>.+?)` ).join( `(?<${operation.name}>${alternation})` );
+    } );
+    return output;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Builds a cheap text that changes whenever a value an earlier sequential phrase captured for
+ * one of the operations' keys changes, so the caller knows when the phrase regex needs compiling
+ * again.  Stored values are not part of it; the log watcher counts those changes per variable.
+ *
+ * @param {{key: string}[]} operations The variable and sequential operations of the phrase.
+ * @param {Record<string, string>} sequentialGroups Groups an earlier sequential phrase matched.
+ * @returns {string} The version key.
+ */
+function getSequentialGroupsVersionKey( operations, sequentialGroups ) {
+    let versionKey = '';
+    for ( let operationIndex = 0; operationIndex < operations.length; operationIndex++ ) {
+        versionKey += '\u0001' + ( sequentialGroups?.[ operations[ operationIndex ].key ] ?? '' );
+    }
+    return versionKey;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Replaces the lazy placeholder group of each sequential key whose value an earlier phrase already
+ * captured with a group that can only match that value. A lazy group captures the shortest text
+ * that lets the pattern match, which is too little for a trailing key and a wrong start for a
+ * leading one. A key without a known value keeps the lazy group.
+ *
+ * @example
+ *      sequentialGroups.target = 'Big Mob'
+ *      ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?-i:Big Mob)) is slain$
+ *
+ * @param {string} renderedPhrase The phrase after parseSequentialGroupsToRegexConditionals.
+ * @param {SConditionalOperationModel[]} operations The sequential operations of the phrase.
+ * @param {Record<string, string>} sequentialGroups Groups an earlier sequential phrase matched.
+ * @returns {string} The phrase with the known values in place.
+ */
+function insertSequentialGroupValues( renderedPhrase, operations, sequentialGroups ) {
+    let output = renderedPhrase;
+    operations.forEach( operation => {
+        const knownValue = sequentialGroups?.[ operation.key ];
+        if ( typeof knownValue === 'string' && knownValue.length > 0 ) {
+            output = output.split( `(?<${operation.name}>.+?)` )
+                .join( `(?<${operation.name}>(?-i:${getEscapedString( knownValue )}))` );
+        }
+    } );
+    return output;
 }
 
 
@@ -477,42 +639,55 @@ function parseSequentialGroupsToRegexConditionals( value ) {
         operations: [],
     };
 
-    // \${(.[^}]*)}     Your ${SpellBeingCast} spell is interrupted.
-    //                      Full match	47-63	{SpellBeingCast}
-    //                      Group 1.	n/a	SpellBeingCast
-    let namedResults = [ ...value.matchAll( /\?{(.[^}]*)}/g ) ];
+    // Sequential values are only known at runtime, once an earlier phrase has matched, so the
+    // placeholder group below is swapped for the known value by insertSequentialGroupValues, and
+    // the phrase is compiled again whenever that value changes.
+    // ex: the phrase 'Soandso hits ?{target}' becomes 'Soandso hits (?<nag_x>.+?)' here, and
+    //     'Soandso hits (?<nag_x>(?-i:Big Mob))' once target was captured as 'Big Mob'.
+    // A named group can only be declared once, so a key used again in the same phrase becomes
+    // a backreference to the first one's group, and so must match the same text.
+    /** @type {Record<string, SConditionalOperationModel>} */
+    const operationsByKey = {};
 
-    // (?<nag_seq_${key}>.+?)
-    // returns a function that takes in the groups, and returns true/false if key matches. This happens after the regex has been executed.
-    
-    if ( namedResults?.length > 0 ) {
-        for ( let m = 0; m < namedResults.length; m++ ) {
-
-            /** @type {SConditionalOperationModel} */
-            const sConditional = {};
-
-            sConditional.key = namedResults[ m ][ 1 ];
-            sConditional.name = 'nag_' + nagId();
-
-            const captureGroupRgx = `(?<${sConditional.name}>.+?)`;
-            output.value = value.replace( RegExp( `\\?{${sConditional.key}}`, 'g' ), captureGroupRgx );
-
-            sConditional.validatorFn = ( match, sequentialMatch ) => {
-                if ( match?.groups[ sConditional.name ] ) {
-                    const value = sequentialMatch?.groups[ sConditional.key ];
-                    if ( compare( match.groups[ sConditional.name ], value ) ) {
-                        // Update the match group, adding a value for the key.
-                        match.groups[ sConditional.key ] = value;
-                        return true;
-                    }
-                }
-                return false;
-            }
-            
-            output.operations.push( sConditional );
+    // \?{(.[^}]*)}     ?{target} has been slain by ?{player}!
+    //                      Full match: ?{target}
+    //                      Group 1: target
+    // (?<nag_x>.+?) is the placeholder; the validator then checks the captured text against the
+    // sequential groups. This happens after the regex has been executed.
+    output.value = value.replace( /\?{(.[^}]*)}/g, ( fullMatch, key ) => {
+        if ( operationsByKey[ key ] ) {
+            return `\\k<${operationsByKey[ key ].name}>`;
         }
-    }
-    
+
+        // The validator below reads the group name and key from this object.
+        /** @type {SConditionalOperationModel} */
+        const sConditional = {};
+
+        sConditional.key = key;
+        sConditional.name = 'nag_' + nagId();
+
+        sConditional.validatorFn = ( match, sequentialMatch ) => {
+            // A group in an alternation branch the match did not take has nothing to check.
+            if ( match?.groups !== undefined && match.groups[ sConditional.name ] === undefined ) {
+                return true;
+            }
+            if ( match?.groups[ sConditional.name ] ) {
+                // The first phrase of a sequence has no captured groups yet, so it can't match.
+                const value = sequentialMatch?.groups?.[ sConditional.key ];
+                if ( compare( match.groups[ sConditional.name ], value ) ) {
+                    // Update the match group, adding a value for the key.
+                    match.groups[ sConditional.key ] = value;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        output.operations.push( sConditional );
+        operationsByKey[ key ] = sConditional;
+        return `(?<${sConditional.name}>.+?)`;
+    } );
+
     return output;
 }
 
@@ -1414,6 +1589,9 @@ let StringUtilities = {
     isNullOrWhitespace: isNullOrWhitespace,
     parseStoredVariablesToRegex: parseStoredVariablesToRegex,
     parseStoredVariablesToRegexConditional: parseStoredVariablesToRegexConditional,
+    insertStoredVariableValues: insertStoredVariableValues,
+    getSequentialGroupsVersionKey: getSequentialGroupsVersionKey,
+    insertSequentialGroupValues: insertSequentialGroupValues,
     parseStoredVariablesToLiteral: parseStoredVariablesToLiteral,
     parseStoredVariablesToLiteralArray: parseStoredVariablesToLiteralArray,
     getStoredVariableNames: getStoredVariableNames,

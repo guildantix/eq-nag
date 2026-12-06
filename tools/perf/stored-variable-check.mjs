@@ -1,5 +1,5 @@
-// Checks how stored variables (${Name}) are expanded in trigger phrases
-// (src/electron/utilities/string.js).
+// Checks how stored variables (${Name}) and sequential values (?{key}) are used in trigger
+// phrases (src/electron/utilities/string.js).
 //
 //   node tools/perf/stored-variable-check.mjs
 //       Runs the cases below and prints one line per failure.  Exits with 1 if any failed.
@@ -60,20 +60,51 @@ function same( first, second ) {
 
 /**
  * Tells whether a regex phrase matches a log line the way the log watcher decides it: the
- * pattern must match and every stored variable it used must pass its validator.
+ * stored values are put into the pattern, the pattern must match and every stored variable
+ * it used must pass its validator.
  *
  * @param {string} phrase The regex phrase, with ${Name} variables.
  * @param {Record<string, any>} storedVariables The stored variables.
  * @param {string} line The log line, without its timestamp.
+ * @param {string} [flags] The regex flags, such as i for Ignore Case.
  * @returns {boolean}
  */
-function regexPhraseMatches( phrase, storedVariables, line ) {
+function regexPhraseMatches( phrase, storedVariables, line, flags ) {
     const conditional = StringUtilities.parseStoredVariablesToRegexConditional( phrase, storedVariables );
-    const result = new RegExp( conditional.value ).exec( line );
+    const pattern = StringUtilities.insertStoredVariableValues( conditional.value, conditional.operations, storedVariables, undefined );
+    const result = new RegExp( pattern, flags ).exec( line );
     if ( !result ) {
         return false;
     }
     return conditional.operations.every( operation => operation.validatorFn( result, storedVariables ) );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Tells whether a sequential phrase matches a log line the way the log watcher decides it,
+ * given the values earlier phrases of the sequence captured.
+ *
+ * @param {string} phrase The regex phrase, with ?{key} values.
+ * @param {Record<string, string>} sequentialGroups The values captured so far, by key.
+ * @param {string} line The log line, without its timestamp.
+ * @returns {boolean}
+ */
+function sequentialPhraseMatches( phrase, sequentialGroups, line ) {
+    const conditional = StringUtilities.parseSequentialGroupsToRegexConditionals( phrase );
+    const pattern = StringUtilities.insertSequentialGroupValues( conditional.value, conditional.operations, sequentialGroups );
+    const result = new RegExp( pattern ).exec( line );
+    if ( !result ) {
+        return false;
+    }
+    return conditional.operations.every( operation => operation.validatorFn( result, { groups: sequentialGroups } ) );
 }
 
 // ---- Plain phrases: every combination of stored values ----
@@ -138,6 +169,66 @@ check( regexPhraseMatches( '${First} hits|${Second} dies', branchVariables, 'ab 
 check( regexPhraseMatches( '${First} hits|${Second} dies', branchVariables, 'cd dies' ), 'branch: top level, second' );
 check( !regexPhraseMatches( '${First} hits|${Second} dies', branchVariables, 'cd hits' ), 'branch: top level, wrong ending' );
 check( regexPhraseMatches( '^${First}|${Second}$', branchVariables, 'ab and more' ), 'branch: anchors, first' );
+check( regexPhraseMatches( '(${First}|${Second}) hits', branchVariables, 'cd hits' ), 'branch: group, second variable' );
+check( regexPhraseMatches( '(?<who>${First}|${Second}) hits', branchVariables, 'cd hits' ), 'branch: inside a named group' );
+check( regexPhraseMatches( '^${First}|${Second}$', branchVariables, 'x cd' ), 'branch: anchors, second' );
+
+// ---- Regex phrases: the group must hold the stored values ----
+
+const captureVariables = {
+    Mob: [ 'Mob', 'Big Mob' ],
+    Pet: [ 'Soandso (pet)', 'a.b|c' ],
+    One: [ 'x' ],
+    Empty: [ '' ],
+    Nothing: [],
+};
+
+check( regexPhraseMatches( 'hits ${Mob}', captureVariables, 'Soandso hits Big Mob' ), 'capture: trailing variable keeps the whole value' );
+check( regexPhraseMatches( 'hits ${Mob}', captureVariables, 'Soandso hits Mob' ), 'capture: trailing variable, shorter value' );
+check( regexPhraseMatches( '^${Mob} hits', captureVariables, 'Big Mob hits you' ), 'capture: leading variable, anchored' );
+check( regexPhraseMatches( '${Mob} hits', captureVariables, 'Soandso says Big Mob hits you' ), 'capture: leading variable, unanchored' );
+check( !regexPhraseMatches( '${Mob} hits', captureVariables, 'Soandso says Other hits you' ), 'capture: unanchored, other text' );
+check( regexPhraseMatches( '^${Mob} and ${One}', captureVariables, 'Big Mob and x' ), 'capture: two variables' );
+check( regexPhraseMatches( '^${Mob} and ${Mob}$', captureVariables, 'Mob and Mob' ), 'capture: repeated variable' );
+check( !regexPhraseMatches( '^${Mob} and ${Mob}$', captureVariables, 'Mob and Big Mob' ), 'capture: repeated variable, different text' );
+check( regexPhraseMatches( '^${Pet} bites', captureVariables, 'Soandso (pet) bites' ), 'capture: parentheses in a value' );
+check( regexPhraseMatches( 'x ${Pet}$', captureVariables, 'x a.b|c' ), 'capture: dot and pipe in a value' );
+check( !regexPhraseMatches( 'x ${Pet}$', captureVariables, 'x aXb' ), 'capture: a dot in a value is not a wildcard' );
+check( !regexPhraseMatches( '^${Empty} x', captureVariables, ' x' ), 'capture: an empty value does not match' );
+check( !regexPhraseMatches( '^${Nothing} x', captureVariables, 'q x' ), 'capture: no values does not match' );
+check( !regexPhraseMatches( '^${Missing} x', captureVariables, 'q x' ), 'capture: unknown variable does not match' );
+check( !regexPhraseMatches( '${Mob} hits', captureVariables, 'big mob hits you', 'i' ), 'capture: values stay exact under Ignore Case' );
+check( regexPhraseMatches( '${Mob} hits', captureVariables, 'BIG big Mob hits you', 'i' ), 'capture: an exact value later in the line is found' );
+
+const longList = { Name: Array.from( { length: 5000 }, ( _, valueIndex ) => `Some Name ${valueIndex}` ) };
+check( regexPhraseMatches( '^${Name} hits', longList, 'Some Name 4999 hits you' ), 'capture: many values, the last one' );
+check( regexPhraseMatches( '^${Name} hits', longList, 'Some Name 1 hits you' ), 'capture: many values, one that starts another' );
+check( !regexPhraseMatches( '^${Name} hits', longList, 'Some Name 5000 hits you' ), 'capture: many values, one not stored' );
+
+// ---- Sequential phrases: the group must hold the value captured earlier ----
+
+check( sequentialPhraseMatches( 'Soandso hits ?{target}', { target: 'Big Mob' }, 'Soandso hits Big Mob' ), 'sequential: trailing key keeps the whole value' );
+check( sequentialPhraseMatches( '^?{target} dies', { target: 'Big Mob' }, 'Big Mob dies' ), 'sequential: leading key, anchored' );
+check( sequentialPhraseMatches( '?{target} dies', { target: 'Big Mob' }, 'Soandso says Big Mob dies' ), 'sequential: leading key, unanchored' );
+check( !sequentialPhraseMatches( '?{target} dies', { target: 'Big Mob' }, 'Soandso says Other dies' ), 'sequential: other text does not match' );
+check( sequentialPhraseMatches( '^?{first} hits ?{second}$', { first: 'Soandso', second: 'Big Mob' }, 'Soandso hits Big Mob' ), 'sequential: two keys' );
+check( !sequentialPhraseMatches( '^?{first} hits ?{second}$', { first: 'Soandso', second: 'Big Mob' }, 'Big Mob hits Soandso' ), 'sequential: two keys, swapped' );
+check( sequentialPhraseMatches( '^?{target} and ?{target}$', { target: 'Big Mob' }, 'Big Mob and Big Mob' ), 'sequential: repeated key' );
+check( !sequentialPhraseMatches( '^?{target} and ?{target}$', { target: 'Big Mob' }, 'Big Mob and Mob' ), 'sequential: repeated key, different text' );
+check( sequentialPhraseMatches( 'x ?{target}$', { target: 'a.b|c (pet)' }, 'x a.b|c (pet)' ), 'sequential: metacharacters in a value' );
+check( !sequentialPhraseMatches( 'x ?{target}$', { target: 'a.b' }, 'x aXb' ), 'sequential: a dot in a value is not a wildcard' );
+check( !sequentialPhraseMatches( '^?{target} dies', {}, 'Big Mob dies' ), 'sequential: no value captured yet does not match' );
+check( !sequentialPhraseMatches( '^?{target} dies', { target: 'Big Mob' }, 'big mob dies' ), 'sequential: values stay exact' );
+
+check( sequentialPhraseMatches( '^(?:?{first}|?{second}) dies', { first: 'ab', second: 'cd' }, 'cd dies' ), 'sequential: keys in different branches, second' );
+check( sequentialPhraseMatches( '^(?:?{first}|?{second}) dies', { first: 'ab', second: 'cd' }, 'ab dies' ), 'sequential: keys in different branches, first' );
+check( !sequentialPhraseMatches( '^(?:?{first}|?{second}) dies', { first: 'ab', second: 'cd' }, 'ef dies' ), 'sequential: keys in different branches, neither' );
+
+const sequentialOperations = [ { key: 'target' }, { key: 'other' } ];
+check( StringUtilities.getSequentialGroupsVersionKey( sequentialOperations, { target: 'a' } )
+    !== StringUtilities.getSequentialGroupsVersionKey( sequentialOperations, { target: 'b' } ), 'version key: changes with a captured value' );
+check( StringUtilities.getSequentialGroupsVersionKey( sequentialOperations, { target: 'a' } )
+    === StringUtilities.getSequentialGroupsVersionKey( sequentialOperations, { target: 'a', unrelated: 'z' } ), 'version key: ignores other keys' );
 
 console.log( `${checks - failures} of ${checks} checks passed.` );
 process.exit( failures > 0 ? 1 : 0 );
