@@ -95,6 +95,34 @@ function parseTimestamp( line ) {
 
 
 /**
+ * Tells whether the given log text, after the timestamp, is a chat line or an emote.  Combat
+ * text can be quoted inside chat, so these lines are never kept.  Every chat line ends with
+ * the closing quote and every emote starts with a tilde.
+ * Chat: Soandso tells the guild, 'Xyzzy hits Plinkus for 100 points of damage.'
+ * Emote: ~Soandso hits Plinkus for 100 points of damage.
+ *
+ * @returns {boolean} True when the text is chat or an emote.
+ *
+ * @param {string} text The log text after the timestamp.
+ */
+function isChatOrEmoteText( text ) {
+    let lastIndex = text.length - 1;
+    while ( lastIndex >= 0 && text.charCodeAt( lastIndex ) <= 32 ) {
+        lastIndex--;
+    }
+    return text.charCodeAt( 0 ) === 126 || ( lastIndex >= 0 && text.charCodeAt( lastIndex ) === 39 );
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Tells whether the given log line can matter to a recap.
  *
  * @returns {boolean} True when the line is worth keeping.
@@ -103,6 +131,9 @@ function parseTimestamp( line ) {
  * @param {{ suffixes: Set<string>, suffixLength: number }} landing The landing index.
  */
 function isRelevantLine( line, landing ) {
+    if ( isChatOrEmoteText( line.substring( textOffset ) ) ) {
+        return false;
+    }
     return prefilterRgx.test( line ) || landing.suffixes.has( line.slice( -landing.suffixLength ) );
 }
 

@@ -1,5 +1,5 @@
 const _ = require( 'lodash' );
-const { CombatParser } = require( './combat-parser' );
+const { CombatParser, isChatOrEmoteText } = require( './combat-parser' );
 const { nagLog } = require( './nag-console' );
 const { whoLineRegex } = require( './everquest' );
 
@@ -80,8 +80,9 @@ const combatRgx = {
     // TAKP: Only the person being healed has a logged message. Useless for metrics, removed for TAKP.
     // Healing: /^.*/gi,
     
-    // ^${target} has been slain by [^!]*!$
-    SlainBy: /^(?<target>.+?) (has|have) been slain by (?<actor>[^!]*)!$/gi,
+    // ^${target} (was|has been|have been) slain by [^!]*!$
+    // Sample: Soandso was slain by Xyzzy!
+    SlainBy: /^(?<target>.+?) (was|has been|have been) slain by (?<actor>[^!]*)!$/gi,
 
     // ^You have slain ${target}!$
     YouHaveSlain: /^You have slain (?<target>.*)!$/gi,
@@ -161,6 +162,11 @@ class TakpCombatParser extends CombatParser {
             
             this._updateEntityVerifications( [ entry.log ] );
 
+            // Chat lines can contain damage-shaped text, and emotes can too.
+            if ( isChatOrEmoteText( entry.log ) ) {
+                return undefined;
+            }
+
             const timestamp = new Date( entry.timestamp );
             
             if ( padTime > 0 ) {
@@ -184,11 +190,6 @@ class TakpCombatParser extends CombatParser {
             regxResult = regxResult == null ? executCombatRgx( combatRgx.NecroCharmed, entry.log ) : regxResult;
             if ( regxResult !== null ) {
                 this._addCharmEvent( timestamp, regxResult.groups.charmPet, logLine );
-                return undefined;
-            }
-
-            // Chat lines can contain damage-shaped text.
-            if ( entry.log.indexOf( ", '" ) > -1 ) {
                 return undefined;
             }
 

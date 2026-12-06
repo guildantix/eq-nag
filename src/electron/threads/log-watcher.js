@@ -2269,11 +2269,23 @@ function parseLogEntries( raw, simulating, padTime ) {
         // https://regex101.com/r/n9aOlR/1
         // ^(?<author>Name|Name2) .*{NAG:(?<quickShareId>.+?)}
 
-        // Every share link contains {NAG:, so most lines can skip these checks.
-        const hasNagLink = log.includes( '{NAG:' );
+        // A share link can only arrive in a chat line, which ends with the closing quote, or in the
+        // guild MOTD, so most lines skip the search for the link text.
+        // Chat: Soandso tells the guild, 'new timers {NAG:quick-share/abc123}'
+        // MOTD: GUILD MOTD: Soandso - timers {NAG:package/abc123}
+        let lastCharIndex = log.length - 1;
+        while ( lastCharIndex >= 0 && log.charCodeAt( lastCharIndex ) <= 32 ) {
+            lastCharIndex--;
+        }
+        const mayHoldNagLink = ( lastCharIndex >= 0 && log.charCodeAt( lastCharIndex ) === 39 ) || log.startsWith( 'GUILD MOTD:' );
+        const hasNagLink = mayHoldNagLink && log.includes( '{NAG:' );
+
+        // Ignore the share links this character sent, so sharing does not open
+        // the character's own import dialog.
+        const isOwnLine = log.startsWith( 'You ' );
 
         // Capture quickshares, when enabled.
-        const quickShare = !enableQuickShareImports || !hasNagLink ? null : quickShareRegx.exec( log );
+        const quickShare = !enableQuickShareImports || !hasNagLink || isOwnLine ? null : quickShareRegx.exec( log );
         if ( quickShare && quickShare.groups?.quickShareId ) {
             if ( quickShareAuthorsListType === QuickShareAuthorListTypes.Whitelist && quickShare.groups?.author ) {
                 // Whitelist will only share if the author is known and in the
@@ -2298,7 +2310,7 @@ function parseLogEntries( raw, simulating, padTime ) {
 
         }
 
-        const p2p = hasNagLink ? p2pRegex.exec( log ) : null;
+        const p2p = !hasNagLink || isOwnLine ? null : p2pRegex.exec( log );
         if ( p2p && p2p.groups?.chatRoomId && p2p.groups?.player != 'You' && p2p.groups?.player != 'you' && p2p.groups?.player != characterName ) {
             let link = createChatRoomLink( p2p.groups.chatRoomId );
             ipcRenderer.send( 'chat-room:link-received', {
@@ -2308,7 +2320,7 @@ function parseLogEntries( raw, simulating, padTime ) {
             } );
         }
 
-        const quickSharePackage = hasNagLink ? packageShareRegx.exec( log ) : null;
+        const quickSharePackage = !hasNagLink || isOwnLine ? null : packageShareRegx.exec( log );
         if ( quickSharePackage && quickSharePackage.groups?.packageId ) {
             ipcRenderer.send( 'quicksharePackage_captured', quickSharePackage.groups.packageId );
         }

@@ -228,6 +228,34 @@ const minifyCombatLogs = ( eventLogs ) => {
 
 
 
+/**
+ * Tells whether the given log text, after the timestamp, is a chat line or an emote.  Combat
+ * text can be quoted inside chat, so these lines must never reach the combat patterns.  Every
+ * chat line ends with the closing quote and every emote starts with a tilde.
+ * Chat: Soandso tells the guild, 'Xyzzy hits Plinkus for 100 points of damage.'
+ * Emote: ~Soandso hits Plinkus for 100 points of damage.
+ *
+ * @returns {boolean} True when the text is chat or an emote and is not combat.
+ *
+ * @param {string} text The log text after the timestamp.
+ */
+const isChatOrEmoteText = ( text ) => {
+    let lastIndex = text.length - 1;
+    while ( lastIndex >= 0 && text.charCodeAt( lastIndex ) <= 32 ) {
+        lastIndex--;
+    }
+    return text.charCodeAt( 0 ) === 126 || ( lastIndex >= 0 && text.charCodeAt( lastIndex ) === 39 );
+};
+
+
+
+
+
+
+
+
+
+
 const combatRgx = {
     // Melee damage. (learn|learns|) [https://regex101.com/r/oMsgre/3]
     // NOTES: 
@@ -260,8 +288,9 @@ const combatRgx = {
     // Healing [https://regex101.com/r/8Xtkrq/2]
     Healing: /^(?<actor>.+?) (has been\s)?healed (?<target>.+?) (?<healDuration>over time for|for) (?<healActual>[0-9]*) (\((?<healLiteral>[0-9]*)\) )?hit points by (?<healType>.+?)\.[\s]?(\((?<modifiers>.*)?\))?/i,
     
-    // ^${target} has been slain by [^!]*!$
-    SlainBy: /^(?<target>.+?) (has|have) been slain by (?<actor>.+?)!/i,
+    // ^${target} (was|has been|have been) slain by [^!]*!$
+    // Sample: Soandso was slain by Xyzzy!
+    SlainBy: /^(?<target>.+?) (was|has been|have been) slain by (?<actor>.+?)!/i,
 
     // ^You have slain ${target}!$
     YouHaveSlain: /^(?<actor>You) have slain (?<target>.+?)!/i,
@@ -319,6 +348,10 @@ const combatRgx = {
 }
 
 const playerWhoRgx = whoLineRegex;
+
+// Raid filter output, which has no race and ends with the group.  Group is a number or None.
+// Sample: "[60 Warlord (Warrior)] Soandso (Group: 3)"
+const playerWhoRaidRgx = /^(OFFLINEMODE)?\[(?<level>\d+)\s(?<classTitleOrName>.+?)\s\((?<classRealName>[^()]+?)\)\]\s(?<player>\S+)\s\(Group:\s(?<group>\d+|None)\)/i;
 
 
 
@@ -921,6 +954,11 @@ class CombatParser {
             
             this._updateEntityVerifications( [ entry.log ] );
 
+            // Plain-text check first, so chat and emotes skip every pattern below.
+            if ( isChatOrEmoteText( entry.log ) ) {
+                return undefined;
+            }
+
             const timestamp = new Date( entry.timestamp );
 
             if ( padTime > 0 ) {
@@ -1255,6 +1293,12 @@ class CombatParser {
             const timestamp = new Date( key );
             for ( let i = logs.length - 1; i >= 0; i-- ) {
 
+                // Chat that quotes combat text must not show up in the recap. The fight-length
+                // trim above still counts these lines, so the recap covers the same time span.
+                if ( isChatOrEmoteText( logs[ i ] ) ) {
+                    continue;
+                }
+
                 let regxResult = null;
 
                 regxResult = executCombatRgx( combatRgx.MeleeDamage, logs[ i ] );
@@ -1500,7 +1544,7 @@ class CombatParser {
                 }
             }
 
-            let playerWho = executCombatRgx( this._playerWhoRgx, lines[ i ] );
+            const playerWho = executCombatRgx( playerWhoRaidRgx, lines[ i ] ) ?? executCombatRgx( this._playerWhoRgx, lines[ i ] );
             if ( playerWho !== null && playerWho.groups != null && playerWho.groups.player != null ) {
                 const playerName = playerWho.groups.player;
                 const playerClassName = playerWho.groups.classAbbrv ?
@@ -3278,4 +3322,5 @@ class CombatParser {
 module.exports = {
     CombatParser,
     minifyCombatLogs,
+    isChatOrEmoteText,
 };
