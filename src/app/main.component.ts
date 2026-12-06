@@ -9,13 +9,15 @@ import { customAlphabet } from 'nanoid';
 import { SetupService } from './setup/setup.service';
 import { CharactersListComponent } from './characters-list/characters-list.component';
 import { TriggerLibraryService } from './windows/trigger-library.service';
-import { forkJoin, Observable, timer } from 'rxjs';
+import { forkJoin, Observable, of, timer } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { ColoredString } from './dialogs/dialog.model';
 import { SettingsComponent } from './settings/settings-component/settings.component';
 import { QuickShareService } from './core/quick-share.service';
 import { ShareFileService } from './core/share-file.service';
 import { TriggersComponent } from './triggers/triggers.component';
 import { JoinChatRoomDialogResult } from './dialogs/join-chat-room-dialog/join-chat-room-dialog.component';
+import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, SkippedSound, toSkippedSound } from './utilities/package-file-ids';
 
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
@@ -66,6 +68,13 @@ export class MainComponent implements OnInit {
     public showingUpdateConfirmation: boolean = false;
     public dropActive: boolean = false;
     private _dragDepth: number = 0;
+
+    /**
+     * The package versions whose update was skipped because their sounds are too big, by package
+     * id.  The 5 minute update check leaves a package alone until the library has a newer version,
+     * so the same files are not downloaded and the same error is not shown every time.
+     */
+    private readonly skippedPackageVersions: Record<string, string> = {};
 
     @ViewChild( 'fileSelector' ) private fileSelector: ElementRef<HTMLInputElement>;
     @ViewChild( 'characterList', { static: true } ) private characterList: CharactersListComponent;
@@ -531,63 +540,111 @@ export class MainComponent implements OnInit {
 
                 this.libraryService.getLatestVersionInfo( ids ).subscribe( infos => {
                     let packagesWithUpdates: string[] = [];
+                    const latestVersionIds: Record<string, string> = {};
 
                     // Check each package for udpates.
                     infos?.forEach( latestInfo => {
                         let currentInfo = installedPackages.find( f => f.packageId === latestInfo.TriggerPackageId );
-                        if ( currentInfo.versionId !== latestInfo.CurrentVersionId ) {
+                        latestVersionIds[ latestInfo.TriggerPackageId ] = latestInfo.CurrentVersionId;
+                        if ( currentInfo.versionId !== latestInfo.CurrentVersionId
+                            && this.skippedPackageVersions[ currentInfo.packageId ] !== latestInfo.CurrentVersionId ) {
                             packagesWithUpdates.push( currentInfo.packageId );
                         }
                     } );
 
                     if ( packagesWithUpdates?.length > 0 ) {
                         
-                        let sb = this.snackBar.open( `There are updates to ${packagesWithUpdates.length + 1} trigger package(s).  Installing updates in the background.`, 'dismiss', { duration: 5000 } );
+                        const sb = this.snackBar.open( `There are updates to ${packagesWithUpdates.length} trigger package(s).  Installing updates in the background.`, 'dismiss', { duration: 5000 } );
 
                         this.libraryService
                             .getPackage( packagesWithUpdates )
                             .subscribe( packages => {
                                 let installedCount = 0;
                                 const updateResults: ShareInstallResult[] = [];
+                                let failedCount = 0;
+                                const skippedSounds: SkippedSound[] = [];
+
+                                const installNext = ( installResult?: ShareInstallResult ) => {
+                                    installedCount += 1;
+                                    if ( installResult ) {
+                                        updateResults.push( installResult );
+                                    }
+                                    if ( installedCount < packages?.length ) {
+                                        installPackage( packages[ installedCount ] );
+                                    } else {
+                                        sb?.dismiss();
+                                        if ( failedCount === 0 ) {
+                                            const successMessage = 'All updates installed successfully!';
+                                            const total = ShareInstallResult.combine( updateResults );
+                                            const outcomeMessage = ShareInstallResult.describeOutcome( total, successMessage );
+
+                                            // Sounds that were skipped are named too, so the user
+                                            // knows why a sound is missing.
+                                            let message = outcomeMessage;
+                                            if ( skippedSounds.length > 0 ) {
+                                                const outcomeText = outcomeMessage === successMessage ? 'Updates installed.' : outcomeMessage;
+                                                message = `${outcomeText}  ${describeSkippedSounds( skippedSounds )}`;
+                                            }
+
+                                            const duration = message === successMessage ? 5000 : 10000;
+                                            this.snackBar.open( message, 'dismiss', { duration: duration } );
+                                        }
+                                        this.ipcService.requestTick();
+                                        window.setTimeout( () => this.checkForTriggerUpdates(), updateIntervalDuration );
+                                    }
+                                };
 
                                 const installPackage = ( pkg: TriggerPackageMetaModel ) => {
                                     this.libraryService
                                         .getPackageFiles( pkg.triggerPackageId )
                                         .subscribe( packageFiles => {
-                                            
-                                            this.ipcService.getAudioFiles().subscribe( existingAudioFiles => {
-                                                // Adding a timer makes the following easier and I'm being lazy today.
-                                                let importTasks: Observable<any>[] = [ timer( 1 ) ];
-                                    
-                                                // We need to install all new files.
-                                                packageFiles?.forEach( file => {
-                                                    if ( existingAudioFiles.findIndex( f => f.fileId === file.fileId ) === -1 ) {
-                                                        // If the package file doesn't exist, install it.
-                                                        importTasks.push( this.ipcService.importPackageFile( file ) );
-                                                    }
-                                                } );
-        
-                                                forkJoin( importTasks ).subscribe( results => {
-                                                    // Missing package overlays are caught in the main component's ngInit event.
-                                                    this.ipcService.installTriggerPackage( pkg ).subscribe( installResult => {
-                                                        installedCount += 1;
-                                                        updateResults.push( installResult );
-                                                        if ( installedCount < packages?.length ) {
-                                                            installPackage( packages[ installedCount ] );
-                                                        } else {
-                                                            sb?.dismiss();
-                                                            const successMessage = 'All updates installed successfully!';
-                                                            const total = ShareInstallResult.combine( updateResults );
-                                                            const message = ShareInstallResult.describeOutcome( total, successMessage );
 
-                                                            const duration = message === successMessage ? 5000 : 10000;
-                                                            this.snackBar.open( message, 'dismiss', { duration: duration } );
-                                                            this.ipcService.requestTick();
-                                                            window.setTimeout( () => this.checkForTriggerUpdates(), updateIntervalDuration );
-                                                        }
-                                                    } );
+                                            // A package whose sounds are too big in total is left
+                                            // out, and later checks skip this version of it.
+                                            const sizeProblem = findSoundTotalProblem( packageFiles );
+                                            if ( sizeProblem ) {
+                                                const skippedId = pkg.triggerPackageId;
+                                                this.skippedPackageVersions[ skippedId ] = latestVersionIds[ skippedId ];
+                                                console.error( `Package update skipped. ${sizeProblem}` );
+                                                failedCount += 1;
+                                                this.snackBar.open( `${sizeProblem} The package update was not installed.`, 'dismiss', { duration: 10000 } );
+                                                installNext();
+                                                return;
+                                            }
+
+                                            // Adding a timer makes the following easier and I'm
+                                            // being lazy today.
+                                            const importTasks: Observable<any>[] = [ timer( 1 ) ];
+
+                                            // Files already stored locally with identical
+                                            // contents are reused; a different local file is
+                                            // never replaced.  A sound that can't be saved is
+                                            // skipped, so the rest of the package still installs.
+                                            packageFiles?.forEach( file => {
+                                                const skipOnError = catchError( error => of( toSkippedSound( file, error ) ) );
+                                                importTasks.push( this.ipcService.importPackageFile( file ).pipe( skipOnError ) );
+                                            } );
+
+                                            forkJoin( importTasks ).subscribe( results => {
+                                                // Files that collided with a different local
+                                                // file were stored under new ids.  Skipped files
+                                                // are removed from the actions that use them.
+                                                const fileIdMap = buildFileIdMap( packageFiles, results.slice( 1 ) );
+                                                remapAudioFileIds( pkg.model?.triggers, fileIdMap );
+                                                skippedSounds.push( ...getSkippedSounds( results.slice( 1 ) ) );
+
+                                                // Missing package overlays are caught in the
+                                                // main component's ngInit event.
+                                                this.ipcService.installTriggerPackage( pkg ).subscribe( installResult => {
+                                                    installNext( installResult );
                                                 } );
-                                            
+                                            }, error => {
+                                                // Move on to the next package, so the checks
+                                                // keep going.
+                                                console.error( 'Could not save a sound from a package update.', error );
+                                                failedCount += 1;
+                                                this.snackBar.open( 'A sound from this package update could not be saved, so it was not installed.', 'dismiss', { duration: 10000 } );
+                                                installNext();
                                             } );
                                             
                                         } );

@@ -5,6 +5,7 @@ import { MatDialog, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dial
 import { MatTree, MatTreeFlatDataSource, MatTreeFlattener } from '@angular/material/tree';
 import { combineLatest, EMPTY, forkJoin, Observable, of } from 'rxjs';
 import { switchMap } from 'rxjs/operators';
+import { findSoundSizeProblem } from 'src/app/utilities/package-file-ids';
 import { describeUnshareableIcons, fileMaxIconLength, serverMaxIconLength } from 'src/app/utilities/timer-icons';
 import { AuthorModel, OverlayWindowModel, PackageFileModel, PackageFolder, PackageTrigger, QuickShareFileModel, QuickShareMetaModel, QuickShareModel, ShareFilePayload, ShareInstallResult, TriggerAction, TriggerFolder, TriggerModel } from 'src/app/core.model';
 import { IpcService } from 'src/app/ipc.service';
@@ -584,6 +585,14 @@ export class PrepareQuickShareDialogComponent implements OnInit {
     
                     } );
                 } );
+
+                // A share is limited in the size of each sound and of all sounds together.
+                const sizeProblem = findSoundSizeProblem( quickShareFiles );
+                if ( sizeProblem ) {
+                    this.snackBar.open( `${sizeProblem} Remove it from the share or use a smaller sound.`, 'Dismiss', { duration: 8000 } );
+                    this.creatingQuickShare = false;
+                    return;
+                }
 
                 // The receiver drops timer icons that are not embedded images within its cap, which
                 // differs for an upload and for a saved file, so each message names its own cap.

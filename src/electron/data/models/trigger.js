@@ -721,6 +721,22 @@ class FileModel extends BaseFileModel {
     /** @type {string} */
     physicalName = null;
 
+    /** @type {string} The sha256 of the file contents, when known. */
+    hash = null;
+
+    /** @type {number} The size in bytes of the file when the hash was taken. */
+    size = null;
+
+    /**
+     * True when a package import created the file.  False when the user added it, imported it from
+     * GINA, or a package import only reused it.  Null (or missing) on files stored before this was
+     * recorded, which count as the user's own.  Uninstalling a package deletes only files marked
+     * true.
+     *
+     * @type {boolean|null}
+     */
+    packageImport = null;
+
 }
 
 class PackageFileModel extends BaseFileModel {

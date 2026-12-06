@@ -26,5 +26,21 @@ const fileShareLimits = { maxTextLength: 1000000, maxIconLength: 10000000 };
 
 
 
+/**
+ * The size caps for the sounds of a share, a package or a quick share. They apply to every source,
+ * because a sound is saved to the user's disk and played aloud: one sound may be at most
+ * maxSoundBytes, and all the sounds of one share together at most maxSoundsTotalBytes. The sizes
+ * are bytes of the decoded sound.
+ */
+const soundShareLimits = { maxSoundBytes: 5 * 1024 * 1024, maxSoundsTotalBytes: 25 * 1024 * 1024 };
 
-module.exports = { serverShareLimits, fileShareLimits };
+
+
+
+
+
+
+
+
+
+module.exports = { serverShareLimits, fileShareLimits, soundShareLimits };
