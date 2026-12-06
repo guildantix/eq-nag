@@ -225,6 +225,52 @@ const getDefaultMainWindowBounds = () => {
     return nagBounds;
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * Tells whether the title bar of a window is on a screen, so the window can be grabbed and moved.
+ * Only the top strip is tested, not the whole rectangle: the window is frameless, so a window
+ * whose body is on a screen but whose title bar is above it (for example its upper monitor was
+ * unplugged) could never be dragged back. A window on any monitor, including ones with negative
+ * coordinates, is kept.
+ * @param {Electron.Rectangle} windowBounds The window rectangle to test.
+ * @param {Electron.Display[]} displays The displays to test against, using their work areas.
+ * @returns {boolean} True when the title bar strip overlaps a work area enough to grab.
+ */
+function isWindowReachableOnAnyDisplay( windowBounds, displays ) {
+    // The strip is taller than a title bar so it covers the grab area.
+    const titleBarStripHeight = 50;
+    // A window saved maximized has bounds a few pixels above the work area (for example y = -8),
+    // which leaves a little under the full strip visible. 30 px still counts as grabbable.
+    const minimumVisibleStripHeight = 30;
+    const minimumVisibleStripWidth = 100;
+    const stripHeight = Math.min( titleBarStripHeight, windowBounds.height );
+
+    return displays.some( display => {
+        const area = display.workArea;
+        const overlapWidth = Math.min( windowBounds.x + windowBounds.width, area.x + area.width ) - Math.max( windowBounds.x, area.x );
+        const overlapHeight = Math.min( windowBounds.y + stripHeight, area.y + area.height ) - Math.max( windowBounds.y, area.y );
+
+        return overlapWidth >= minimumVisibleStripWidth && overlapHeight >= minimumVisibleStripHeight;
+    } );
+}
+
+
+
+
+
+
+
+
+
+
 function createWindow() {
     let nagBounds = {
         width: userPreferences.windowWidth,
@@ -236,24 +282,18 @@ function createWindow() {
     // If the nag window bounds any of the dimensions are undefined or less than 100, then we need to reset the bounds.
     let widthInvalid = nagBounds.width == null || nagBounds.width < 100;
     let heightInvalid = nagBounds.height == null || nagBounds.height < 100;
-    let xInvalid = nagBounds.x == null || nagBounds.x < 0;
-    let yInvalid = nagBounds.y == null || nagBounds.y < 0;
+    // Negative x/y are valid: monitors left of or above the primary have negative coordinates.
+    // The reachability check below judges the position.
+    const xInvalid = !Number.isFinite( nagBounds.x );
+    const yInvalid = !Number.isFinite( nagBounds.y );
     if ( widthInvalid || heightInvalid || xInvalid || yInvalid ) {
         log.warn( '[main:createWindow] Main window bounds are invalid. Resetting window bounds.' );
         nagBounds = getDefaultMainWindowBounds();
     }
 
-    // If the main window has any part that is not on any screen, then we need to reset the bounds.
-    const displays = screen.getAllDisplays();
-    let isWindowOutOfBounds = false;
-    displays.forEach( display => {
-        if ( !isWindowOutOfBounds ) {
-            let out = nagBounds.x + nagBounds.width < display.bounds.x || nagBounds.x > display.bounds.x + display.bounds.width || nagBounds.y + nagBounds.height < display.bounds.y || nagBounds.y > display.bounds.y + display.bounds.height;
-            isWindowOutOfBounds = out;
-        }
-    } );
-
-    if ( isWindowOutOfBounds ) {
+    // If the main window cannot be grabbed on any screen (for example its monitor was unplugged),
+    // then we need to reset the bounds.
+    if ( !isWindowReachableOnAnyDisplay( nagBounds, screen.getAllDisplays() ) ) {
         log.warn( '[main:createWindow] Main window is out of bounds. Resetting window bounds.' );
         nagBounds = getDefaultMainWindowBounds();
     }
