@@ -1,0 +1,46 @@
+<div #mapWrap class="map-wrap" *ngIf="displays.length > 0">
+    <div #mapArea class="map-area" [style.aspect-ratio]="space.width + ' / ' + space.height" [style.width.px]="mapWidth">
+        <div class="monitor" *ngFor="let display of displays" [class.label-inside]="labelInside( display )"
+            [style.left.%]="( display.bounds.x - space.x ) / space.width * 100"
+            [style.top.%]="( display.bounds.y - space.y ) / space.height * 100"
+            [style.width.%]="display.bounds.width / space.width * 100"
+            [style.height.%]="display.bounds.height / space.height * 100">
+            <span class="monitor-label">{{display.label}} &middot; {{resolutionLabel( display )}}</span>
+        </div>
+        <div class="box" *ngFor="let box of boxes; trackBy: trackBoxById"
+            tabindex="0" role="button" [attr.aria-label]="box.overlay.name + ', arrow keys move it'"
+            [ngClass]="[ typeClass( box.overlay.overlayType ), box.overlay.overlayId === selectedOverlayId ? 'selected' : '', box.overlay.overlayId === dragId ? 'dragging' : '' ]"
+            [style.left.%]="leftPercent( box )"
+            [style.top.%]="topPercent( box )"
+            [style.width.%]="widthPercent( box )"
+            [style.height.%]="heightPercent( box )"
+            [title]="box.overlay.name"
+            (pointerdown)="onPointerDown( $event, box )"
+            (pointermove)="onPointerMove( $event )"
+            (pointerup)="onPointerUp( $event, box )"
+            (pointercancel)="onPointerCancel()"
+            (lostpointercapture)="onPointerCancel()"
+            (keydown)="onKeyDown( $event, box )">
+            <span class="box-label" [style.font-size.px]="labelFontSize">{{box.overlay.name}}</span>
+        </div>
+        <div class="snap-guide vertical" *ngIf="verticalGuide !== null" aria-hidden="true"
+            [style.left.%]="( verticalGuide.position - space.x ) / space.width * 100"
+            [style.top.%]="( verticalGuide.start - space.y ) / space.height * 100"
+            [style.height.%]="( verticalGuide.end - verticalGuide.start ) / space.height * 100"></div>
+        <div class="snap-guide horizontal" *ngIf="horizontalGuide !== null" aria-hidden="true"
+            [style.top.%]="( horizontalGuide.position - space.y ) / space.height * 100"
+            [style.left.%]="( horizontalGuide.start - space.x ) / space.width * 100"
+            [style.width.%]="( horizontalGuide.end - horizontalGuide.start ) / space.width * 100"></div>
+    </div>
+    <div class="legend">
+        <span><i class="swatch type-timer"></i> Timer</span>
+        <span><i class="swatch type-text"></i> Text</span>
+        <span><i class="swatch type-fct"></i> Floating combat text</span>
+        <span><i class="swatch type-other"></i> Debug log and other</span>
+        <span><i class="swatch swatch-guide"></i> Snap guide</span>
+        <mat-slide-toggle class="snap-toggle" [checked]="snapEnabled" aria-label="Snap overlays to other overlays and monitors"
+            (change)="onSnapToggled( $event.checked )">Snap</mat-slide-toggle>
+        <span class="hint" *ngIf="snapEnabled">Boxes snap to other overlays and to monitor edges and centers. Hold Alt to place one freely.</span>
+        <span class="hint" *ngIf="!snapEnabled">Drag a box to move it, or select it and use the arrow keys.</span>
+    </div>
+</div>

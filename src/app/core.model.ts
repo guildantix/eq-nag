@@ -1834,6 +1834,8 @@ export class OverlayBoundsChangedEventArgs {
     public bounds: Rectangle;
     public displayId: number;
     public displayBounds: Electron.Rectangle;
+    /** True when the main process already saved this position, so it is not an unsaved edit. */
+    public persisted?: boolean;
 
 }
 

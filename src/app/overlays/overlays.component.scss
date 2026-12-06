@@ -1,6 +1,28 @@
 .spacer {
     flex: 1 1 auto;
 }
+
+.map-intro {
+    margin: 0 0 6px 0;
+    line-height: 22px;
+}
+
+.type-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-right: 6px;
+    background-color: #bdbdbd;
+
+    &.type-timer { background-color: #66bb6a; }
+    &.type-text { background-color: #4fc3f7; }
+    &.type-fct { background-color: #ffb74d; }
+}
+
+tr.selected-row {
+    background-color: #ffffff14;
+}
 div.tab-content {
     overflow-y: auto;
     position: fixed;
@@ -8,7 +30,7 @@ div.tab-content {
     right: 0;
     bottom: var(--nag-console-height, 24px);
     top: 176px;
-    padding: 27px 13px 20px 13px;
+    padding: 8px 13px 20px 13px;
 
     > fieldset:not(:first-child) {
         margin-top: 50px;

@@ -2073,6 +2073,36 @@ export class IpcService {
         window.api.ipc.send( 'overlay:send-to-origin', { overlayId: overlayId, displayId: displayId } );
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Moves an overlay to a position on a display, as dropped on the overlay map.
+     * 
+     * @param overlayId The id of the overlay to move.
+     * @param displayId The id of the display the overlay is dropped on.
+     * @param x The new left edge, relative to the display.
+     * @param y The new top edge, relative to the display.
+     */
+    public moveOverlayTo( overlayId: string, displayId: number, x: number, y: number ): void {
+        window.api.ipc.send( 'overlay:move-to', { overlayId: overlayId, displayId: displayId, x: x, y: y } );
+    }
+
+
+
+
+
+
+
+
+
+
     public getAudioFiles(): Observable<FileModel[]> {
         let obs: Observable<FileModel[]> = new Observable<FileModel[]>( ( observer: Observer<FileModel[]> ) => {
             

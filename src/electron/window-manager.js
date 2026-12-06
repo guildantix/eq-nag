@@ -462,6 +462,7 @@ class WindowManager {
                     return;
                 }
                 this.#renderer.setAlwaysOnTop( true, "screen-saver" );
+                this.raiseOverlayEditors();
             }, 1000 );
         } );
 
@@ -484,15 +485,28 @@ class WindowManager {
         
         ipcMain.on( 'overlay:dialog:edit', ( event, overlayId ) => {
             let posData = userPreferencesDatabase.getOverlayEditorPosition( overlayId );
+            const editorWidth = 760;
+            const hasSavedPosition = posData !== null && posData !== undefined;
+            const editorDisplay = hasSavedPosition
+                ? screen.getDisplayNearestPoint( { x: posData.x, y: posData.y } )
+                : screen.getPrimaryDisplay();
+            const editorArea = editorDisplay.workArea;
+            const editorHeight = Math.min( 880, editorArea.height );
+            let editorX = null;
+            let editorY = null;
+            if ( hasSavedPosition ) {
+                editorX = Math.max( editorArea.x, Math.min( posData.x, editorArea.x + editorArea.width - editorWidth ) );
+                editorY = Math.max( editorArea.y, Math.min( posData.y, editorArea.y + editorArea.height - editorHeight ) );
+            }
             let overlayEditorDialog = new BrowserWindow( {
                 parent: mainWindowRef.reference,
                 modal: false,
                 show: false,
-                width: 732,
-                height: 870,
+                width: editorWidth,
+                height: editorHeight,
                 frame: false,
-                x: posData == null ? null : posData.x,
-                y: posData == null ? null : posData.y,
+                x: editorX,
+                y: editorY,
                 webPreferences: {
                     nodeIntegration: false,
                     contextIsolation: true,
@@ -511,6 +525,11 @@ class WindowManager {
             } );
             overlayEditorDialog.once( "ready-to-show", () => {
                 overlayEditorDialog.show();
+                // The overlay renderer sits at the screen-saver level and would cover the editor.
+                // Afterwards the renderer's own always-on-top loop raises the editors again.
+                overlayEditorDialog.setAlwaysOnTop( true, 'screen-saver' );
+                overlayEditorDialog.moveTop();
+                overlayEditorDialog.focus();
                 this.#openOverlayEditors.push( overlayEditorDialog );
             } );
             overlayEditorDialog.on( 'close', () => {
@@ -533,8 +552,8 @@ class WindowManager {
                 parent: mainWindowRef.reference,
                 modal: false,
                 show: false,
-                width: 400,
-                height: 225,
+                width: 520,
+                height: 390,
                 frame: false,
                 resizable: false,
                 movable: true,
@@ -631,6 +650,16 @@ class WindowManager {
              * @param {{overlayId: string, displayId: number}} data The display move data.
              */
             ( event, data ) => this.sendOverlayToMiddle( data.overlayId, data.displayId ) );
+
+        ipcMain.on( 'overlay:move-to',
+            /**
+             * Moves the overlay to a position on a display.
+             * 
+             * @param {any} event The event arguments.
+             * @param {{overlayId: string, displayId: number, x: number, y: number}} data The
+             *     overlay, display and position.
+             */
+            ( event, data ) => this.moveOverlayTo( data?.overlayId, data?.displayId, data?.x, data?.y ) );
 
         ipcMain.on( 'overlay:event:bounds-changed',
             /**
@@ -1049,6 +1078,7 @@ class WindowManager {
             this.#renderer.setAlwaysOnTop( true, "screen-saver" );
             this.#renderer.setVisibleOnAllWorkspaces( true );
             this.#renderer.setFullScreenable( false );
+            this.raiseOverlayEditors();
         }, 1000 );
 
         renderer.once( 'closed', () => {
@@ -1773,6 +1803,122 @@ class WindowManager {
 
 
     /**
+     * Moves the specified overlay to a position on a display, keeping it on that display.
+     * 
+     * @param {string} overlayId The id of the desired overlay.
+     * @param {number} displayId The id of the desired display.
+     * @param {number} x The new left edge, relative to the display.
+     * @param {number} y The new top edge, relative to the display.
+     */
+    moveOverlayTo( overlayId, displayId, x, y ) {
+        const display = screen.getAllDisplays().find( f => f.id === displayId );
+        const overlay = typeof overlayId === 'string' ? this.#overlayDatabase.find( overlayId ) : null;
+        const displayMissing = display === null || display === undefined;
+        const overlayMissing = overlay === null || overlay === undefined;
+        if ( displayMissing || overlayMissing || !Number.isFinite( x ) || !Number.isFinite( y ) ) {
+            return;
+        }
+
+        // An overlay saved without a size is drawn at the default size on the map, so clamp
+        // with it too.
+        const overlayWidth = overlay.windowWidth > 0 ? overlay.windowWidth : 500;
+        const overlayHeight = overlay.windowHeight > 0 ? overlay.windowHeight : 400;
+        const maxX = Math.max( 0, display.size.width - overlayWidth );
+        const maxY = Math.max( 0, display.size.height - overlayHeight );
+        overlay.x = Math.round( Math.min( Math.max( 0, x ), maxX ) );
+        overlay.y = Math.round( Math.min( Math.max( 0, y ), maxY ) );
+        overlay.displayId = displayId;
+        overlay.displayBounds = display.bounds;
+
+        try {
+            this.#overlayDatabase.update( overlay );
+        } catch ( error ) {
+            log.error( `[Overlay:moveOverlayTo] Could not save overlay ${overlayId}: ${error?.message ?? error}` );
+            return;
+        }
+
+        // The main window and open editors keep their own copy of the overlay, so they need the
+        // new position or the editor's Save would write the old one back.
+        this.notifyOverlayBoundsChanged( overlay, display );
+
+        // The renderer is gone while Nag is closing; the saved position still applies next start.
+        if ( this.#renderer === null || this.#renderer === undefined || this.#renderer.isDestroyed() ) {
+            return;
+        }
+
+        this.#renderer.webContents.send( 'renderer:overlay:move', { overlayId: overlayId, x: overlay.x, y: overlay.y, displayBounds: display.bounds } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the main window and the open overlay editors where an overlay now sits, in the same
+     * form as a bounds change coming from the renderer.
+     * 
+     * @param {any} overlay The overlay that moved.
+     * @param {Electron.Display} display The display the overlay is on.
+     */
+    notifyOverlayBoundsChanged( overlay, display ) {
+        const payload = {
+            overlayId: overlay.overlayId,
+            bounds: { x: overlay.x, y: overlay.y, width: overlay.windowWidth, height: overlay.windowHeight },
+            displayId: display.id,
+            displayBounds: display.bounds,
+            // Main already saved this position, unlike a drag of the overlay window itself, so an
+            // editor's Cancel must not put the old one back.
+            persisted: true,
+        };
+        const mainWindow = this.#mainWindow?.reference;
+        if ( mainWindow !== null && mainWindow !== undefined && !mainWindow.isDestroyed() ) {
+            mainWindow.webContents.send( 'overlay:event:bounds-changed', payload );
+        }
+        this.#openOverlayEditors.forEach( window => {
+            if ( !window.isDestroyed() ) {
+                window.webContents.send( 'overlay:event:bounds-changed', payload );
+            }
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Raises the open overlay editors above the overlay renderer, the focused one last so it
+     * stays on top. Runs from the renderer's own always-on-top loop, so the two never alternate.
+     */
+    raiseOverlayEditors() {
+        const editors = this.#openOverlayEditors.filter( editor => !editor.isDestroyed() );
+        const focusedEditor = editors.find( editor => editor.isFocused() );
+        const ordered = editors.filter( editor => editor !== focusedEditor );
+        if ( focusedEditor !== undefined ) {
+            ordered.push( focusedEditor );
+        }
+        ordered.forEach( editor => editor.setAlwaysOnTop( true, 'screen-saver' ) );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Sends the specified overlay to the middle of the main monitor.
      * 
      * @param {string} overlayId The id of the desired overlay.
@@ -1792,6 +1938,7 @@ class WindowManager {
     
             this.#overlayDatabase.update( overlay );
     
+            this.notifyOverlayBoundsChanged( overlay, display );
             this.#renderer.webContents.send( 'renderer:overlay:move', { overlayId: overlayId, x: overlay.x, y: overlay.y, displayBounds: display.bounds } );
         }
     }

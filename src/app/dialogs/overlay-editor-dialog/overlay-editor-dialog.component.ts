@@ -1,24 +1,27 @@
-import { Component, OnInit, HostListener } from '@angular/core';
+import { Component, DoCheck, HostListener, NgZone, OnDestroy, OnInit } from '@angular/core';
 import { IpcService } from 'src/app/ipc.service';
-import { OverlayWindowModel, ActionTypes, TriggerAction, TimerSortTypes, TimerRestartBehaviors, StylePropertiesModel, getFontWeights } from 'src/app/core.model';
+import { OverlayBoundsChangedEventArgs, OverlayWindowModel, TextOverflowModel, TriggerAction, TimerSortTypes, StylePropertiesModel, getFontWeights } from 'src/app/core.model';
 import { ActivatedRoute } from '@angular/router';
 import { ThemePalette } from '@angular/material/core';
 import { AbstractControl, FormControl } from '@angular/forms';
 import { ColorUtility, Color } from '../../utilities';
-import { customAlphabet } from 'nanoid';
+import { canSendOverlayTest, sendOverlayTest } from 'src/app/overlays/overlay-test';
+import { getOverlayTypeClass, getOverlayTypeLabel, getWeightSliderIndex, isListedFont, resolveWeightToSave } from 'src/app/overlays/overlay-types';
 import { MonitorSelectDialogComponent } from '../monitor-select-dialog/monitor-select-dialog.component';
 import { MatDialog } from '@angular/material/dialog';
-const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-const nanoid = customAlphabet( alphabet, 16 );
+import { DialogService } from '../dialog.service';
 // import { Color } from '@angular-material-components/color-picker';
 // import { NgForm } from '@angular/forms';
 
+/**
+ * The overlay editor window: a live preview next to the settings, with Save and Cancel.
+ */
 @Component( {
     selector: 'app-overlay-editor-dialog',
     templateUrl: 'overlay-editor-dialog.component.html',
     styleUrls: [ 'overlay-editor-dialog.component.scss', '../../core.scss', '../../modal.scss' ],
 } )
-export class OverlayEditorDialogComponent implements OnInit {
+export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy {
 
     public model: OverlayWindowModel;
     public phraseTableColumns = [ 'number', 'phrase', 'regEx', 'delete' ];
@@ -38,15 +41,18 @@ export class OverlayEditorDialogComponent implements OnInit {
     public textGlowColor: string = '#000000';
     public enterDescription: boolean;
     public showColoredBackground: boolean = false;
+    private _baseline: string = null;
+    /** Whether the model differs from the baseline; refreshed shortly after a change. */
+    public hasUnsavedChanges: boolean = false;
+    /** True once Save, Cancel or Close is closing the editor, so the unload handler stays out. */
+    private _finished: boolean = false;
+    private _unsavedCheckTimer: number = null;
     
-    public get maxFontWeightIndex(): number {
-        const weights = getFontWeights( this.model?.fontFamily );
-
-        if ( weights !== undefined ) {
-            return weights.length - 1;
-        } else {
-            return 1;
-        }
+    /**
+     * The weights offered for the current font, or undefined when Nag has no list for it.
+     */
+    public get fontWeights(): number[] | undefined {
+        return getFontWeights( this.model?.fontFamily );
     }
 
 
@@ -59,22 +65,74 @@ export class OverlayEditorDialogComponent implements OnInit {
 
 
     /**
-     * Whether the selected font family has weights to choose from; the weight 
-     * slider is disabled otherwise because there is nothing to pick.
+     * Whether the current font is one of the fonts Nag lists.
+     */
+    public get isListedFont(): boolean {
+        return isListedFont( this.model?.fontFamily );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Whether the weight slider has anything to pick; it is disabled for a font without a
+     * weight list, which keeps its stored weight.
      */
     public get hasFontWeights(): boolean {
-        return getFontWeights( this.model?.fontFamily ) !== undefined;
+        return this.fontWeights !== undefined;
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * The highest index of the weight slider.
+     */
+    public get maxFontWeightIndex(): number {
+        const weights = this.fontWeights;
+
+        return weights === undefined ? 1 : weights.length - 1;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The weight the preview shows: the slider's pick, or the stored weight when the stored
+     * weight is not in the font's list.
+     */
     public get fontWeight(): string {
-        const weights = getFontWeights( this.model.fontFamily );
+        const picked = resolveWeightToSave( this.fontWeights, this.fontWeightIndex, this.model.fontWeight );
 
-        if ( this.fontWeightIndex >= 0 && weights !== undefined ) {
-            return `${weights[ this.fontWeightIndex ]}`;
-        } else {
-            return null;
-        }
+        return picked === null || picked === undefined ? null : `${picked}`;
     }
+
+
+
+
+
+
+
+
+
 
     public get textShadow(): string {
         let shdw = null;
@@ -94,8 +152,8 @@ export class OverlayEditorDialogComponent implements OnInit {
     }
 
     public get backgroundColor(): string {
-        if ( this.model.backgroundTransparency > 0 && this.model.backgroundColor ) {
-            let backgroundColor = ColorUtility.FromHex( this.model.backgroundColor ).toHexString( this.model.backgroundTransparency );
+        if ( this.backgroundTransparency > 0 && this.model.backgroundColor ) {
+            const backgroundColor = ColorUtility.FromHex( this.model.backgroundColor ).toHexString( this.backgroundTransparency / 100 );
             return backgroundColor;
         } else {
             return null;
@@ -103,8 +161,8 @@ export class OverlayEditorDialogComponent implements OnInit {
     }
 
     public get border(): string {
-        if ( this.model.borderTransparency > 0 && this.model.borderColor ) {
-            let borderColor = ColorUtility.FromHex( this.model.borderColor ).toHexString( this.model.borderTransparency );
+        if ( this.borderTransparency > 0 && this.model.borderColor ) {
+            const borderColor = ColorUtility.FromHex( this.model.borderColor ).toHexString( this.borderTransparency / 100 );
             return `3px solid ${borderColor}`;
         } else {
             return null;
@@ -124,11 +182,170 @@ export class OverlayEditorDialogComponent implements OnInit {
         
     }
 
-    @HostListener( 'window:beforeunload' ) doSomething() {
-        this.ipcService.disableOverlayEditMode( this.overlayId );
+
+
+
+
+
+
+
+
+
+    /**
+     * The bars shown in the timer preview.
+     */
+    public readonly sampleTimers = [
+        { name: 'Dot 01', percent: 85, time: '0:41' },
+        { name: 'Dot 02', percent: 55, time: '0:16' },
+        { name: 'Dot 03', percent: 25, time: '0:13' },
+    ];
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The flex alignment that places the preview text like the overlay does.
+     */
+    public get previewVerticalAlign(): string {
+        if ( this.model.verticalAlignment === 'top' ) {
+            return 'flex-start';
+        }
+
+        if ( this.model.verticalAlignment === 'bottom' ) {
+            return 'flex-end';
+        }
+
+        return 'center';
     }
 
-    constructor( private ipcService: IpcService, private route: ActivatedRoute, private dialog: MatDialog ) { }
+
+
+
+
+
+
+
+
+
+    /**
+     * The background color of the timer bars in the preview.
+     */
+    public get previewTimerBackground(): string {
+        if ( this.model.timerColor?.length > 0 ) {
+            return ColorUtility.FromHex( this.model.timerColor ).darken( 0.93 ).toString( 0.75 );
+        }
+
+        return null;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The group header size in the preview, capped so it fits the panel.
+     */
+    public get previewGroupHeaderSize(): number {
+        return Math.min( this.model.groupHeaderSize, 24 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Whether there is a sample to show on this overlay type.
+     */
+    public get canSendTest(): boolean {
+        return canSendOverlayTest( this.model.overlayType );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The plain-English name of the overlay type.
+     */
+    public get typeLabel(): string {
+        return getOverlayTypeLabel( this.model.overlayType, 'Other' );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The css class that colors the type chip, matching the map.
+     */
+    public get typeClass(): string {
+        return getOverlayTypeClass( this.model.overlayType );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Explains what the overlay type shows. The type is fixed at creation because
+     * the overlay renders differently for each type.
+     */
+    public get typeDescription(): string {
+        const fixedTypeNote = 'The type is chosen when the overlay is created and cannot be changed.';
+
+        if ( this.model.overlayType === 'Timer' ) {
+            return `Shows countdown bars from Timer, Countdown and DoT actions. ${fixedTypeNote}`;
+        }
+
+        if ( this.model.overlayType === 'Alert' ) {
+            return `Shows the text from "Show text" actions. ${fixedTypeNote}`;
+        }
+
+        if ( this.model.overlayType === 'FCT' ) {
+            return `Shows floating combat text, such as damage and healing numbers. ${fixedTypeNote}`;
+        }
+
+        return fixedTypeNote;
+    }
+
+    constructor(
+        private ipcService: IpcService,
+        private route: ActivatedRoute,
+        private dialog: MatDialog,
+        private dialogService: DialogService,
+        private ngZone: NgZone,
+    ) { }
 
     ngOnInit() {
         this.model = new OverlayWindowModel();
@@ -141,15 +358,26 @@ export class OverlayEditorDialogComponent implements OnInit {
                 this.ipcService.getOverlayWindow( this.overlayId ).subscribe( overlay => {
                     
                     this.ipcService.enableOverlayEditMode( this.overlayId );
-                    this._noChangesModel = Object.assign( new OverlayWindowModel(), overlay );
+                    this._noChangesModel = JSON.parse( JSON.stringify( overlay ) );
                     this.model = overlay;
                     this.enterDescription = this.model.description?.length > 0;
 
+                    this.model.textOverflow = Object.assign( new TextOverflowModel(), this.model.textOverflow );
+                    this.model.fontColor = this.model.fontColor ? this.model.fontColor : '#ffffff';
+                    this.model.backgroundColor = this.model.backgroundColor ? this.model.backgroundColor : '#000000';
+                    this.model.borderColor = this.model.borderColor ? this.model.borderColor : '#000000';
+                    this.model.textBorderColor = this.model.textBorderColor ? this.model.textBorderColor : '#000000';
+                    this.model.textGlowColor = this.model.textGlowColor ? this.model.textGlowColor : '#000000';
+                    this.model.fontTransparency = this.model.fontTransparency ?? 1;
+                    this.model.backgroundTransparency = this.model.backgroundTransparency ?? 0;
+                    this.model.borderTransparency = this.model.borderTransparency ?? 0;
                     this.model.fontFamily = this.model.fontFamily ? this.model.fontFamily : 'Roboto';
+                    this.model.textBorderIntensity = this.model.textBorderIntensity ?? 1;
+                    this.model.textGlowIntensity = this.model.textGlowIntensity ?? 1;
                     this.model.fontSize = this.model.fontSize > 0 ? this.model.fontSize : 14;
                     this.model.lineHeight = this.model.lineHeight > 0 ? this.model.lineHeight : 90;
                     this.model.fontWeight = this.model.fontWeight > 100 ? this.model.fontWeight : 400;
-                    this.fontWeightIndex = getFontWeights( this.model.fontFamily )?.indexOf( this.model.fontWeight ) ?? -1;
+                    this.fontWeightIndex = getWeightSliderIndex( this.fontWeights, this.model.fontWeight );
                     this.fontTransparency = Math.round( this.model.fontTransparency * 100 );
                     this.backgroundTransparency = Math.round( this.model.backgroundTransparency * 100 );
                     this.borderTransparency = Math.round( this.model.borderTransparency * 100 );
@@ -157,7 +385,8 @@ export class OverlayEditorDialogComponent implements OnInit {
                     this.textGlowColor = ColorUtility.FromHex( this.model.textGlowColor ).toHexString( 1 );
                     this.textBorderIntensity = ColorUtility.FromHex( this.model.textBorderColor ).a * 100;
                     this.textGlowIntensity = ColorUtility.FromHex( this.model.textGlowColor ).a * 100;
-                    this.dotGroupHeaderWeightIndex = getFontWeights( this.model.fontFamily )?.indexOf( this.model.groupHeaderWeight ) ?? -1;
+                    this.dotGroupHeaderWeightIndex = getWeightSliderIndex( this.fontWeights, this.model.groupHeaderWeight );
+                    window.setTimeout( () => this._baseline = JSON.stringify( this.model ) );
                 } );
 
                 this.ipcService.overlayBoundsChanged().subscribe( e => {
@@ -168,12 +397,23 @@ export class OverlayEditorDialogComponent implements OnInit {
                         this.model.windowHeight = e.bounds.height;
                         this.model.displayBounds = e.displayBounds;
                         this.model.displayId = e.displayId;
+                        if ( e.persisted === true ) {
+                            this.keepSavedBounds( e );
+                        }
                     }
                 } );
             }
      
         } );
         
+    }
+
+    ngDoCheck() {
+        this.scheduleUnsavedChangesCheck();
+    }
+
+    ngOnDestroy() {
+        window.clearTimeout( this._unsavedCheckTimer );
     }
 
 
@@ -189,18 +429,17 @@ export class OverlayEditorDialogComponent implements OnInit {
      * Sets the font family and broadcasts the model.
      */
     public onChangeFontFamily(): void {
-        const weights = getFontWeights( this.model.fontFamily );
+        const weights = this.fontWeights;
+        this.fontWeightIndex = -1;
+        this.dotGroupHeaderWeightIndex = -1;
 
-        // Without weights for this family, keep the stored weight and show no selection.
+        // A font without a weight list keeps the stored weight and shows no selection.
         if ( weights === undefined ) {
-            this.fontWeightIndex = -1;
-            this.dotGroupHeaderWeightIndex = -1;
+            this.broadcastModel();
             return;
         }
 
         const fi: number = weights.indexOf( this.model.fontWeight );
-        this.fontWeightIndex = -1;
-        this.dotGroupHeaderWeightIndex = -1;
 
         if ( fi > -1 ) {
             this.fontWeightIndex = fi;
@@ -344,17 +583,10 @@ export class OverlayEditorDialogComponent implements OnInit {
      * Broadcasts the model to the overlay.
      */
     public broadcastModel(): void {
-        const weights = getFontWeights( this.model.fontFamily );
-
-        // An index of -1 means the stored weight is not in the family's list; keep it.
-        if ( weights !== undefined && this.fontWeightIndex >= 0 ) {
-            this.model.fontWeight = weights[ this.fontWeightIndex ];
-        }
-
-        if ( weights !== undefined && this.dotGroupHeaderWeightIndex >= 0 ) {
-            this.model.groupHeaderWeight = weights[ this.dotGroupHeaderWeightIndex ];
-        }
-
+        // An index of -1 means the stored weight is not in the font's list; keep it.
+        this.model.fontWeight = resolveWeightToSave( this.fontWeights, this.fontWeightIndex, this.model.fontWeight );
+        this.model.groupHeaderWeight = resolveWeightToSave(
+            this.fontWeights, this.dotGroupHeaderWeightIndex, this.model.groupHeaderWeight );
         this.model.textBorderColor = ColorUtility.FromHex( this.textBorderColor ).toHexString( this.model.textBorderIntensity );
         this.model.textGlowColor = ColorUtility.FromHex( this.textGlowColor ).toHexString( this.model.textGlowIntensity );
         this.ipcService.broadcastOverlayModel( this.model );
@@ -389,9 +621,141 @@ export class OverlayEditorDialogComponent implements OnInit {
 
     
     /**
+     * Closes the editor window by any route other than Save, Cancel or Close, such as Alt+F4,
+     * and puts back the overlay's saved look, since the preview already changed the live overlay.
+     */
+    @HostListener( 'window:beforeunload' ) public onBeforeUnload(): void {
+        if ( !this._finished && this.refreshHasUnsavedChanges() ) {
+            this.ipcService.updateOverlayWindow( this._noChangesModel ).subscribe( success => { } );
+        }
+        this.ipcService.disableOverlayEditMode( this.overlayId );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Makes a position that main already saved part of what Cancel and Alt+F4 revert to, and of
+     * the unsaved-changes baseline, so only the editor's own edits are ever undone.
+     *
+     * @param e The bounds the main process saved.
+     */
+    private keepSavedBounds( e: OverlayBoundsChangedEventArgs ): void {
+        const baseline = JSON.parse( this._baseline ?? 'null' );
+        for ( const target of [ this._noChangesModel, baseline ] ) {
+            if ( target !== null && target !== undefined ) {
+                target.x = e.bounds.x;
+                target.y = e.bounds.y;
+                target.windowWidth = e.bounds.width;
+                target.windowHeight = e.bounds.height;
+                target.displayBounds = e.displayBounds;
+                target.displayId = e.displayId;
+            }
+        }
+        if ( baseline !== null ) {
+            this._baseline = JSON.stringify( baseline );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Compares the model with how it looked once it loaded and remembers the answer.
+     */
+    public refreshHasUnsavedChanges(): boolean {
+        this.hasUnsavedChanges = this._baseline !== null && this._baseline !== undefined && JSON.stringify( this.model ) !== this._baseline;
+
+        return this.hasUnsavedChanges;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Schedules one comparison shortly after the view was last checked, so the unsaved-changes
+     * note follows edits without comparing the whole model on every change detection pass.
+     */
+    private scheduleUnsavedChangesCheck(): void {
+        if ( this._unsavedCheckTimer !== null ) {
+            return;
+        }
+
+        this.ngZone.runOutsideAngular( () => {
+            this._unsavedCheckTimer = window.setTimeout( () => {
+                this._unsavedCheckTimer = null;
+                const before = this.hasUnsavedChanges;
+                // Only a changed answer needs another view update.
+                if ( this.refreshHasUnsavedChanges() !== before ) {
+                    this.ngZone.run( () => { } );
+                }
+            }, 250 );
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Cancels the overlay editor, asking first when there are unsaved changes.
+     */
+    public requestClose(): void {
+        if ( !this.refreshHasUnsavedChanges() ) {
+            this.closeModal();
+            return;
+        }
+        this.dialogService
+            .showConfirmationDialog(
+                'Close without saving?',
+                'Click "Discard" to close the editor and lose your changes.',
+                'Click "Keep editing" to go back to the editor.',
+                null, 'normal', null,
+                { Yes: 'Discard', No: 'Keep editing' } )
+            .subscribe( discard => {
+                if ( discard ) {
+                    this.cancel();
+                }
+            } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Cancels the overlay editor, reverting any changes made.
      */
     public cancel(): void {
+        this._finished = true;
         this.ipcService.updateOverlayWindow( this._noChangesModel ).subscribe( success => { } );
         this.closeModal();
     }
@@ -409,6 +773,7 @@ export class OverlayEditorDialogComponent implements OnInit {
      * Closes the modal.
      */
     public closeModal(): void {
+        this._finished = true;
         this.ipcService.closeThisChild();
     }
 
@@ -477,66 +842,7 @@ export class OverlayEditorDialogComponent implements OnInit {
      * Sends a test display text to the overlay.
      */
     public sendDisplayTextTest(): void {
-        if ( this.model.overlayType === 'Timer' ) {
-            let timers: any[] = [
-                { name: 'Dot 01', triggerName: 'Dot 01', duration: 48, target: 'Mob 01', matches: { 0: '', 1: 'Mob 01', groups: { target: 'Mob 01' } }, delay: 0 * 1000, overrideTimerColor: '#CC5500', timerBackgroundColor: ColorUtility.FromHex( '#CC5500' ).darken( 0.93 ).toString( 0.75 ) },
-                { name: 'Dot 02', triggerName: 'Dot 02', duration: 30, target: 'Mob 01', matches: { 0: '', 1: 'Mob 01', groups: { target: 'Mob 01' } }, delay: 2 * 1000, ifEndingSoon: true, endingDuration: 24, endingSoonChangeColor: true, endingSoonColor: '#800000', endingSoonBackgroundColor: ColorUtility.FromHex( '#800000' ).darken( 0.93 ).toString( 0.75 ) },
-                { name: 'Dot 03', triggerName: 'Dot 03', duration: 54, target: 'Mob 01', matches: { 0: '', 1: 'Mob 01', groups: { target: 'Mob 01' } }, delay: 4 * 1000, overrideTimerColor: null, timerBackgroundColor: null },
-                { name: 'Dot 04', triggerName: 'Dot 04', duration: 60, target: 'Mob 02', matches: { 0: '', 1: 'Mob 02', groups: { target: 'Mob 02' } }, delay: 6 * 1000, overrideTimerColor: null, timerBackgroundColor: null },
-                { name: 'Dot 05', triggerName: 'Dot 05', duration: 48, target: 'Mob 02', matches: { 0: '', 1: 'Mob 02', groups: { target: 'Mob 02' } }, delay: 8 * 1000, overrideTimerColor: null, timerBackgroundColor: null },
-                { name: 'Dot 06', triggerName: 'Dot 06', duration: 42, target: 'Mob 03', matches: { 0: '', 1: 'Mob 03', groups: { target: 'Mob 03' } }, delay: 10 * 1000, overrideTimerColor: null, timerBackgroundColor: null },
-                { name: 'Dot 07', triggerName: 'Dot 07', duration: 36, target: 'Mob 03', matches: { 0: '', 1: 'Mob 03', groups: { target: 'Mob 03' } }, delay: 12 * 1000, overrideTimerColor: null, timerBackgroundColor: null },
-                { name: 'Dot 08', triggerName: 'Dot 08', duration: 30, target: 'Mob 03', matches: { 0: '', 1: 'Mob 03', groups: { target: 'Mob 03' } }, delay: 14 * 1000, overrideTimerColor: null, timerBackgroundColor: null },
-            ];
-            timers.forEach( f => {
-                let comp = {
-                    instanceId: nanoid(),
-                    triggerName: f.triggerName,
-                    action: {
-                        actionId: nanoid(),
-                        displayText: `${f.name} --== {1} ==--`,
-                        restartBehavior: TimerRestartBehaviors.RestartOnDuplicate,
-                        duration: f.duration,
-                        actionType: ActionTypes.DotTimer,
-                        overrideTimerColor: f.overrideTimerColor,
-                        timerBackgroundColor: f.timerBackgroundColor,
-                        ifEndingSoon: f.ifEndingSoon,
-                        endingDuration: f.endingDuration,
-                        endingSoonChangeColor: f.endingSoonChangeColor,
-                        endingSoonColor: f.endingSoonColor,
-                        endingSoonBackgroundColor: f.endingSoonBackgroundColor,
-                        timerIcon: 'data:image/png;base64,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',
-                    },
-                    overlayId: this.overlayId,
-                    matches: f.matches,
-                    timestamp: new Date(),
-                };
-                
-                window.setTimeout( () => {
-                    comp.timestamp = new Date();
-                    this.ipcService.sendOverlayComponent( comp );
-                }, f.delay );
-            } );
-        } else {
-            let phrases: string[] = [
-                'Lorem ipsum dolor sit amet, consectetur adipiscing elit.',
-                'Vivamus viverra luctus nibh, porta consequat neque mattis a.',
-                'Etiam mollis justo felis, non suscipit velit commodo sed.',
-                'Maecenas lobortis mi sed felis scelerisque viverra.',
-                'Phasellus nec nibh a nulla porttitor gravida.',
-            ];
-            phrases.forEach( phrase => {
-                let comp: any = {
-                    overlayId: this.overlayId,
-                    action: {
-                        actionType: ActionTypes.DisplayText,
-                        duration: Math.floor(Math.random() * 5) + 10,
-                        displayText: phrase,
-                    }
-                }
-                this.ipcService.sendOverlayComponent( comp );
-            } );
-        }
+        sendOverlayTest( this.ipcService, this.model );
     }
 
 

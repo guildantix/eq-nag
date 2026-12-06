@@ -9,6 +9,8 @@ import { DialogService } from '../dialogs/dialog.service';
 import { NotificationDialogComponent } from '../dialogs/notification-dialog/notification-dialog.component';
 import { NotificationDialogModel, NotificationTypes } from '../dialogs/notification-dialog/notification-dialog.model';
 import { IpcService } from '../ipc.service';
+import { canSendOverlayTest, sendOverlayTest } from './overlay-test';
+import { getOverlayTypeClass, getOverlayTypeLabel } from './overlay-types';
 
 @Component( {
     selector: 'app-overlays',
@@ -20,6 +22,8 @@ export class OverlaysComponent implements OnInit {
     @Input() public isDev: boolean = false;
     public overlayAssignCounts: Record<string, number> = {};
     public overlays: OverlayWindowModel[] = [];
+    public overlaysLoaded: boolean = false;
+    public selectedOverlayId: string = null;
 
     /** The open "Your resolution has changed!" dialog, if any. */
     private resolutionDialog: MatDialogRef<NotificationDialogComponent> = null;
@@ -36,6 +40,7 @@ export class OverlaysComponent implements OnInit {
         this.ipcService.tickReceived().subscribe( data => {
             
             this.overlays = data.overlays;
+            this.overlaysLoaded = true;
             
             this.calculateOverlayUseCounts( data.triggers );
             
@@ -185,6 +190,101 @@ export class OverlaysComponent implements OnInit {
      */
     enableOverlayEdit( overlayId: string ): void {
         this.ipcService.showEditOverlayDialog( overlayId );
+    }
+
+
+
+
+
+
+
+
+
+    
+    /**
+     * The plain-English name of an overlay type.
+     * 
+     * @param overlayType The overlay type value.
+     */
+    getOverlayTypeLabel( overlayType: string ): string {
+        return getOverlayTypeLabel( overlayType );
+    }
+
+
+
+
+
+
+
+
+
+    
+    /**
+     * The css class that colors an overlay type, matching the map.
+     * 
+     * @param overlayType The overlay type value.
+     */
+    getOverlayTypeClass( overlayType: string ): string {
+        return getOverlayTypeClass( overlayType );
+    }
+
+
+
+
+
+
+
+
+
+    
+    /**
+     * Whether there is a sample to show on the given overlay type.
+     * 
+     * @param overlayType The overlay type value.
+     */
+    canSendTest( overlayType: string ): boolean {
+        return canSendOverlayTest( overlayType );
+    }
+
+
+
+
+
+
+
+
+
+    
+    /**
+     * Shows a sample timer or text on the given overlay.
+     * 
+     * @param overlay The overlay to test.
+     */
+    sendTest( overlay: OverlayWindowModel ): void {
+        this.selectedOverlayId = overlay.overlayId;
+        sendOverlayTest( this.ipcService, overlay );
+    }
+
+
+
+
+
+
+
+
+
+    
+    /**
+     * Moves an overlay after it was dragged on the map.
+     * 
+     * @param move The overlay, display and position it was dropped at.
+     * @param move.overlayId The id of the moved overlay.
+     * @param move.displayId The id of the display it was dropped on.
+     * @param move.x The new left edge, relative to the display.
+     * @param move.y The new top edge, relative to the display.
+     */
+    moveOverlay( move: { overlayId: string, displayId: number, x: number, y: number } ): void {
+        this.ipcService.moveOverlayTo( move.overlayId, move.displayId, move.x, move.y );
     }
 
 
