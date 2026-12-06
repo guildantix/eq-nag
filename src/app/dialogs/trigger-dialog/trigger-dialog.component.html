@@ -7,7 +7,7 @@
                 <span class="second"><bdi>{{fullNameSuffix}}</bdi></span>
             </span>
             <span class="spacer"></span>
-            <button mat-icon-button aria-label="Exit application" (click)="closeModal()">
+            <button mat-icon-button aria-label="Close" (click)="closeModal()">
                 <mat-icon>clear</mat-icon>
             </button>
         </mat-toolbar>
@@ -28,15 +28,13 @@
                             </legend>
                             
                             <mat-form-field>
-                                <mat-label></mat-label>
+                                <mat-label>Trigger name</mat-label>
                                 <input matInput name="txtTriggerName" type="text" [(ngModel)]="model.name" required />
-                                <mat-hint>Trigger Name</mat-hint>
                             </mat-form-field>
         
                             <mat-form-field>
-                                <mat-label></mat-label>
+                                <mat-label>Comments</mat-label>
                                 <textarea matInput name="txtComments" [(ngModel)]="model.comments" rows="5"></textarea>
-                                <mat-hint>Comments</mat-hint>
                             </mat-form-field>
                         </fieldset>
                         

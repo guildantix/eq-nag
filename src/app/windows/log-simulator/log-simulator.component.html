@@ -21,7 +21,7 @@
             </span>
             
             <mat-form-field style="width: 220px;">
-                <mat-label></mat-label>
+                <mat-label>Characters to test with</mat-label>
                 <mat-select [(ngModel)]="characterId" name="ddlCharacters">
                     <mat-select-trigger>
                         {{getSelectValue()}}
@@ -48,7 +48,7 @@
                 </tr>
             </table>
             <div *ngIf="lines?.length >= 1000" style="padding-left: 3em;">
-                <h1 style="font-weight: 100;">Data set too large to preview during simulation.</h1>
+                <h1 style="font-weight: 500;">Data set too large to preview during simulation.</h1>
                 <div style="padding: 0 15px;">Current line: {{simulationLineIndex < 0 ? 0 : simulationLineIndex}}</div>
             </div>
         </div>

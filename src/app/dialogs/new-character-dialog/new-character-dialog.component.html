@@ -15,19 +15,17 @@
 
         <p>
             <mat-form-field style="width: 50%;">
-                <mat-label></mat-label>
+                <mat-label>Server</mat-label>
                 <mat-select (selectionChange)="selectServerModel($event)">
                     <mat-option *ngFor="let server of serverOptions" [value]="server">{{server.server}}</mat-option>
                 </mat-select>
-                <mat-hint>Server</mat-hint>
             </mat-form-field>
             
             <mat-form-field style="width: 50%;">
-                <mat-label></mat-label>
+                <mat-label>Character</mat-label>
                 <mat-select (selectionChange)="selectModel($event, false, false)" [disabled]="server == null">
                     <mat-option *ngFor="let chr of server?.options" [value]="chr" [disabled]="chr.characterId?.length > 0">{{chr.name}} <small *ngIf="chr.characterId?.length > 0">Added</small></mat-option>
                 </mat-select>
-                <mat-hint>Character</mat-hint>
             </mat-form-field>
         </p>
         
@@ -58,13 +56,12 @@
 
         <p>
             <mat-form-field style="width: 50%;">
-                <mat-label></mat-label>
+                <mat-label>Character name</mat-label>
                 <input matInput [(ngModel)]="model.name" name="manualName" />
-                <mat-hint>Character Name</mat-hint>
             </mat-form-field>
 
             <mat-form-field style="width: 50%;">
-                <mat-label></mat-label>
+                <mat-label>Service</mat-label>
                 <mat-select [(ngModel)]="selectedService" name="manualService">
                     <mat-option value="p99">P1999</mat-option>
                     <mat-option value="daybreak">Daybreak</mat-option>
@@ -72,13 +69,11 @@
                     <mat-option value="thj">THJ</mat-option>
                     <mat-option value="other">Other</mat-option>
                 </mat-select>
-                <mat-hint>Service</mat-hint>
             </mat-form-field>
 
             <mat-form-field style="width: 50%;">
-                <mat-label></mat-label>
+                <mat-label>Server</mat-label>
                 <input matInput [(ngModel)]="model.server" name="manualServer" />
-                <mat-hint>Server</mat-hint>
             </mat-form-field>
 
         </p>

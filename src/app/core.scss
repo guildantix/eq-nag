@@ -27,6 +27,23 @@ mat-toolbar {
     mat-form-field {
         font-size: 12px;
     }
+    mat-form-field.toolbar-field {
+        padding: 0;
+        ::ng-deep .mat-form-field-wrapper {
+            padding-bottom: 0;
+        }
+        ::ng-deep .mat-form-field-subscript-wrapper,
+        ::ng-deep .mat-form-field-underline {
+            display: none;
+        }
+        // Keep the global 5px left inset (core.scss form-field rule); only the vertical padding is tightened for the toolbar.
+        ::ng-deep .mat-form-field-infix {
+            padding: 8px 5px !important;
+        }
+        ::ng-deep input.mat-input-element {
+            display: block;
+        }
+    }
 }
 
 div.tab-content {
@@ -59,8 +76,8 @@ fieldset {
             margin:0 5px;
         }
         span.title {
-            font-size: 24px;
-            font-weight: 100;
+            font-size: 20px;
+            font-weight: 500;
         }
 
         span.material-symbols-outlined {
@@ -96,7 +113,7 @@ fieldset {
     }
 
     small {
-        font-weight: 300;
+        font-weight: 400;
         display: block;
     }
 
@@ -271,7 +288,7 @@ table {
             flex-flow: column nowrap;
 
             h3 {
-                font-weight: 300;
+                font-weight: 500;
                 color: #f1f1f1;
                 text-shadow: 1px 1px 10px #000, 1px 1px 10px #000;
                 padding-left: 1em;
@@ -542,7 +559,7 @@ fieldset.trigger-property-group {
             }
             > span {
                 padding: 5px;
-                font-weight: 100;
+                font-weight: 400;
                 font-size: 14px;
                 display: flex;
                 flex: 1;
@@ -660,7 +677,7 @@ mat-icon {
 mat-card {
     mat-card-header {
         mat-card-title {
-            font-weight: 100;
+            font-weight: 500;
             font-size: 24px;
         }
         background-color: #0000004a;
@@ -690,7 +707,7 @@ div.formless-hint {
     margin-bottom: 5px;
 
     h3 {
-        font-weight: 300;
+        font-weight: 500;
         margin: 4px 0 7px;
         font-size: 19px;
     }
