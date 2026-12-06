@@ -1,10 +1,74 @@
 const fs = require( 'fs' );
 const path = require( 'path' );
 const crypto = require( 'crypto' );
-const zlib = require( 'zlib' );
 const AdmZip = require( 'adm-zip' );
 const { sanitizeTriggerIcons } = require( './icons' );
 const { fileShareLimits, soundShareLimits } = require( './share-limits' );
+
+/**
+ * The oldest adm-zip that caps inflation at the declared entry size, since unpackEntry relies on
+ * that to bound a decompression bomb (CVE-2026-39244, GHSA-rcw4-f5rp-g42v, GHSA-7q85-xj36-vmfc).
+ */
+const minimumZipLibraryVersion = '0.6.1';
+/** @type {string} The installed adm-zip version. */
+const installedZipLibraryVersion = require( 'adm-zip/package.json' ).version;
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns whether the first dotted version is at least the second.
+ *
+ * @returns {boolean}
+ *
+ * @param {string} version The version to test, such as 0.6.1.
+ * @param {string} minimum The lowest accepted version.
+ */
+function isVersionAtLeast( version, minimum ) {
+
+    const versionParts = String( version ).split( '.' ).map( part => parseInt( part, 10 ) || 0 );
+    const minimumParts = minimum.split( '.' ).map( part => parseInt( part, 10 ) || 0 );
+
+    for ( let index = 0; index < minimumParts.length; index++ ) {
+
+        const versionPart = versionParts[ index ] ?? 0;
+
+        if ( versionPart !== minimumParts[ index ] ) {
+            return versionPart > minimumParts[ index ];
+        }
+
+    }
+
+    return true;
+
+}
+
+
+
+
+
+
+
+
+
+
+/** Whether the installed adm-zip is safe to inflate with; zip imports are refused if not. */
+const isZipLibrarySafe = isVersionAtLeast( installedZipLibraryVersion, minimumZipLibraryVersion );
+
+
+
+
+
+
+
+
+
 
 /** @type {string[]} The file extensions that can be imported. */
 const allowedExtensions = [ '.nag', '.zip', '.json' ];
@@ -63,7 +127,7 @@ let knownActionModel;
  * @property {ShareManifest | null} [manifest] The manifest, or null for a raw json file, when ok.
  * @property {ShareWarning[]} [warnings] Non-fatal warnings, when ok.
  * @property {string} [code] One of wrongType, tooLarge, unpackTooLarge, notNagFile, damaged,
- * when not ok.
+ * zipUnavailable, when not ok.
  * @property {string} fileName The name of the file, without its folder.
  * @property {string} [details] A short description of the failure, when not ok.
  */
@@ -511,15 +575,17 @@ function parseJson( text ) {
 
 /**
  * Returns the uncompressed contents of a zip entry, never inflating more than the entry size limit.
- * The entry's own decompression is not used, since it trusts the sizes declared in the zip.
+ * The zip library caps inflation at the size the entry declares and builds a stored entry from the
+ * bytes really present, so a declared size at or under the limit bounds the allocation. The
+ * declared size is checked first, and again against the real size, so a bomb that lies about its
+ * size fails instead of inflating.
  *
  * @returns {Buffer} Returns the entry contents. Throws an error with a code of
  * unpackTooLarge or damaged.
  *
- * @param {Buffer} buffer The zip file contents.
  * @param {AdmZip.IZipEntry} entry The zip entry.
  */
-function unpackEntry( buffer, entry ) {
+function unpackEntry( entry ) {
 
     const header = entry.header;
     const failWith = ( code, message ) => Object.assign( new Error( message ), { code: code } );
@@ -532,36 +598,16 @@ function unpackEntry( buffer, entry ) {
         throw failWith( 'damaged', 'The entry is encrypted.' );
     }
 
-    if ( typeof header.loadDataHeaderFromBinary !== 'function' ) {
-        throw failWith( 'zipUnsupported', 'The zip library no longer provides the entry header reader.' );
-    }
-
-    header.loadDataHeaderFromBinary( buffer );
-
-    if ( !Number.isFinite( header.realDataOffset ) ) {
-        throw failWith( 'zipUnsupported', 'The zip library no longer provides the entry data offset.' );
-    }
-
-    const start = header.realDataOffset;
-    const end = start + header.compressedSize;
-
-    if ( start < 0 || end > buffer.length ) {
-        throw failWith( 'damaged', 'The entry is outside the file.' );
-    }
-
-    const compressed = buffer.subarray( start, end );
     let data;
 
-    if ( header.method === 0 ) {
-        data = compressed;
-    } else if ( header.method === 8 ) {
-        try {
-            data = zlib.inflateRawSync( compressed, { maxOutputLength: maxEntryBytes } );
-        } catch ( error ) {
-            throw failWith( error?.code === 'ERR_BUFFER_TOO_LARGE' ? 'unpackTooLarge' : 'damaged', 'The entry could not be inflated.' );
-        }
-    } else {
-        throw failWith( 'damaged', 'The entry uses an unsupported compression method.' );
+    try {
+        data = entry.getData();
+    } catch ( error ) {
+        throw failWith( error?.code === 'ERR_BUFFER_TOO_LARGE' ? 'unpackTooLarge' : 'damaged', 'The entry could not be inflated.' );
+    }
+
+    if ( data.length > maxEntryBytes ) {
+        throw failWith( 'unpackTooLarge', 'The entry unpacks larger than the limit.' );
     }
 
     if ( data.length !== header.size ) {
@@ -592,6 +638,10 @@ function unpackEntry( buffer, entry ) {
  */
 function readZipEntries( buffer, fileName ) {
 
+    if ( !isZipLibrarySafe ) {
+        return fail( 'zipUnavailable', fileName, `Zip imports are disabled: adm-zip ${installedZipLibraryVersion} is older than ${minimumZipLibraryVersion}, which does not bound decompression bombs.` );
+    }
+
     let zip;
     let entries;
 
@@ -620,8 +670,8 @@ function readZipEntries( buffer, fileName ) {
     }
 
     try {
-        const manifestData = unpackEntry( buffer, manifestEntry );
-        const shareData = unpackEntry( buffer, shareEntry );
+        const manifestData = unpackEntry( manifestEntry );
+        const shareData = unpackEntry( shareEntry );
 
         if ( manifestData.length + shareData.length > maxUnpackedBytes ) {
             return fail( 'unpackTooLarge', fileName, 'The zip unpacks larger than allowed.' );
@@ -631,9 +681,6 @@ function readZipEntries( buffer, fileName ) {
     } catch ( error ) {
         if ( error?.code === 'unpackTooLarge' ) {
             return fail( 'unpackTooLarge', fileName, 'The zip unpacks larger than allowed.' );
-        }
-        if ( error?.code === 'zipUnsupported' ) {
-            return fail( 'damaged', fileName, 'zip support unavailable' );
         }
         return fail( 'damaged', fileName, 'The zip entries could not be unpacked.' );
     }
@@ -820,6 +867,9 @@ module.exports = {
     maxFileBytes,
     maxUnpackedBytes,
     maxZipEntries,
+    minimumZipLibraryVersion,
+    installedZipLibraryVersion,
+    isVersionAtLeast,
     buildShareBuffer,
     writeShareFile,
     readShareFile,
