@@ -210,7 +210,8 @@ export class GinaImportWindowComponent implements OnInit {
             .getGinaConfiguration( refreshCache )
             .subscribe( ginaConfig => {
                 if ( ginaConfig == null ) {
-                    this.dialogService.showWarningDialog( 'GINA failure', 'Could not find the GINA data directory' );
+                    this.loadingGinaConfig = false;
+                    this.dialogService.showWarningDialog( 'GINA failure', 'Could not read the GINA configuration. Check that GINA is installed and that its GINAConfig.xml file is not damaged.' );
                 } else {
                     this.ginaConfig = ginaConfig;
 
@@ -241,7 +242,7 @@ export class GinaImportWindowComponent implements OnInit {
                         data.push( transformsNode );
                     }
 
-                    data = data.concat( this.getGinaTriggerGroupNodes( ginaConfig.TriggerGroups.TriggerGroup, 'GINA:', [] ) );
+                    data = data.concat( this.getGinaTriggerGroupNodes( ginaConfig.TriggerGroups?.TriggerGroup ?? [], 'GINA:', [] ) );
                     
                     this.trimGroups( data );
                     this.dataSource.data = data;

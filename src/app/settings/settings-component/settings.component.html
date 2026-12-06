@@ -263,7 +263,7 @@
                     <ng-container matColumnDef="play">
                         <th mat-header-cell *matHeaderCellDef style="text-align: center; width: 50px; padding-left: 15px;">  </th>
                         <td mat-cell *matCellDef="let element; let i = index" style="text-align: center; width: 50px; padding-left: 15px;">
-                            <button mat-icon-button aria-label="Delete this overlay" (click)="speakPhrase(element.phoneticText, undefined)">
+                            <button mat-icon-button aria-label="Play this phonetic transform" (click)="speakPhrase(element.phoneticText, undefined)">
                                 <mat-icon>play_circle_outline</mat-icon>
                             </button>
                         </td>
@@ -272,7 +272,7 @@
                     <ng-container matColumnDef="delete">
                         <th mat-header-cell *matHeaderCellDef style="text-align: center; width: 50px; padding-left: 15px;">  </th>
                         <td mat-cell *matCellDef="let element; let i = index" style="text-align: center; width: 50px; padding-left: 15px;">
-                            <button mat-icon-button color="warn" aria-label="Delete this overlay" (click)="deletePhoneticTransform(i, phoneticTransformsTable)">
+                            <button mat-icon-button color="warn" aria-label="Delete this phonetic transform" (click)="deletePhoneticTransform(i, phoneticTransformsTable)">
                                 <mat-icon>clear</mat-icon>
                             </button>
                         </td>

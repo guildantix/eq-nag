@@ -427,7 +427,7 @@ export class CharactersListComponent implements OnInit {
 
         if ( profile ) {
             this.dialogService.showConfirmationDialog(
-                [ `Are you sure you want to reapply the "${profile}" profile?`, 'This will reset the character\'s enabled and disabled triggers and reapply from the profile.' ],
+                [ `Are you sure you want to reapply the "${profile.name}" profile?`, 'This will reset the character\'s enabled and disabled triggers and reapply from the profile.' ],
                 'Click "Yes" to reapply the profile to this character.',
                 'Click "No" to close this dialog without reapplying the profile.' )
                 .subscribe( confirmed => {

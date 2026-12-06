@@ -55,9 +55,14 @@ legend.full-width {
     }
     .second {
         max-width: 50%;
+        // rtl keeps the cut-off on the left; the inner bdi isolates the text so punctuation keeps its real order.
         direction: rtl;
         overflow: hidden;
         white-space: nowrap;
+
+        bdi {
+            direction: ltr;
+        }
     }
 }
 
