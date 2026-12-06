@@ -17,8 +17,6 @@ import { IpcService } from '../ipc.service';
 } )
 export class OverlaysComponent implements OnInit {
 
-    @Input() public damageDealtOverlayId: string;
-    @Input() public damageTakenOverlayId: string;
     @Input() public isDev: boolean = false;
     public overlayAssignCounts: Record<string, number> = {};
     public overlays: OverlayWindowModel[] = [];
@@ -187,28 +185,6 @@ export class OverlaysComponent implements OnInit {
      */
     enableOverlayEdit( overlayId: string ): void {
         this.ipcService.showEditOverlayDialog( overlayId );
-    }
-
-
-
-
-
-
-
-
-
-    
-    /**
-     * The id of the overlay.
-     * 
-     * @param overlayId The desired overlayId.
-     */
-    getOverlayCountLabel( overlayId: string ): string | number {
-        if ( overlayId === this.damageDealtOverlayId || overlayId === this.damageTakenOverlayId ) {
-            return 'FCT';
-        } else {
-            return this.overlayAssignCounts[ overlayId ] ?? 0;
-        }
     }
 
 

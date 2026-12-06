@@ -55,6 +55,8 @@ const pushRecapTrigger = require( './predefined-triggers/push-recap.json' );
 var _fileStore;
 /** @type {UserPreferencesStore} */
 var _userPreferences;
+/** @type {{ find: ( overlayId: string ) => object }} */
+let _overlayDatabase;
 
 /** @type {Fuse.fuseOptions_tags} */
 const fuseOptions_tags = {
@@ -413,11 +415,14 @@ class TriggerDatabaseStore extends Store {
      * @param {function} sendTick The send tick method.
      * @param {FilesDatabaseStore} fileStore The file store.
      * @param {UserPreferencesStore} userPreferences The overlay store.
+     * @param {{ find: ( overlayId: string ) => object }} [overlayDatabase] The overlay store, so a
+     * shared overlay that already exists here is not asked for.
      */
-    attachIpcEvents( mainWindowRef, sendTick, fileStore, userPreferences ) {
+    attachIpcEvents( mainWindowRef, sendTick, fileStore, userPreferences, overlayDatabase ) {
 
         _fileStore = fileStore;
         _userPreferences = userPreferences;
+        _overlayDatabase = overlayDatabase;
 
         ipcMain.handle( 'trigger:get:full-name', ( event, triggerId ) => {
             if ( triggerId ) {
@@ -1601,6 +1606,16 @@ class TriggerDatabaseStore extends Store {
         // This was added after the original feature and may be null for older trigger packages.
         overlayMap[ defaultOverlayIds.textOverlayId ? defaultOverlayIds.textOverlayId : _userPreferences.alertOverlayId ] = _userPreferences.alertOverlayId;
         
+        // A share made from this profile (or a copy of it) carries overlays that still exist here
+        // under the same id. Only the defaults and earlier prompts were checked before, so such an
+        // overlay was reported missing even though the user already has it.
+        packageOverlays?.forEach( packageOverlay => {
+            const isUnmapped = overlayMap[ packageOverlay.overlayId ] === null || overlayMap[ packageOverlay.overlayId ] === undefined;
+            if ( isUnmapped && _overlayDatabase?.find( packageOverlay.overlayId ) ) {
+                overlayMap[ packageOverlay.overlayId ] = packageOverlay.overlayId;
+            }
+        } );
+
         let missingOverlays = packageOverlays?.filter( f => overlayMap[ f.overlayId ] == null ) ?? [];
         let myDisplaySize = screen.getPrimaryDisplay().size;
         // Without the size of the sharer's display there is nothing to scale by, so the ratio is 1.
@@ -1639,8 +1654,8 @@ class TriggerDatabaseStore extends Store {
                             // Center the new overlay.
                             missingOverlays[ i ].windowWidth = missingOverlays[ i ].windowWidth * sizeRatio.widthRatio;
                             missingOverlays[ i ].windowHeight = missingOverlays[ i ].windowHeight * sizeRatio.heightRatio;
-                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].x / 2 );
-                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].y / 2 );
+                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].windowWidth / 2 );
+                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].windowHeight / 2 );
 
                         } else {
                             // Position relative to source display.
@@ -1753,14 +1768,17 @@ class TriggerDatabaseStore extends Store {
             pkg.model?.triggers?.forEach( pkgTrigger => {
                 pkgTrigger.actions?.forEach( pkgAction => {
 
+                    const endedTextOverlayId = overlayMap[ pkgAction.endedTextOverlayId ] ?? _userPreferences.alertOverlayId;
+                    const endingSoonTextOverlayId = overlayMap[ pkgAction.endingSoonTextOverlayId ] ?? _userPreferences.alertOverlayId;
+
                     if ( pkgAction.actionType === ActionTypes.DisplayText ) {
                         pkgAction.overlayId = overlayMap[ pkgAction.overlayId ] ?? _userPreferences.alertOverlayId;
                     } else {
                         pkgAction.overlayId = overlayMap[ pkgAction.overlayId ];
                     }
                 
-                    pkgAction.endedTextOverlayId = overlayMap[ pkgAction.overlayId ] ?? _userPreferences.alertOverlayId;
-                    pkgAction.endingSoonTextOverlayId = overlayMap[ pkgAction.overlayId ] ?? _userPreferences.alertOverlayId;
+                    pkgAction.endedTextOverlayId = endedTextOverlayId;
+                    pkgAction.endingSoonTextOverlayId = endingSoonTextOverlayId;
                 } );
             } );
 
@@ -1862,6 +1880,9 @@ class TriggerDatabaseStore extends Store {
                 // the client.
                 quickShare.model?.triggers?.forEach( trigger => {
                     trigger.actions?.forEach( action => {
+
+                        const endedTextOverlayId = overlayMap[ action.endedTextOverlayId ] ?? _userPreferences.alertOverlayId;
+                        const endingSoonTextOverlayId = overlayMap[ action.endingSoonTextOverlayId ] ?? _userPreferences.alertOverlayId;
     
                         if ( action.actionType === ActionTypes.DisplayText ) {
                             action.overlayId = overlayMap[ action.overlayId ] ?? _userPreferences.alertOverlayId;
@@ -1869,8 +1890,8 @@ class TriggerDatabaseStore extends Store {
                             action.overlayId = overlayMap[ action.overlayId ];
                         }
 
-                        action.endedTextOverlayId = overlayMap[ action.overlayId ] ?? _userPreferences.alertOverlayId;
-                        action.endingSoonTextOverlayId = overlayMap[ action.overlayId ] ?? _userPreferences.alertOverlayId;
+                        action.endedTextOverlayId = endedTextOverlayId;
+                        action.endingSoonTextOverlayId = endingSoonTextOverlayId;
     
                     } );
                 } );

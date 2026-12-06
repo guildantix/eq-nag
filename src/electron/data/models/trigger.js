@@ -109,6 +109,8 @@ var getActionLabel = ( actionType ) => {
             return 'Clear All';
         case ActionTypes.Stopwatch:
             return 'Stopwatch';
+        case ActionTypes.List:
+            return 'List';
         default:
             return 'Unknown';
     }

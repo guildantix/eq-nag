@@ -1250,7 +1250,7 @@ app.whenReady().then( () => {
     dkpDatabase.attachIpcEvents( mainWindowRef, sendTick );
     combatDatabase.attachIpcEvents( mainWindowRef, sendTick );
     fileDatabase.attachIpcEvents( mainWindowRef );
-    triggerDatabase.attachIpcEvents( mainWindowRef, sendTick, fileDatabase, userPreferences );
+    triggerDatabase.attachIpcEvents( mainWindowRef, sendTick, fileDatabase, userPreferences, overlayDatabase );
     overlayDatabase.attachIpcEvents( mainWindowRef, sendTick, triggerDatabase, userPreferences );
     characterDatabase.attachIpcEvents( mainWindowRef, sendTick );
     logBootstrap.boostrapLogWatchers( mainWindowRef, app.isDev(), characterDatabase, sendTick, userPreferences, appLogException, combatDatabase );

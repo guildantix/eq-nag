@@ -43,10 +43,20 @@ export class FloatingCombatTextComponent implements OnInit, DoCheck {
     public isDev: boolean = false;
     public selectedPanelIndex: number = 0;
     public enableFct: boolean = false;
+    private overlaysLoaded: boolean = false;
     
     public get fctOverlays(): OverlayWindowModel[] {
         return this.overlays.filter( f => f.overlayType === 'FCT' );
     }
+
+
+
+
+
+
+
+
+
 
     constructor(
         private readonly dialogService: DialogService,
@@ -65,7 +75,10 @@ export class FloatingCombatTextComponent implements OnInit, DoCheck {
             this.combatGroups = data;
             this.combatGroups.forEach( ( group, i ) => this.changeTracking[ group.combatGroupId ] = FctCombatGroup.getHashValue( group ) );
         } );
-        this.ipcService.getOverlayWindows().subscribe( data => this.overlays = data );
+        this.ipcService.getOverlayWindows().subscribe( data => {
+            this.overlays = data;
+            this.overlaysLoaded = true;
+        } );
 
         this.ipcService.tickReceived().subscribe( data => {
             
@@ -631,6 +644,30 @@ export class FloatingCombatTextComponent implements OnInit, DoCheck {
 
     
     /**
+     * Returns true if the group has no usable overlay: none selected, or it was deleted.
+     * The renderer drops every hit for such a group, so it is flagged like an unset overlay.
+     * Nothing is flagged until the overlay list has loaded, so groups do not flash red on open.
+     *
+     * @param group The combat group to check.
+     */
+    public groupOverlayIsMissing( group: FctCombatGroup ): boolean {
+        if ( !this.overlaysLoaded ) {
+            return false;
+        }
+        const hasOverlayId = group.overlayId !== null && group.overlayId !== undefined;
+        return !hasOverlayId || !this.fctOverlays.some( overlay => overlay.overlayId === group.overlayId );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * When the user enables accumlation, ignore hits must be disabled.
      * 
      * @param group The group that has changed.
@@ -677,8 +714,8 @@ export class FloatingCombatTextComponent implements OnInit, DoCheck {
         this.dialogService.showInfoDialog(
             'Threshold',
             [
-                'Threshold can be set as a percent of max hit or you can specifiy a specific threshold value.',
-                new ColoredString('If your median hit is **500**, then the max hit will be ~~1000~~. If you set the threshold to ~~80%~~, any hit below ~~**800**~~ will be ignored. This is generally better when you play more than one character.', 'white'),
+                'Threshold can be set as a percent of your median hit or you can specify a specific threshold value.',
+                new ColoredString( 'If your median hit is **500** and you set the threshold to ~~80%~~, any hit below ~~**400**~~ (80% of the median, not of the max hit) will be ignored. This is generally better when you play more than one character.', 'white' ),
                 'Alternatively, you can set a specific threshold value. If you set the threshold to 500, then any hit below 500 will be ignored.'
             ],
             'normal' );
