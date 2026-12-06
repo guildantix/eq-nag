@@ -18,7 +18,7 @@
     <!-- <button mat-button title="Import settings from another player." class="color-orange"><mat-icon class="material-icons-outlined">cloud_download</mat-icon> Import</button> -->
     <!-- <button mat-button color="accent"><mat-icon class="material-icons-outlined">add</mat-icon> New</button> -->
 </mat-toolbar>
-<div class="tab-content no-scroller">
+<div class="tab-content nag-scrollbar">
 
     <fieldset>
         <legend><span class="title">Log Synchronization</span></legend>
@@ -65,7 +65,7 @@
             <button mat-button (click)="scrollToBottom()">Bottom</button>
             <div>
                 <div class="server-console">
-                    <div class="server-console-lines show-scrollbar" #consoleElement>
+                    <div class="server-console-lines nag-scrollbar" #consoleElement>
 
                         <div class="server-console-line" *ngFor="let line of lines">
                             <span class="time-stamp">[{{line.timestamp | date:'HH:mm:ss'}}]</span>

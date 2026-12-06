@@ -1,3 +1,5 @@
+@use '../../scrollbar.mixins' as scrollbar;
+
 .section-heading {
     margin: 0 0 8px;
     padding: 0;
@@ -213,6 +215,7 @@
         max-height: 200px;
         overflow-y: auto;
         overflow-x: hidden;
+        @include scrollbar.nag-scrollbar;
         -webkit-overflow-scrolling: touch;
         -ms-overflow-style: -ms-autohiding-scrollbar;
         -webkit-box-shadow: 0 2px 5px 0 rgba(0, 0, 0, 0.26);
