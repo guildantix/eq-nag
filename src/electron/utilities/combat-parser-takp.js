@@ -1,5 +1,5 @@
 const _ = require( 'lodash' );
-const { CombatParser } = require( './combat-parser' );
+const { CombatParser, isChatOrEmoteText } = require( './combat-parser' );
 const { nagLog } = require( './nag-console' );
 const { whoLineRegex } = require( './everquest' );
 
@@ -54,30 +54,25 @@ const executCombatRgx = ( rgx, logLine ) => {
 
 
 const combatRgx = {
-    // The (?!.*, ') guard on the melee and direct damage patterns below rejects chat
-    // lines that quote combat text, because every chat line has ", '" before the message.
-    // Rejected: Soandso says, 'Xyzzy hits Plinkus for 100 points of damage.'
     // Melee damage. (learn|learns|) [https://regex101.com/r/oMsgre/3]
     // NOTES: 
     //  - If we change "points" to "point(s)?" then we can capture the 1 point of damage attacks, but the processing cost doesn't seem worth it.
-    MeleeDamage: /^(?!.*, ')(?<actor>.*?) (?<attackType>backstab|backstabs|bash|bashes|bite|bites|claw|claws|crush|crushes|frenzy|frenzies|gore|gores|hit|hits|kick|kicks|maul|mauls|pierce|pierces|punch|punches|rend|rends|shoot|shoots|slam|slams|slash|slashes|slice|slices|smash|smashes|sting|stings|strike|strikes|sweep|sweeps+?) (?<target>.*) for (?<damage>[0-9]*) points of damage\.[\s]?(\((?<modifiers>.*)?\))?/gi,
+    MeleeDamage: /^(?<actor>.*?) (?<attackType>backstab|backstabs|bash|bashes|bite|bites|claw|claws|crush|crushes|frenzy|frenzies|gore|gores|hit|hits|kick|kicks|maul|mauls|pierce|pierces|punch|punches|rend|rends|shoot|shoots|slam|slams|slash|slashes|slice|slices|smash|smashes|sting|stings|strike|strikes|sweep|sweeps+?) (?<target>.*) for (?<damage>[0-9]*) points of damage\.[\s]?(\((?<modifiers>.*)?\))?/gi,
     
     // Melee miss|es. [https://regex101.com/r/1sfdm4/1]
-    MeleeMiss: /^(?!.*, ')(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((?<defenseType>misses|miss))![\s]?(\((?<modifiers>.*)?\))?/gi,
+    MeleeMiss: /^(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((?<defenseType>misses|miss))![\s]?(\((?<modifiers>.*)?\))?/gi,
 
     // Melee active defense. [https://regex101.com/r/9fsdCJ/2]
-    ActiveDefense: /^(?!.*, ')(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((\k<target> (?<defenseType>.*)))![\s]?(\((?<modifiers>.*)?\))?/gi,
+    ActiveDefense: /^(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((\k<target> (?<defenseType>.*)))![\s]?(\((?<modifiers>.*)?\))?/gi,
 
     // Direct Damage spell attacks. [https://regex101.com/r/K5N1Ss/1]
-    DirectDamage: /^(?!.*, ')(?<target>.*) was hit by non-melee for (?<damage>[0-9]*) points of damage\./gi,
+    DirectDamage: /^(?<target>.*) was hit by non-melee for (?<damage>[0-9]*) points of damage\./gi,
 
     // Direct Damage spell attacks by another caster or pet.
-    OtherDirectDamage: /^(?!.*, ')(?<actor>.+?) hit (?<target>.+) for (?<damage>[0-9]+) points of non-melee damage\./g,
+    OtherDirectDamage: /^(?<actor>.+?) hit (?<target>.+) for (?<damage>[0-9]+) points of non-melee damage\./g,
 
     // Your Damage Over Time spell reports. [https://regex101.com/r/DaGnUf/2]
-    // Sample: A gnoll has taken 500 damage from your Pyre of Va Xakra.
-    // Rejected: Soandso says, 'A gnoll has taken 500 damage from your Pyre of Va Xakra.'
-    YourDoT: /^(?!.*, ')(?<target>.*) has taken (?<damage>[0-9]*) damage from (?<actor>you)r (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/gi,
+    YourDoT: /^(?<target>.*) has taken (?<damage>[0-9]*) damage from (?<actor>you)r (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/gi,
 
     // TAKP: TAKP doesn't distinguish between thorns and other spell damage.
     // Thorns: /^.*/gi,
@@ -85,9 +80,9 @@ const combatRgx = {
     // TAKP: Only the person being healed has a logged message. Useless for metrics, removed for TAKP.
     // Healing: /^.*/gi,
     
-    // ^${target} (was|were|has been) slain by [^!]*!$
-    // Sample: "Soandso was slain by Xyzzy!" or "Soandso has been slain by Xyzzy!"
-    SlainBy: /^(?<target>.+?) (was|were|ha(?:s|ve) been) slain by (?<actor>[^!]*)!$/gi,
+    // ^${target} (was|has been|have been) slain by [^!]*!$
+    // Sample: Soandso was slain by Xyzzy!
+    SlainBy: /^(?<target>.+?) (was|has been|have been) slain by (?<actor>[^!]*)!$/gi,
 
     // ^You have slain ${target}!$
     YouHaveSlain: /^You have slain (?<target>.*)!$/gi,
@@ -167,6 +162,11 @@ class TakpCombatParser extends CombatParser {
             
             this._updateEntityVerifications( [ entry.log ] );
 
+            // Chat lines can contain damage-shaped text, and emotes can too.
+            if ( isChatOrEmoteText( entry.log ) ) {
+                return undefined;
+            }
+
             const timestamp = new Date( entry.timestamp );
             
             if ( padTime > 0 ) {
@@ -190,11 +190,6 @@ class TakpCombatParser extends CombatParser {
             regxResult = regxResult == null ? executCombatRgx( combatRgx.NecroCharmed, entry.log ) : regxResult;
             if ( regxResult !== null ) {
                 this._addCharmEvent( timestamp, regxResult.groups.charmPet, logLine );
-                return undefined;
-            }
-
-            // Chat lines can contain damage-shaped text.
-            if ( entry.log.indexOf( ", '" ) > -1 ) {
                 return undefined;
             }
 

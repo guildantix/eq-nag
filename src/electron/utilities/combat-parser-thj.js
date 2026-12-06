@@ -54,27 +54,24 @@ const executCombatRgx = ( rgx, logLine ) => {
 
 
 const combatRgx = {
-    // The (?!.*, ') guard on the melee and direct damage patterns below rejects chat
-    // lines that quote combat text, because every chat line has ", '" before the message.
-    // Rejected: Soandso says, 'Xyzzy hits Plinkus for 100 points of damage.'
     // Melee damage. (learn|learns|) [https://regex101.com/r/oMsgre/3]
     // NOTES: 
     //  - If we change "points" to "point(s)?" then we can capture the 1 point of damage attacks, but the processing cost doesn't seem worth it.
-    MeleeDamage: /^(?!.*, ')(?<actor>.*?) (?<attackType>backstab|backstabs|bash|bashes|bite|bites|claw|claws|crush|crushes|frenzy|frenzies|gore|gores|hit|hits|kick|kicks|maul|mauls|pierce|pierces|punch|punches|rend|rends|shoot|shoots|slam|slams|slash|slashes|slice|slices|smash|smashes|sting|stings|strike|strikes|sweep|sweeps+?) (?<target>.*) for (?<damage>[0-9]*) points of damage\.[\s]?(\((?<modifiers>.*)?\))?/gi,
+    MeleeDamage: /^(?<actor>.*?) (?<attackType>backstab|backstabs|bash|bashes|bite|bites|claw|claws|crush|crushes|frenzy|frenzies|gore|gores|hit|hits|kick|kicks|maul|mauls|pierce|pierces|punch|punches|rend|rends|shoot|shoots|slam|slams|slash|slashes|slice|slices|smash|smashes|sting|stings|strike|strikes|sweep|sweeps+?) (?<target>.*) for (?<damage>[0-9]*) points of damage\.[\s]?(\((?<modifiers>.*)?\))?/gi,
     
     // https://regex101.com/r/sYDkzv/1
     // Webabyss scores a critical hit! (100)
     MeleeCriticalDamage: /^(?<actor>.*?) scores a critical hit! \((?<damage>[0-9]*)\)/gi,
     
     // Melee miss|es. [https://regex101.com/r/1sfdm4/1]
-    MeleeMiss: /^(?!.*, ')(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((?<defenseType>misses|miss))![\s]?(\((?<modifiers>.*)?\))?/gi,
+    MeleeMiss: /^(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((?<defenseType>misses|miss))![\s]?(\((?<modifiers>.*)?\))?/gi,
 
     // Melee active defense. [https://regex101.com/r/9fsdCJ/2]
-    ActiveDefense: /^(?!.*, ')(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((\k<target> (?<defenseType>.*)))![\s]?(\((?<modifiers>.*)?\))?/gi,
+    ActiveDefense: /^(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((\k<target> (?<defenseType>.*)))![\s]?(\((?<modifiers>.*)?\))?/gi,
 
     // Direct Damage spell attacks. [https://regex101.com/r/U36Wus/3]
     // Kasimyr hit a corporeal shadow for 1074 points of non-melee damage. (Call of Sky Strike)
-    DirectDamage: /^(?!.*, ')(?<actor>.*?)(?: \(Owner: (?<owner>.*?)\))? hit (?<target>.*) for (?<damage>[0-9]*) points of non-melee damage\. \((?<attackType>.*)\)/gi,
+    DirectDamage: /^(?<actor>.*?)(?: \(Owner: (?<owner>.*?)\))? hit (?<target>.*) for (?<damage>[0-9]*) points of non-melee damage\. \((?<attackType>.*)\)/gi,
 
     // // https://regex101.com/r/wHzY36/1
     // // You deliver a critical blast! (552) (Touch of the Cursed)
@@ -100,14 +97,13 @@ const combatRgx = {
     // Pli Thall has healed Eom Centien for 1837 points of damage. (Divine Light)
     // Avalyn has healed Kasimyr for 8232 points of damage. (Complete Heal)
     // Healing: /^(?<actor>.+?) (has been\s)?healed (?<target>.+?) (?<healDuration>over time for|for) (?<healActual>[0-9]*) (\((?<healLiteral>[0-9]*)\) )?hit points by (?<healType>.+?)\.[\s]?(\((?<modifiers>.*)?\))?/i,
-    Healing: /^(?!.*, ')(?<actor>.*?)(?: \(Owner: (?<owner>.*?)\))? has healed (?<target>.*) for (?<healActual>[0-9]*) points of damage\. \((?<healType>.+?)\)/gi,
+    Healing: /^(?<actor>.*?)(?: \(Owner: (?<owner>.*?)\))? has healed (?<target>.*) for (?<healActual>[0-9]*) points of damage\. \((?<healType>.+?)\)/gi,
 
     // https://regex101.com/r/UcJYxr/1
-    CriticalHealing: /^(?!.*, ')(?<actor>.*?) performs an exceptional heal! \((?<healActual>[0-9]*)\)/gi,
+    CriticalHealing: /^(?<actor>.*?) performs an exceptional heal! \((?<healActual>[0-9]*)\)/gi,
     
-    // ^${target} (was|were|has been) slain by [^!]*!$
-    // Sample: "Soandso was slain by Xyzzy!" or "Soandso has been slain by Xyzzy!"
-    SlainBy: /^(?<target>.+?) (was|were|ha(?:s|ve) been) slain by (?<actor>[^!]*)!$/gi,
+    // ^${target} has been slain by [^!]*!$
+    SlainBy: /^(?<target>.+?) (has|have) been slain by (?<actor>[^!]*)!$/gi,
 
     // ^You have slain ${target}!$
     YouHaveSlain: /^You have slain (?<target>.*)!$/gi,

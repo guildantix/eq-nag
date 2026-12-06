@@ -228,56 +228,69 @@ const minifyCombatLogs = ( eventLogs ) => {
 
 
 
+/**
+ * Tells whether the given log text, after the timestamp, is a chat line or an emote.  Combat
+ * text can be quoted inside chat, so these lines must never reach the combat patterns.  Every
+ * chat line ends with the closing quote and every emote starts with a tilde.
+ * Chat: Soandso tells the guild, 'Xyzzy hits Plinkus for 100 points of damage.'
+ * Emote: ~Soandso hits Plinkus for 100 points of damage.
+ *
+ * @returns {boolean} True when the text is chat or an emote and is not combat.
+ *
+ * @param {string} text The log text after the timestamp.
+ */
+const isChatOrEmoteText = ( text ) => {
+    let lastIndex = text.length - 1;
+    while ( lastIndex >= 0 && text.charCodeAt( lastIndex ) <= 32 ) {
+        lastIndex--;
+    }
+    return text.charCodeAt( 0 ) === 126 || ( lastIndex >= 0 && text.charCodeAt( lastIndex ) === 39 );
+};
+
+
+
+
+
+
+
+
+
+
 const combatRgx = {
-    // The (?!.*, ') guard on the combat patterns below (melee, miss, direct damage, damage over
-    // time, thorns, healing and slain) rejects chat lines that quote combat text, because every
-    // chat line has ", '" before the message.
-    // Rejected: Soandso says, 'Xyzzy hits Plinkus for 100 points of damage.'
     // Melee damage. (learn|learns|) [https://regex101.com/r/oMsgre/3]
     // NOTES: 
     //  - If we change "points" to "point(s)?" then we can capture the 1 point of damage attacks, but the processing cost doesn't seem worth it.
     // MeleeDamage: /^(?<actor>.*?) (?<attackType>backstab|backstabs|bash|bashes|bite|bites|claw|claws|crush|crushes|frenzy|frenzies|gore|gores|hit|hits|kick|kicks|maul|mauls|pierce|pierces|punch|punches|rend|rends|shoot|shoots|slam|slams|slash|slashes|slice|slices|smash|smashes|sting|stings|strike|strikes|sweep|sweeps+?) (?<target>.*) for (?<damage>[0-9]*) points of damage\.[\s]?(\((?<modifiers>.*)?\))?/gi,
     // Maxxer [https://regex101.com/r/CNjMVp/2]
-    MeleeDamage: /^(?!.*, ')(?<actor>.*?) (?<attackType>(?:b(?:a(?:ckstabs?|sh(?:es)?)|ites?))|c(?:laws?|rush(?:es)?)|frenz(?:y|ies)|gores?|hits?|kicks?|mauls?|p(?:ierces?|unch(?:es)?)|rends?|s(?:hoots?|l(?:a(?:ms?|sh(?:es)?)|ices?)|mash(?:es)?|t(?:ings?|rikes?)|weeps?)) (on\s)?(?<target>.*) for (?<damage>[0-9]*) points of damage\.[\s]?(\((?<modifiers>.*)?\))?/i,
+    MeleeDamage: /^(?<actor>.*?) (?<attackType>(?:b(?:a(?:ckstabs?|sh(?:es)?)|ites?))|c(?:laws?|rush(?:es)?)|frenz(?:y|ies)|gores?|hits?|kicks?|mauls?|p(?:ierces?|unch(?:es)?)|rends?|s(?:hoots?|l(?:a(?:ms?|sh(?:es)?)|ices?)|mash(?:es)?|t(?:ings?|rikes?)|weeps?)) (on\s)?(?<target>.*) for (?<damage>[0-9]*) points of damage\.[\s]?(\((?<modifiers>.*)?\))?/i,
     
     // Melee miss|es. [https://regex101.com/r/1sfdm4/1]
-    MeleeMiss: /^(?!.*, ')(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((?<defenseType>misses|miss))![\s]?(\((?<modifiers>.*)?\))?/i,
+    MeleeMiss: /^(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((?<defenseType>misses|miss))![\s]?(\((?<modifiers>.*)?\))?/i,
 
     // Melee active defense. [https://regex101.com/r/9fsdCJ/2]
-    ActiveDefense: /^(?!.*, ')(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((\k<target> (?<defenseType>.*)))![\s]?(\((?<modifiers>.*)?\))?/i,
+    ActiveDefense: /^(?<actor>.*?) (try|tries) to ([a-zA-Z0-9_]*) (?<target>.*), but ((\k<target> (?<defenseType>.*)))![\s]?(\((?<modifiers>.*)?\))?/i,
 
     // Direct Damage spell attacks. [https://regex101.com/r/U36Wus/2]
-    DirectDamage: /^(?!.*, ')(?<actor>.*) hit (?<target>.*) for (?<damage>[0-9]*) points of (?<resistType>[a-zA-Z0-9_]*) damage by (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
+    DirectDamage: /^(?<actor>.*) hit (?<target>.*) for (?<damage>[0-9]*) points of (?<resistType>[a-zA-Z0-9_]*) damage by (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
 
     // Your Damage Over Time spell reports. [https://regex101.com/r/DaGnUf/2]
-    // Sample: A gnoll has taken 500 damage from your Pyre of Va Xakra.
-    // Rejected: Soandso says, 'A gnoll has taken 500 damage from your Pyre of Va Xakra.'
-    YourDoT: /^(?!.*, ')(?<target>.*) has taken (?<damage>[0-9]*) damage from (?<actor>you)r (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
+    YourDoT: /^(?<target>.*) has taken (?<damage>[0-9]*) damage from (?<actor>you)r (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
 
     // Other Damage Over Time spell reports. [https://regex101.com/r/PLpfT1/2]
-    // Sample: A gnoll has taken 500 damage from Pyre of Va Xakra by Soandso.
-    // Rejected: Soandso tells the group, 'A gnoll has taken 500 damage from Pyre by Xyzzy.'
-    OtherDoT: /^(?!.*, ')(?<target>.*) (has|have) taken (?<damage>[0-9]*) damage from (?<attackType>.*) by (?<actor>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
+    OtherDoT: /^(?<target>.*) (has|have) taken (?<damage>[0-9]*) damage from (?<attackType>.*) by (?<actor>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
 
-    // Damage Over Time on the player. [https://regex101.com/r/voSAFu/1]
-    // Sample: You have taken 500 damage from Pyre of Va Xakra.
-    // Rejected: Soandso says, 'You have taken 500 damage from Pyre of Va Xakra.'
-    SelfDot: /^(?!.*, ')(?<target>.*) have taken (?<damage>[0-9]*) damage from (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
+    // Other Damage Over Time spell reports. [https://regex101.com/r/voSAFu/1]
+    SelfDot: /^(?<target>.*) have taken (?<damage>[0-9]*) damage from (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/i,
 
     // Thorns damage. [https://regex101.com/r/w4h5xP/1]
-    // Sample: A gnoll is pierced by Soandso's thorns for 25 points of non-melee damage.
-    // Rejected: Soandso shouts, 'A gnoll is pierced by Xyzzy's thorns for 25 points of damage.'
-    Thorns: /^(?!.*, ')(?<target>.*) is pierced by (?<actor>.+?)('s)? (?<attackType>thorns) for (?<damage>[0-9]*) points of non-melee damage\./,
+    Thorns: /^(?<target>.*) is pierced by (?<actor>.+?)('s)? (?<attackType>thorns) for (?<damage>[0-9]*) points of non-melee damage\./,
 
     // Healing [https://regex101.com/r/8Xtkrq/2]
-    // Sample: Soandso healed Xyzzy for 900 (1000) hit points by Remedy.
-    // Rejected: Soandso tells the guild, 'Xyzzy healed Plinkus for 900 hit points by Remedy.'
-    Healing: /^(?!.*, ')(?<actor>.+?) (has been\s)?healed (?<target>.+?) (?<healDuration>over time for|for) (?<healActual>[0-9]*) (\((?<healLiteral>[0-9]*)\) )?hit points by (?<healType>.+?)\.[\s]?(\((?<modifiers>.*)?\))?/i,
+    Healing: /^(?<actor>.+?) (has been\s)?healed (?<target>.+?) (?<healDuration>over time for|for) (?<healActual>[0-9]*) (\((?<healLiteral>[0-9]*)\) )?hit points by (?<healType>.+?)\.[\s]?(\((?<modifiers>.*)?\))?/i,
     
-    // ^${target} (was|were|has been) slain by [^!]*!$
-    // Sample: "Soandso was slain by Xyzzy!" or "Soandso has been slain by Xyzzy!"
-    // Rejected: Soandso tells the guild, 'we were slain by a dragon!'
-    SlainBy: /^(?!.*, ')(?<target>.+?) (was|were|ha(?:s|ve) been) slain by (?<actor>.+?)!/i,
+    // ^${target} (was|has been|have been) slain by [^!]*!$
+    // Sample: Soandso was slain by Xyzzy!
+    SlainBy: /^(?<target>.+?) (was|has been|have been) slain by (?<actor>.+?)!/i,
 
     // ^You have slain ${target}!$
     YouHaveSlain: /^(?<actor>You) have slain (?<target>.+?)!/i,
@@ -941,6 +954,11 @@ class CombatParser {
             
             this._updateEntityVerifications( [ entry.log ] );
 
+            // Plain-text check first, so chat and emotes skip every pattern below.
+            if ( isChatOrEmoteText( entry.log ) ) {
+                return undefined;
+            }
+
             const timestamp = new Date( entry.timestamp );
 
             if ( padTime > 0 ) {
@@ -1275,6 +1293,12 @@ class CombatParser {
             const timestamp = new Date( key );
             for ( let i = logs.length - 1; i >= 0; i-- ) {
 
+                // Chat that quotes combat text must not show up in the recap. The fight-length
+                // trim above still counts these lines, so the recap covers the same time span.
+                if ( isChatOrEmoteText( logs[ i ] ) ) {
+                    continue;
+                }
+
                 let regxResult = null;
 
                 regxResult = executCombatRgx( combatRgx.MeleeDamage, logs[ i ] );
@@ -1544,7 +1568,7 @@ class CombatParser {
                 } else {
                     this._playerInfos[ playerName ].level = +playerWho.groups.level;
                     this._playerInfos[ playerName ].className = playerClassName;
-                    this._playerInfos[ playerName ].raceName = playerWho.groups.raceName ?? this._playerInfos[ playerName ].raceName;
+                    this._playerInfos[ playerName ].raceName = playerWho.groups.raceName;
                 }
 
                 // If the player is in the character list and their class doesn't match their
@@ -1980,9 +2004,8 @@ class CombatParser {
 
                         for ( let i = 0; i < lines?.length; i++ ) {
                             lineNo++;
-                            // Sample: "[Mon Jan 01 12:00:00 2026] You were slain by Xyzzy!"
                             // https://regex101.com/r/a4YxfW/1
-                            const e = /^\[(?<timestamp>.*?)\]\s*You (?:was|were|ha(?:s|ve) been) slain by (?<slayer>[^!]*)!$/gi.exec( lines[ i ] );
+                            let e = /^\[(?<timestamp>.*?)\]\s*You have been slain by (?<slayer>[^!]*)!$/gi.exec( lines[ i ] );
                             if ( e ) {
                                 let log = new LogFileLocation();
                                 
@@ -3299,4 +3322,5 @@ class CombatParser {
 module.exports = {
     CombatParser,
     minifyCombatLogs,
+    isChatOrEmoteText,
 };

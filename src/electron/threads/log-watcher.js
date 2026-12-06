@@ -2269,8 +2269,16 @@ function parseLogEntries( raw, simulating, padTime ) {
         // https://regex101.com/r/n9aOlR/1
         // ^(?<author>Name|Name2) .*{NAG:(?<quickShareId>.+?)}
 
-        // Every share link contains {NAG:, so most lines can skip these checks.
-        const hasNagLink = log.includes( '{NAG:' );
+        // A share link can only arrive in a chat line, which ends with the closing quote, or in the
+        // guild MOTD, so most lines skip the search for the link text.
+        // Chat: Soandso tells the guild, 'new timers {NAG:quick-share/abc123}'
+        // MOTD: GUILD MOTD: Soandso - timers {NAG:package/abc123}
+        let lastCharIndex = log.length - 1;
+        while ( lastCharIndex >= 0 && log.charCodeAt( lastCharIndex ) <= 32 ) {
+            lastCharIndex--;
+        }
+        const mayHoldNagLink = ( lastCharIndex >= 0 && log.charCodeAt( lastCharIndex ) === 39 ) || log.startsWith( 'GUILD MOTD:' );
+        const hasNagLink = mayHoldNagLink && log.includes( '{NAG:' );
 
         // Ignore the share links this character sent, so sharing does not open
         // the character's own import dialog.

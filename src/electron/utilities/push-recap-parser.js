@@ -17,20 +17,18 @@ const monthIndex = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug
 // Color Flux."; everything else is dropped before any other work.
 const prefilterRgx = / points of | damage from | hit | slain|casting|interrupted|fizzles|resisted/;
 
-// The damage patterns mirror the ones in the combat parser.  The (?!.*, ') guard rejects chat lines
-// that quote combat text, because every chat line has ", '" before the message.
-// Rejected: Soandso says, 'Xyzzy was slain by Plinkus!'
+// The damage patterns mirror the ones in the combat parser.
 const rgx = {
     // Soandso slashes a gnoll for 5 points of damage.
-    MeleeDamage: /^(?!.*, ')(?<actor>.*?) (?<attackType>(?:b(?:a(?:ckstabs?|sh(?:es)?)|ites?))|c(?:laws?|rush(?:es)?)|frenz(?:y|ies)|gores?|hits?|kicks?|mauls?|p(?:ierces?|unch(?:es)?)|rends?|s(?:hoots?|l(?:a(?:ms?|sh(?:es)?)|ices?)|mash(?:es)?|t(?:ings?|rikes?)|weeps?)) (on\s)?(?<target>.*) for (?<damage>[0-9]*) points of damage\./i,
+    MeleeDamage: /^(?<actor>.*?) (?<attackType>(?:b(?:a(?:ckstabs?|sh(?:es)?)|ites?))|c(?:laws?|rush(?:es)?)|frenz(?:y|ies)|gores?|hits?|kicks?|mauls?|p(?:ierces?|unch(?:es)?)|rends?|s(?:hoots?|l(?:a(?:ms?|sh(?:es)?)|ices?)|mash(?:es)?|t(?:ings?|rikes?)|weeps?)) (on\s)?(?<target>.*) for (?<damage>[0-9]*) points of damage\./i,
     // Soandso hit a gnoll for 5 points of magic damage by Color Flux.
-    DirectDamage: /^(?!.*, ')(?<actor>.*) hit (?<target>.*) for (?<damage>[0-9]*) points of (?<resistType>[a-zA-Z0-9_]*) damage by (?<attackType>.*)\./i,
+    DirectDamage: /^(?<actor>.*) hit (?<target>.*) for (?<damage>[0-9]*) points of (?<resistType>[a-zA-Z0-9_]*) damage by (?<attackType>.*)\./i,
     // A gnoll has taken 5 damage from your Pyre of Va Xakra.
-    YourDoT: /^(?!.*, ')(?<target>.*) has taken (?<damage>[0-9]*) damage from (?<actor>you)r (?<attackType>.*)\./i,
+    YourDoT: /^(?<target>.*) has taken (?<damage>[0-9]*) damage from (?<actor>you)r (?<attackType>.*)\./i,
     // A gnoll has taken 5 damage from Pyre of Va Xakra by Soandso.
-    OtherDoT: /^(?!.*, ')(?<target>.*) (has|have) taken (?<damage>[0-9]*) damage from (?<attackType>.*) by (?<actor>.*)\./i,
+    OtherDoT: /^(?<target>.*) (has|have) taken (?<damage>[0-9]*) damage from (?<attackType>.*) by (?<actor>.*)\./i,
     // A gnoll was slain by Soandso!
-    Slain: /^(?!.*, ')(?<target>.+?) (?<verb>was|were|has been|have been) slain by (?<actor>.+?)!/,
+    Slain: /^(?<target>.+?) (?<verb>was|has been|have been) slain by (?<actor>.+?)!/,
     // You have slain a gnoll!
     YouHaveSlain: /^You have slain (?<target>.+?)!/,
     // Soandso begins casting Color Flux.
@@ -97,6 +95,34 @@ function parseTimestamp( line ) {
 
 
 /**
+ * Tells whether the given log text, after the timestamp, is a chat line or an emote.  Combat
+ * text can be quoted inside chat, so these lines are never kept.  Every chat line ends with
+ * the closing quote and every emote starts with a tilde.
+ * Chat: Soandso tells the guild, 'Xyzzy hits Plinkus for 100 points of damage.'
+ * Emote: ~Soandso hits Plinkus for 100 points of damage.
+ *
+ * @returns {boolean} True when the text is chat or an emote.
+ *
+ * @param {string} text The log text after the timestamp.
+ */
+function isChatOrEmoteText( text ) {
+    let lastIndex = text.length - 1;
+    while ( lastIndex >= 0 && text.charCodeAt( lastIndex ) <= 32 ) {
+        lastIndex--;
+    }
+    return text.charCodeAt( 0 ) === 126 || ( lastIndex >= 0 && text.charCodeAt( lastIndex ) === 39 );
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Tells whether the given log line can matter to a recap.
  *
  * @returns {boolean} True when the line is worth keeping.
@@ -105,6 +131,9 @@ function parseTimestamp( line ) {
  * @param {{ suffixes: Set<string>, suffixLength: number }} landing The landing index.
  */
 function isRelevantLine( line, landing ) {
+    if ( isChatOrEmoteText( line.substring( textOffset ) ) ) {
+        return false;
+    }
     return prefilterRgx.test( line ) || landing.suffixes.has( line.slice( -landing.suffixLength ) );
 }
 
