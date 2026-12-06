@@ -141,72 +141,88 @@ function parseStoredVariablesToRegex(value, storedVariables) {
  * @param {string} value The string value to parse.
  */
 function parseStoredVariablesToRegexConditional( value ) {
-    // \${(.[^}]*)}     Your ${SpellBeingCast} spell is interrupted.
-    //                      Full match	47-63	{SpellBeingCast}
-    //                      Group 1.	n/a	SpellBeingCast
-    let result = /\${(.[^}]*)}/g.exec( value );
     const output = {
         value: value,
         operations: [],
     };
-    
-    if ( result?.length > 1 ) {
-        for ( let i = 1; i < result.length; i++ ) {
+    // A named group can only be declared once, so a variable used again in the same phrase
+    // becomes a backreference to the first one's group, and so must match the same text.
+    /** @type {Record<string, VConditionalOperationModel>} */
+    const operationsByKey = {};
 
-            // What this will do is create a random name for the capture group and build a validator
-            // function that will check the stored variables for a match.
-            // ex:
-            //      storedVariables['SpellBeingCast'] = ['Envenomed Bolt', 'Pyre of Mori']
-            //      ${SpellBeingCast} => (?<a1b2c3d4e5f6g7>.+?)
-            //      vConditional.key = 'SpellBeingCast'
-            //      vConditional.name = 'a1b2c3d4e5f6g7'
-            //      vConditional.value = value.replace( /\${SpellBeingCast}/g, '(?<a1b2c3d4e5f6g7>.+?)' );
-            //
-            // The validator function will then check the stored variables for a match. If a1b2c3d4e5f6g7 is in SpellBeingCast, it will return true.
+    // \${(.[^}]*)}     Your ${SpellBeingCast} spell is interrupted.
+    //                      Full match: {SpellBeingCast}
+    //                      Group 1: SpellBeingCast
+    output.value = value.replace( /\${(.[^}]*)}/g, ( fullMatch, variableName ) => {
+        if ( operationsByKey[ variableName ] ) {
+            return `\\k<${operationsByKey[ variableName ].name}>`;
+        }
 
-            /** @type {VConditionalOperationModel} */
-            const vConditional = {};
+        // What this will do is create a random name for the capture group and build a
+        // validator function that will check the stored variables for a match.
+        // ex:
+        //      storedVariables['SpellBeingCast'] = ['Envenomed Bolt', 'Pyre of Mori']
+        //      ${SpellBeingCast} => (?<a1b2c3d4e5f6g7>.+?)
+        //      vConditional.key = 'SpellBeingCast'
+        //      vConditional.name = 'a1b2c3d4e5f6g7'
+        //      vConditional.value = value.replace( /\${SpellBeingCast}/g,
+        //          '(?<a1b2c3d4e5f6g7>.+?)' );
+        //
+        // The validator function will then check the stored variables for a match.
+        // If a1b2c3d4e5f6g7 is in SpellBeingCast, it will return true.
 
-            vConditional.key = result[ i ];
-            vConditional.name = 'nag_' + nagId();
+        /** @type {VConditionalOperationModel} */
+        const vConditional = {};
 
-            let captureGroupRgx = `(?<${vConditional.name}>.+?)`;
-            output.value = value.replace( RegExp( `\\\${${result[ i ]}}`, 'g' ), captureGroupRgx );
+        vConditional.key = variableName;
+        vConditional.name = 'nag_' + nagId();
 
-            vConditional.validatorFn = ( match, storedVariables ) => {
-                if ( match?.groups[ vConditional.name ] ) {
-                    const values = storedVariables[ vConditional.key ];
-                    if ( values?.length > 0 ) {
-                        for ( let i = 0; i < values.length; i++ ) {
-                            if ( compare( match.groups[ vConditional.name ], values[ i ] ) ) {
-                                // Update the match group, adding a value for the key.
-                                match.groups[ vConditional.key ] = values[ i ];
-                                return true;
-                            }
+        vConditional.validatorFn = ( match, storedVariables ) => {
+            // A group in an alternation branch the match did not take has nothing to check.
+            if ( match?.groups !== undefined && match.groups[ vConditional.name ] === undefined ) {
+                return true;
+            }
+            if ( match?.groups[ vConditional.name ] ) {
+                const values = storedVariables[ vConditional.key ];
+                if ( values?.length > 0 ) {
+                    for ( let valueIndex = 0; valueIndex < values.length; valueIndex++ ) {
+                        if ( compare( match.groups[ vConditional.name ], values[ valueIndex ] ) ) {
+                            // Update the match group, adding a value for the key.
+                            match.groups[ vConditional.key ] = values[ valueIndex ];
+                            return true;
                         }
                     }
                 }
-                return false;
-            };
-
-            // We are adding a sequential validator function to the vConditional object here because it's already processed the ${name} and cannot do this again.
-            // The difference is the sequential validator function will check the match against the sequentialMatch value, which is another RegExpExecArray.
-            // So, the name is what matched in the log entry, and the key is what matched in a previous log entry on the same sequential trigger.
-            vConditional.seqValidatorFn = ( match, sequentialMatch ) => {
-                if ( match?.groups[ vConditional.name ] ) {
-                    const value = sequentialMatch?.groups[ vConditional.key ];
-                    if ( compare( match.groups[ vConditional.name ], value ) ) {
-                        // Update the match group, adding a value for the key.
-                        match.groups[ vConditional.key ] = value;
-                        return true;
-                    }
-                }
-                return false;
             }
-            
-            output.operations.push( vConditional );
+            return false;
+        };
+
+        // We are adding a sequential validator function to the vConditional object here
+        // because it's already processed the ${name} and cannot do this again.
+        // The difference is the sequential validator function will check the match against
+        // the sequentialMatch value, which is another RegExpExecArray.
+        // So, the name is what matched in the log entry, and the key is what matched in a
+        // previous log entry on the same sequential trigger.
+        vConditional.seqValidatorFn = ( match, sequentialMatch ) => {
+            // A group in an alternation branch the match did not take has nothing to check.
+            if ( match?.groups !== undefined && match.groups[ vConditional.name ] === undefined ) {
+                return true;
+            }
+            if ( match?.groups[ vConditional.name ] ) {
+                const value = sequentialMatch?.groups[ vConditional.key ];
+                if ( compare( match.groups[ vConditional.name ], value ) ) {
+                    // Update the match group, adding a value for the key.
+                    match.groups[ vConditional.key ] = value;
+                    return true;
+                }
+            }
+            return false;
         }
-    }
+
+        output.operations.push( vConditional );
+        operationsByKey[ variableName ] = vConditional;
+        return `(?<${vConditional.name}>.+?)`;
+    } );
 
     return output;
 }
@@ -627,36 +643,126 @@ function parseMatchesToLiteral( value, matches, deltaTime ) {
 
 
 /**
- * Parses stored variable values into the given phrase.
+ * The most literals one plain capture phrase may expand to.  It bounds the combinations
+ * so many multi-valued variables can't run away, and the log watcher's warning uses it
+ * to say how many are kept.
+ */
+const maximumStoredVariableLiteralCount = 1000;
+
+
+
+
+
+
+
+
+
+
+/**
+ * Lists the distinct stored variable names a phrase uses, in order of first use, so a
+ * caller can tell when the stored values the phrase depends on have changed.
+ *
+ * @example
+ *      ${Target} casts ${Spell} on ${Target}. => [ 'Target', 'Spell' ]
+ *
+ * @param {string} value The phrase to read the variable names from.
+ */
+function getStoredVariableNames( value ) {
+    // Splitting on a capture group puts text at even indexes and variable names at odd ones.
+    // \${(.[^}]*)}     ${Target} casts ${Spell}.
+    //                      Group 1: Target, Spell
+    const parts = value.split( /\${(.[^}]*)}/ );
+    const variableNames = [];
+
+    for ( let partIndex = 1; partIndex < parts.length; partIndex += 2 ) {
+        if ( !variableNames.includes( parts[ partIndex ] ) ) {
+            variableNames.push( parts[ partIndex ] );
+        }
+    }
+
+    return variableNames;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Parses stored variable values into every literal phrase they can produce, so a plain
+ * (non-regex) capture phrase can be searched for in a log line.  Every ${name} is
+ * expanded, and a phrase with several of them yields one literal per combination of
+ * values.  A variable used twice in the phrase takes the same value both times, like the
+ * regex path's backreference.  Empty and non-text stored values are skipped, because an
+ * empty one would make the phrase match every line.  A variable with no usable stored
+ * value yields no literals, because the phrase can't match until it has one; the regex
+ * path leaves the ${name} text in that case, which can't match either.
  * 
  * @example
- *      storedVariables['SpellBeingCast'] = 'Minor Shielding'
- *      ${SpellBeingCast} => Minor Shielding
+ *      storedVariables['Target'] = ['Soandso', 'Someone']
+ *      storedVariables['Spell'] = ['Minor Shielding']
+ *      ${Target} casts ${Spell}. => [ 'Soandso casts Minor Shielding.',
+ *          'Someone casts Minor Shielding.' ]
  * 
  * @param {string} value The phrase to parse.
  * @param {Record<string, any>} storedVariables The stored variables.
+ * @param {() => void} [onLiteralCapReached] Called when combinations were dropped at the cap.
  */
-function parseStoredVariablesToLiteralArray( value, storedVariables ) {
-    // \${(.[^}]*)}     Your ${SpellBeingCast} spell is interrupted.
-    //                      Full match	47-63	{SpellBeingCast}
-    //                      Group 1.	n/a	SpellBeingCast
-    let result = /\${(.[^}]*)}/g.exec( value );
-    let literals = [];
+function parseStoredVariablesToLiteralArray( value, storedVariables, onLiteralCapReached ) {
+    // Splitting on a capture group puts text at even indexes and variable names at odd ones.
+    // \${(.[^}]*)}     ${Target} casts ${Spell}.
+    //                      Group 1: Target, Spell
+    const parts = value.split( /\${(.[^}]*)}/ );
+    const variableNames = getStoredVariableNames( value );
+    const usableValuesByName = {};
 
-    if ( result?.length > 1 ) {
-        for ( let i = 1; i < result.length; i++ ) {
-            let values = storedVariables[ result[ i ] ];
-            if ( values?.length > 0 ) {
-                
-                for ( let i = 1; i < values.length; i++ ) {
-                    literals.push( value.replace( RegExp( `\\\${${result[ i ]}}`, 'g' ), values[ i ] ) );
-                    
-                }
-                
+    for ( const variableName of variableNames ) {
+        // Stored values are appended without checking, so the same one can be there many times.
+        const usableValues = new Set( ( storedVariables[ variableName ] ?? [] )
+            .filter( storedValue => typeof storedValue === 'string' && storedValue.length > 0 ) );
+        if ( usableValues.size === 0 ) {
+            return [];
+        }
+        usableValuesByName[ variableName ] = [ ...usableValues ];
+    }
+
+    const literals = [];
+    const chosenValues = {};
+    let hasReachedCap = false;
+
+    /**
+     * Picks a value for the variable at the given position, then for the ones after it,
+     * and adds the finished literal once every variable has one.
+     *
+     * @param {number} variableIndex The position in variableNames to pick a value for.
+     */
+    const expandFrom = variableIndex => {
+        if ( variableIndex === variableNames.length ) {
+            if ( literals.length >= maximumStoredVariableLiteralCount ) {
+                hasReachedCap = true;
+                return;
+            }
+            literals.push( parts.map( ( part, partIndex ) => partIndex % 2 === 0 ? part : chosenValues[ part ] ).join( '' ) );
+            return;
+        }
+
+        for ( const usableValue of usableValuesByName[ variableNames[ variableIndex ] ] ) {
+            chosenValues[ variableNames[ variableIndex ] ] = usableValue;
+            expandFrom( variableIndex + 1 );
+            if ( hasReachedCap ) {
+                return;
             }
         }
-    } else {
-        literals.push( value );
+    };
+
+    expandFrom( 0 );
+
+    if ( hasReachedCap ) {
+        onLiteralCapReached?.();
     }
 
     return literals;
@@ -1310,6 +1416,8 @@ let StringUtilities = {
     parseStoredVariablesToRegexConditional: parseStoredVariablesToRegexConditional,
     parseStoredVariablesToLiteral: parseStoredVariablesToLiteral,
     parseStoredVariablesToLiteralArray: parseStoredVariablesToLiteralArray,
+    getStoredVariableNames: getStoredVariableNames,
+    maximumStoredVariableLiteralCount: maximumStoredVariableLiteralCount,
     parseConditionResultsToLiteral: parseConditionResultsToLiteral,
     parseMatchesToLiteral: parseMatchesToLiteral,
     parseCountersToLiteral: parseCountersToLiteral,
