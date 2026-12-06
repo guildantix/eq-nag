@@ -1,5 +1,5 @@
 import { DOCUMENT } from '@angular/common';
-import { Directive, ElementRef, HostListener, Inject, Input, OnDestroy, OnInit, Renderer2 } from '@angular/core';
+import { Directive, ElementRef, EventEmitter, HostListener, Inject, Input, NgZone, OnDestroy, OnInit, Output, Renderer2 } from '@angular/core';
 
 /**
  * Adds a drag handle on one edge of the host element so the user can resize it.
@@ -9,6 +9,12 @@ import { Directive, ElementRef, HostListener, Inject, Input, OnDestroy, OnInit, 
 } )
 export class ResizeableDirective implements OnInit, OnDestroy {
 
+    /** The smallest size in pixels a drag can shrink the host to. */
+    public static readonly minimumSize: number = 50;
+
+    /** Emits when a drag ends, so the host can save the new size. */
+    @Output() resizeEnd: EventEmitter<void> = new EventEmitter<void>();
+
     private _dragElement: HTMLDivElement;
 
     /** Keeps the handle on the host's edge when the host resizes without a window resize. */
@@ -17,6 +23,58 @@ export class ResizeableDirective implements OnInit, OnDestroy {
 
     private _heightMax: number | undefined = undefined;
     private _widthMax: number | undefined = undefined;
+    private _maxRatio: number | undefined = undefined;
+
+    private _dragging: boolean = false;
+
+    /**
+     * The handle is placed in viewport pixels, so it must follow the host when the window resizes.
+     * A percent maximum shrinks with the window, so the host is re-clamped too. Registered outside
+     * Angular's zone so resizing the window doesn't run change detection.
+     */
+    private readonly _windowResizeListener = () => {
+        this.updateMax();
+        this.clampToMax();
+        this.setPosition();
+    };
+
+
+
+
+
+
+
+
+
+
+    /** Bound once so the same function can be added and removed around a drag. */
+    private readonly _mouseupListener = () => this.onMouseupHandler();
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Bound once so the same function can be added and removed around a drag.
+     *
+     * @param event The mousemove event.
+     */
+    private readonly _mousemoveListener = ( event: MouseEvent ) => this.onMousemoveHandler( event );
+
+
+
+
+
+
+
+
+
+
 
     @Input('resizeMax') set max( value: number | string ) {
 
@@ -25,11 +83,12 @@ export class ResizeableDirective implements OnInit, OnDestroy {
                 value = parseInt( value.replace( '%', '' ), 10 );
                 value = value / 100;
 
-                this._heightMax = this.document.defaultView.innerHeight * value;
-                this._widthMax = this.document.defaultView.innerWidth * value;
+                this._maxRatio = value;
+                this.updateMax();
 
             } else if ( value.indexOf( 'px' ) > -1 ) {
                 value = parseInt( value.replace( 'px', '' ), 10 );
+                this._maxRatio = undefined;
                 
                 this._heightMax = value;
                 this._widthMax = value;
@@ -37,6 +96,7 @@ export class ResizeableDirective implements OnInit, OnDestroy {
             } else {
                 value = parseInt( value, 10 );
 
+                this._maxRatio = undefined;
                 this._heightMax = value;
                 this._widthMax = value;
 
@@ -69,7 +129,27 @@ export class ResizeableDirective implements OnInit, OnDestroy {
         return this._visibility;
     }
 
-    private _dragging: boolean = false;
+    constructor(
+        private elementRef: ElementRef<HTMLElement>,
+        private renderer: Renderer2,
+        @Inject( DOCUMENT ) private document: Document,
+        private ngZone: NgZone
+    ) { }
+
+    ngOnInit() {
+        this.makeHostPositioned();
+        this.createDragElement();
+        this.observeHostResize();
+        this.ngZone.runOutsideAngular( () => window.addEventListener( 'resize', this._windowResizeListener ) );
+    }
+
+    ngOnDestroy() {
+        window.removeEventListener( 'resize', this._windowResizeListener );
+        this.removeDragListeners();
+        this.stopObservingHostResize();
+        this.removeDragElement();
+    }
+
     @HostListener( 'document:mousedown', [ '$event' ] ) onMousedownHandler( event: MouseEvent ) {
         if ( this._dragging ) {
             return;
@@ -79,6 +159,12 @@ export class ResizeableDirective implements OnInit, OnDestroy {
             this._userSelectValue = this.elementRef.nativeElement.style.userSelect;
             this.elementRef.nativeElement.style.userSelect = 'none';
             this._dragging = true;
+            this.updateMax();
+
+            this.ngZone.runOutsideAngular( () => {
+                this.document.addEventListener( 'mousemove', this._mousemoveListener );
+                this.document.addEventListener( 'mouseup', this._mouseupListener );
+            } );
         }
     }
 
@@ -96,7 +182,7 @@ export class ResizeableDirective implements OnInit, OnDestroy {
      * panel doesn't stay unselectable and keep following the mouse.
      */
     @HostListener( 'window:blur' ) onWindowBlurHandler() {
-        this.onMouseupHandler( null );
+        this.onMouseupHandler();
     }
 
 
@@ -109,18 +195,19 @@ export class ResizeableDirective implements OnInit, OnDestroy {
 
 
     /**
-     * Ends a drag: restores text selection on the panel and moves the handle to its new edge.
-     *
-     * @param event The mouseup event, or null when the drag ends because the window lost focus.
+     * Ends a drag: restores text selection on the panel and moves the handle to its new edge. The
+     * document mouseup listener only exists during a drag, so ordinary clicks never reach it.
+     * Emits resizeEnd so the host reads the new size only after a real drag.
      */
-    @HostListener( 'document:mouseup', [ '$event' ] ) onMouseupHandler( event: MouseEvent | null ) {
-        // Every click in the app ends here; only a drag has anything to undo.
+    private onMouseupHandler() {
         if ( !this._dragging ) {
             return;
         }
+        this.removeDragListeners();
         this.elementRef.nativeElement.style.userSelect = this._userSelectValue;
         this._dragging = false;
         this.setPosition();
+        this.resizeEnd.emit();
     }
 
 
@@ -133,13 +220,12 @@ export class ResizeableDirective implements OnInit, OnDestroy {
 
 
     /**
-     * The handle is placed in viewport pixels, so it must follow the host when the window resizes.
+     * Resizes the host while a drag is in progress. Only listened to during a drag, outside
+     * Angular's zone, so moving the mouse doesn't run change detection.
+     *
+     * @param event The mousemove event.
      */
-    @HostListener( 'window:resize' ) onWindowResizeHandler() {
-        this.setPosition();
-    }
-
-    @HostListener( 'document:mousemove', [ '$event' ] ) onMousemoveHandler( event: MouseEvent ) {
+    private onMousemoveHandler( event: MouseEvent ) {
         if ( !this._dragging ) {
             return;
         }
@@ -147,8 +233,8 @@ export class ResizeableDirective implements OnInit, OnDestroy {
         if ( this._location === 'top' ) {
             this.renderer.setStyle( this.elementRef.nativeElement, 'height', `${this.elementRef.nativeElement.offsetHeight - event.movementY}px` );
 
-            if ( this.elementRef.nativeElement.offsetHeight < 0 ) {
-                this.renderer.setStyle( this.elementRef.nativeElement, 'height', `50px` );
+            if ( this.elementRef.nativeElement.offsetHeight < ResizeableDirective.minimumSize ) {
+                this.renderer.setStyle( this.elementRef.nativeElement, 'height', `${ResizeableDirective.minimumSize}px` );
             } else if ( this._heightMax > 0 && this.elementRef.nativeElement.offsetHeight > this._heightMax ) {
                 this.renderer.setStyle( this.elementRef.nativeElement, 'height', `${this._heightMax}px` );
             }
@@ -168,22 +254,6 @@ export class ResizeableDirective implements OnInit, OnDestroy {
 
     }
     
-    constructor(
-        private elementRef: ElementRef<HTMLElement>,
-        private renderer: Renderer2,
-        @Inject( DOCUMENT ) private document: Document
-    ) { }
-
-    ngOnInit() {
-        this.makeHostPositioned();
-        this.createDragElement();
-        this.observeHostResize();
-    }
-
-    ngOnDestroy() {
-        this.stopObservingHostResize();
-        this.removeDragElement();
-    }
 
 
 
@@ -220,8 +290,10 @@ export class ResizeableDirective implements OnInit, OnDestroy {
      */
     private observeHostResize() {
         if ( typeof ResizeObserver !== 'undefined' ) {
-            this._hostResizeObserver = new ResizeObserver( () => this.setPosition() );
-            this._hostResizeObserver.observe( this.elementRef.nativeElement );
+            this.ngZone.runOutsideAngular( () => {
+                this._hostResizeObserver = new ResizeObserver( () => this.setPosition() );
+                this._hostResizeObserver.observe( this.elementRef.nativeElement );
+            } );
         }
     }
 
@@ -242,6 +314,64 @@ export class ResizeableDirective implements OnInit, OnDestroy {
         if ( this._hostResizeObserver ) {
             this._hostResizeObserver.disconnect();
             this._hostResizeObserver = undefined;
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Drops the drag-only document listeners, so a destroyed directive can't keep resizing.
+     */
+    private removeDragListeners() {
+        this.document.removeEventListener( 'mousemove', this._mousemoveListener );
+        this.document.removeEventListener( 'mouseup', this._mouseupListener );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Pulls the host back inside the maximum after the window shrank.
+     */
+    private clampToMax() {
+        const element = this.elementRef.nativeElement;
+
+        if ( this._location === 'top' && this._heightMax > 0 && element.offsetHeight > this._heightMax ) {
+            this.renderer.setStyle( element, 'height', `${this._heightMax}px` );
+        } else if ( this._location === 'left' && this._widthMax > 0 && element.offsetWidth > this._widthMax ) {
+            this.renderer.setStyle( element, 'width', `${this._widthMax}px` );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Recomputes a percent maximum from the current window size.
+     */
+    private updateMax() {
+        if ( this._maxRatio !== undefined ) {
+            this._heightMax = this.document.defaultView.innerHeight * this._maxRatio;
+            this._widthMax = this.document.defaultView.innerWidth * this._maxRatio;
         }
     }
 
