@@ -37,12 +37,17 @@ export class NewCharacterDialogComponent implements OnInit {
     ) { }
 
     ngOnInit(): void {
+        // The EverQuest folder lookup decides what the dialog shows.
         this.ipcService.getCharacters().subscribe( characters => {
             this.existingCharacters = characters;
         } );
         this.ipcService.getEqInstallFolder().subscribe( folder => {
-            this.eqFolder = folder;
-            this.populateCharacterOptions();
+            // The lookup reports a missing folder as null, but undefined would
+            // leave the search spinner up forever.
+            this.eqFolder = folder ?? null;
+            if ( this.eqFolder !== null ) {
+                this.populateCharacterOptions();
+            }
 
             if (this.eqFolder == undefined) {
                 this.panel = 'missingInstallFolder';
