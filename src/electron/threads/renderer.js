@@ -1773,15 +1773,15 @@ function Renderer( originX, originY, glowOnStart ) {
          * @param {{overlays: OverlayWindow[], origin: import('electron').Point}} data The list of overlays.
          */
         function ( event, data ) {
-            origin = data.origin;
+            origin = data.origin ?? origin;
             
             data.overlays.forEach( function ( overlay ) {
                 let div = overlayInstances[ overlay.overlayId ]?.dom;
 
                 // TODO: This runs too early when the overlays haven't been loaded yet.
                 if ( div ) {
-                    div.style.left = ( overlay.x + origin.x + overlay.displayBounds.x ) + 'px';
-                    div.style.top = ( overlay.y + origin.y + overlay.displayBounds.y ) + 'px';
+                    div.style.left = ( overlay.x + origin.x + ( overlay.displayBounds?.x ?? 0 ) ) + 'px';
+                    div.style.top = ( overlay.y + origin.y + ( overlay.displayBounds?.y ?? 0 ) ) + 'px';
                     div.style.height = ( overlay.windowHeight ) + 'px';
                     div.style.width = ( overlay.windowWidth ) + 'px';
                 }
@@ -1949,6 +1949,11 @@ function Renderer( originX, originY, glowOnStart ) {
         } );
 
     ipcRenderer.on( 'renderer:window:enable-edit', function ( event, overlayId ) {
+        if ( !overlayInstances[ overlayId ] ) {
+            logInfo( `[Error:Undefined:Overlay] (renderer:window:enable-edit) Overlay does not exit! {overlayId: '${overlayId}'}` );
+            return;
+        }
+
         moveToTop( overlayInstances[ overlayId ].dom );
         enableMoveResize( overlayInstances[ overlayId ].dom );
         MouseUtilities.refreshDom();
@@ -1969,8 +1974,8 @@ function Renderer( originX, originY, glowOnStart ) {
                 return;
             }
             
-            overlayInstances[ data.overlayId ].dom.style.left = `${data.x + origin.x + data.displayBounds.x}px`;
-            overlayInstances[ data.overlayId ].dom.style.top = `${data.y + origin.y + data.displayBounds.y}px`;
+            overlayInstances[ data.overlayId ].dom.style.left = `${data.x + origin.x + ( data.displayBounds?.x ?? 0 )}px`;
+            overlayInstances[ data.overlayId ].dom.style.top = `${data.y + origin.y + ( data.displayBounds?.y ?? 0 )}px`;
         } );
 
     ipcRenderer.on( 'renderer:window:disable-edit', function ( event, overlayId ) {
@@ -2174,8 +2179,8 @@ function Renderer( originX, originY, glowOnStart ) {
                     return;
                 }
                 
-                overlayInstances[ d.overlayId ].dom.style.left = `${d.x + origin.x + d.displayBounds.x}px`;
-                overlayInstances[ d.overlayId ].dom.style.top = `${d.y + origin.y + d.displayBounds.y}px`;
+                overlayInstances[ d.overlayId ].dom.style.left = `${d.x + origin.x + ( d.displayBounds?.x ?? 0 )}px`;
+                overlayInstances[ d.overlayId ].dom.style.top = `${d.y + origin.y + ( d.displayBounds?.y ?? 0 )}px`;
                 overlayInstances[ d.overlayId ].dom.style.width = `${d.windowWidth}px`;
                 overlayInstances[ d.overlayId ].dom.style.height = `${d.windowHeight}px`;
             } );
@@ -2493,8 +2498,8 @@ function initializeOverlay( overlay ) {
         }
     }
 
-    div.style.left = ( overlay.x + overlay.displayBounds.x + origin.x ) + 'px';
-    div.style.top = ( overlay.y + overlay.displayBounds.y + origin.y ) + 'px';
+    div.style.left = ( overlay.x + ( overlay.displayBounds?.x ?? 0 ) + origin.x ) + 'px';
+    div.style.top = ( overlay.y + ( overlay.displayBounds?.y ?? 0 ) + origin.y ) + 'px';
     div.style.height = ( overlay.windowHeight ) + 'px';
     div.style.width = ( overlay.windowWidth ) + 'px';
                 
@@ -2565,11 +2570,15 @@ function deleteOverlay( overlayId ) {
  */
 function updateOverlay( overlayId, model ) {
     
+    if ( !overlayInstances[ overlayId ] ) {
+        return;
+    }
+
     overlayInstances[ overlayId ].model = model;
     overlayInstances[ overlayId ].title.innerText = model.name ? model.name : 'Overlay';
 
-    overlayInstances[ overlayId ].dom.style.left = `${model.x + origin.x + model.displayBounds.x}px`;
-    overlayInstances[ overlayId ].dom.style.top = `${model.y + origin.y + model.displayBounds.y}px`;
+    overlayInstances[ overlayId ].dom.style.left = `${model.x + origin.x + ( model.displayBounds?.x ?? 0 )}px`;
+    overlayInstances[ overlayId ].dom.style.top = `${model.y + origin.y + ( model.displayBounds?.y ?? 0 )}px`;
     overlayInstances[ overlayId ].dom.style.width = `${model.windowWidth}px`;
     overlayInstances[ overlayId ].dom.style.height = `${model.windowHeight}px`;
 
@@ -3962,6 +3971,38 @@ function killListTimers( instanceId, timers, index ) {
 
 
 /**
+ * Returns true if the given renderer space point is on a known display.  If the
+ * displays have not been loaded, the point is assumed to be valid.
+ * 
+ * @param {number} x The x coordinate.
+ * @param {number} y The y coordinate.
+ */
+function isPointOnDisplay( x, y ) {
+    if ( !( displayMetas?.length > 0 ) ) {
+        return true;
+    }
+
+    x -= origin.x;
+    y -= origin.y;
+
+    return displayMetas.some( display => {
+        const isWithinX = x >= display.bounds.x && x <= display.bounds.x + display.bounds.width;
+        const isWithinY = y >= display.bounds.y && y <= display.bounds.y + display.bounds.height;
+
+        return isWithinX && isWithinY;
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Renders a list action component.
  * 
  * @param {RendererComponent} component The component to render.
@@ -3993,11 +4034,11 @@ function renderListAction( component, restore ) {
     let successes = component.successNames ?? [];
 
     listObj.listTitle = component.action.displayText;
-    listObj.fontSize = component.action.textSize;
-    listObj.fontFamily = component.action.textFont;
-    listObj.fontWeight = component.action.textWeight;
+    listObj.fontSize = component.action.textUseCustomSize ? component.action.textSize : undefined;
+    listObj.fontFamily = component.action.textUseCustomFont ? component.action.textFont : undefined;
+    listObj.fontWeight = component.action.textUseCustomFont ? component.action.textWeight : undefined;
     listObj.listCssClass = component.action.useBackground ? 'background' : 'no-background';
-    listObj.textSpacing = component.action.textSpacing || undefined;
+    listObj.textSpacing = component.action.textUseCustomSize ? ( component.action.textSpacing || undefined ) : undefined;
 
     listObj.items = component.listNames.map( name => {
         return {
@@ -4008,7 +4049,11 @@ function renderListAction( component, restore ) {
     } );
 
     if ( component.action.staticPosition != null ) {
-        listObj.bounds = component.action.staticPosition;
+        if ( isPointOnDisplay( component.action.staticPosition.x, component.action.staticPosition.y ) ) {
+            listObj.bounds = component.action.staticPosition;
+        } else {
+            listObj.bounds = null;
+        }
     }
 
     if ( !existing ) {
@@ -4119,8 +4164,8 @@ function renderListAction( component, restore ) {
         component.dom.style.minWidth = listObj.bounds.width + 'px';
     } else {
         // Put it on the center of the main monitor.
-        component.dom.style.left = ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( component.dom.offsetWidth / 2 ) + 'px';
-        component.dom.style.top = ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( component.dom.offsetHeight / 2 ) + 'px';
+        component.dom.style.left = ( origin.x + ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( component.dom.offsetWidth / 2 ) ) + 'px';
+        component.dom.style.top = ( origin.y + ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( component.dom.offsetHeight / 2 ) ) + 'px';
     }
 
     // Re-apply the css classes
@@ -4367,9 +4412,12 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
             if ( overlayId && overlayInstances.hasOwnProperty( overlayId ) ) {
                 if ( dom === overlayInstances[ overlayId ].dom ) {
                     let changes = false;
+                    const instanceModel = overlayInstances[ overlayId ].model;
+                    const instanceDisplayX = instanceModel.displayBounds?.x ?? 0;
+                    const instanceDisplayY = instanceModel.displayBounds?.y ?? 0;
 
-                    changes = changes ? changes : overlayInstances[ overlayId ].model.x !== ( bounds.x - origin.x - overlayInstances[ overlayId ].model.displayBounds.x );
-                    changes = changes ? changes : overlayInstances[ overlayId ].model.y !== ( bounds.y - origin.y - overlayInstances[ overlayId ].model.displayBounds.y );
+                    changes = changes ? changes : instanceModel.x !== ( bounds.x - origin.x - instanceDisplayX );
+                    changes = changes ? changes : instanceModel.y !== ( bounds.y - origin.y - instanceDisplayY );
                     changes = changes ? changes : overlayInstances[ overlayId ].model.windowWidth !== bounds.width;
                     changes = changes ? changes : overlayInstances[ overlayId ].model.windowHeight !== bounds.height;
 
