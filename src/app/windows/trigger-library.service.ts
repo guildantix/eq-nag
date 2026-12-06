@@ -1,14 +1,17 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
+import * as _ from 'lodash-es';
 import { environment } from 'src/environments/environment';
 import { PackageFileModel, TriggerPackageListModel, TriggerPackageMetaModel, TriggerPackageModel, TriggerPackageTransferModel, TriggerPackageVersionInfoModel } from '../core.model';
-import { catchError, map } from 'rxjs/operators';
+import { catchError, map, tap } from 'rxjs/operators';
 import { DialogService } from '../dialogs/dialog.service';
 import { IpcService } from '../ipc.service';
 
 @Injectable()
 export class TriggerLibraryService {
+
+    private readonly packageDetailsCache: Record<string, TriggerPackageMetaModel> = {};
 
     constructor( private httpClient: HttpClient, private dialogService: DialogService, private ipcService: IpcService ) { }
     
@@ -133,6 +136,7 @@ export class TriggerLibraryService {
 
         return this.httpClient.put<TriggerPackageMetaModel>( `${environment.shareServiceUrl}/triggers/${authorId}/update/${meta.triggerPackageId}`, data )
             .pipe(
+                tap( () => delete this.packageDetailsCache[ meta.triggerPackageId ] ),
                 catchError( error => this.handleError( error ) )
             );
     }
@@ -169,6 +173,44 @@ export class TriggerLibraryService {
 
     
     /**
+     * Returns the details of one package, reusing the copy fetched earlier in this
+     * window when it is still the same version, because the server needs several
+     * seconds to build the details.
+     * Callers get a deep clone so they cannot change the cached copy.
+     * The cache holds one full package per package viewed, for the lifetime of the library
+     * window, which is short-lived.
+     *
+     * @param packageId The id of the desired package.
+     * @param versionId The version the caller expects (from the package list).
+     * When missing, the package is always fetched.
+     */
+    getPackageDetails( packageId: string, versionId: string ): Observable<TriggerPackageMetaModel> {
+
+        const cached = this.packageDetailsCache[ packageId ];
+        if ( versionId !== null && versionId !== undefined && cached?.versionId === versionId ) {
+            return of( _.cloneDeep( cached ) );
+        }
+
+        return this.getPackage( packageId ).pipe(
+            map( packages => {
+                const details = packages?.length > 0 ? packages[ 0 ] : null;
+                if ( details !== null ) {
+                    this.packageDetailsCache[ packageId ] = _.cloneDeep( details );
+                }
+                return details;
+            } ) );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Returns the files to install with the specified package.
      * 
      * @param packageId The id of the desired package.
@@ -204,6 +246,11 @@ export class TriggerLibraryService {
                         return true;
                     } else {
                         return false;
+                    }
+                } ),
+                tap( deleted => {
+                    if ( deleted ) {
+                        delete this.packageDetailsCache[ packageId ];
                     }
                 } ),
                 catchError( error => this.handleError( error ) ) );
