@@ -11,11 +11,10 @@
                     
                     <div class="align-content-justify">
                         <mat-form-field>
-                            <mat-label></mat-label>
+                            <mat-label>Saved audio clips</mat-label>
                             <mat-select [(ngModel)]="action.audioFileId" name="ddlAudioFileId">
                                 <mat-option *ngFor="let option of audioFiles" [value]="option.fileId">{{option.fileName}}</mat-option>
                             </mat-select>
-                            <mat-hint>Saved audio clips</mat-hint>
                         </mat-form-field>
                         <div class="self-center"><button mat-icon-button *ngIf="action.audioFileId != null" (click)="playSelectedAudioFile()"><mat-icon>play_circle_outline</mat-icon></button></div>
                     </div>

@@ -26,7 +26,7 @@
                 </div>
                 <mat-card-title>{{action.actionType == null ? 'Unset Action' : actionTypeLabels(action.actionType)}}</mat-card-title>
                 <mat-card-subtitle>
-                    <span *ngIf="action.actionType === actionTypes.DisplayText">Display text on an overlay.</span>
+                    <span *ngIf="action.actionType === actionTypes.DisplayText">Show text on an overlay.</span>
                     <span *ngIf="action.actionType === actionTypes.DotTimer">Creates a countdown until the dot expires.</span>
                     <span *ngIf="action.actionType === actionTypes.PlayAudio">Play an audio file.</span>
                     <span *ngIf="action.actionType === actionTypes.Speak">Speak a phrase.</span>
@@ -55,12 +55,11 @@
                 
                 <div>
                     <mat-form-field style="width: 100%;">
-                        <mat-label></mat-label>
+                        <mat-label>Action type</mat-label>
                         <input matInput [value]="actionTypeLabels(action.actionType)" readonly
                             [matMenuTriggerFor]="multiColumnActionMenu"
                             #menuTrigger="matMenuTrigger"  placeholder="Select an action type"
                             attr.aria-label="Action Type Selector for {{ actionTypeLabels(action.actionType) }}">
-                            <mat-hint>Action Type</mat-hint>
                     </mat-form-field>
 
                     <mat-menu #multiColumnActionMenu="matMenu" class="multi-column-menu-panel">
@@ -132,11 +131,10 @@
     
                     <div>
                         <mat-form-field style="width: 100%;">
-                            <mat-label></mat-label>
+                            <mat-label>Trigger on phrase</mat-label>
                             <mat-select [(ngModel)]="action.phrases" name="ddlActionPhrase_{{i}}" multiple>
                                 <mat-option *ngFor="let phrase of capturePhrases" [value]="phrase.phraseId">{{phrase.phrase}}</mat-option>
                             </mat-select>
-                            <mat-hint>Trigger on phrase</mat-hint>
                         </mat-form-field>
                     </div>
     
