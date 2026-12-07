@@ -103,6 +103,34 @@ export class TriggerLibraryWindowComponent implements OnInit {
             this.loadPackages();
         } );
 
+        this.listenForMissingPackageOverlay();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Opens the overlay mapping dialog whenever an install needs an overlay the user does not have.
+     * Lives in the window, not the package details view, because that view is recreated per package
+     * and an install in progress must still get its dialog after the user goes back to the list.
+     * The window lives as long as the subscription, so it is never unsubscribed.
+     */
+    private listenForMissingPackageOverlay(): void {
+        this.ipcService.missingPackageOverlayFound().subscribe( packageOverlay => {
+            this.dialogService.showMapPackageOverlayDialog( packageOverlay ).subscribe( overlay => {
+                if ( overlay ) {
+                    this.ipcService.packageOverlayMapped( packageOverlay.overlayId, overlay.overlayId );
+                } else {
+                    this.dialogService.showWarningDialog( 'Package Install Cancelled', [ 'No overlay selected.', 'The package has not been installed!' ] );
+                }
+            } );
+        } );
     }
 
     changeSort( column: 'name' | 'author' ) {

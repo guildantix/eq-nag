@@ -573,9 +573,32 @@ export class IpcService {
         return obs;
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits when an installing package references an overlay the user does not have.
+     * The observer is removed on unsubscribe because components that subscribe are recreated
+     * for every package view, and a leftover observer would open one extra mapping dialog each.
+     *
+     * @returns An observable of the missing overlay.
+     */
     public missingPackageOverlayFound(): Observable<OverlayWindowModel> {
         let obs: Observable<OverlayWindowModel> = new Observable<OverlayWindowModel>( ( observer: Observer<OverlayWindowModel> ) => {
             this._onMissingPackageOverlay.push( observer );
+
+            return () => {
+                const observerIndex = this._onMissingPackageOverlay.indexOf( observer );
+                if ( observerIndex > -1 ) {
+                    this._onMissingPackageOverlay.splice( observerIndex, 1 );
+                }
+            };
         } );
 
         return obs;
