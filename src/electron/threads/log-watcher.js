@@ -1139,11 +1139,10 @@ function initCounters() {
                     const definition = JSON.stringify( [ action.duration, action.resetCounterPhrases ] );
                     const previous = previousCounters[ action.displayText ];
                     const keepValue = previous?._definition === definition;
-                    counters[ action.displayText ] = {
+                    const counter = {
                         value: keepValue ? previous.value : 0,
                         lastUpdate: keepValue ? previous.lastUpdate : new Date(),
                         resetDelay: action.duration,
-                        _definition: definition,
                         _parse: logEntry => {
                             if ( resetsOnPhrases ) {
                                 let matched = false;
@@ -1176,6 +1175,11 @@ function initCounters() {
                             }
                         }
                     };
+
+                    // Internal bookkeeping for the keep-value check above.  Non-enumerable so it
+                    // stays out of the console's counters view and any IPC or JSON copy.
+                    Object.defineProperty( counter, '_definition', { value: definition, enumerable: false } );
+                    counters[ action.displayText ] = counter;
                 }
             } );
         }
