@@ -11,7 +11,7 @@
 
     <div class="editor-info">
         <p class="type-line"><span class="type-chip" [ngClass]="typeClass">{{typeLabel}}</span> overlay. {{typeDescription}}</p>
-        <p class="how-to"><mat-icon class="material-icons-outlined">info</mat-icon><span>This overlay is showing on your screen with a box around it. Drag the box to move it and drag its corners to resize it, then press <strong>Save</strong>. <strong>Cancel</strong> puts everything back.</span></p>
+        <p class="how-to"><mat-icon class="material-icons-outlined">info</mat-icon><span>This overlay is showing on your screen with a box around it. Drag the box to move it and drag its corners to resize it, or type the numbers in Position and size, then press <strong>Save</strong>. <strong>Cancel</strong> puts everything back.</span></p>
     </div>
 
     <div class="preview-panel" *ngIf="model.overlayType === 'Alert' || model.overlayType === 'Timer'">
@@ -43,6 +43,22 @@
 
     <section class="editor-section">
         <div class="editor-body">
+
+            <fieldset class="position-fieldset">
+                <legend><span class="title">Position and size</span><small>{{positionSubtitle}}</small></legend>
+                <div class="position-row">
+                    <mat-form-field floatLabel="always" *ngFor="let field of positionFields">
+                        <mat-label>{{field.label}}</mat-label>
+                        <input matInput type="number" step="1" [name]="field.name"
+                            [ngModel]="getPositionField( field.key )"
+                            (ngModelChange)="setPositionField( field.key, $event ); schedulePositionApply()"
+                            (change)="applyPositionFields( true )"
+                            (keydown.enter)="applyPositionFields( true )"
+                            (focus)="isPositionFieldFocused = true"
+                            (blur)="isPositionFieldFocused = false" />
+                    </mat-form-field>
+                </div>
+            </fieldset>
 
             <fieldset>
                 <legend><span class="title">Properties</span><small>Name and look of this overlay.</small></legend>

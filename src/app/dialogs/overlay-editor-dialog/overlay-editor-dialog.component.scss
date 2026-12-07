@@ -152,6 +152,23 @@ mat-radio-group.horizontal {
         display: block;
         width: 100%;
     }
+
+    .position-row {
+        display: grid;
+        grid-template-columns: repeat( auto-fit, minmax( 110px, 1fr ) );
+        gap: 12px;
+
+        mat-form-field {
+            width: 100%;
+            min-width: 0;
+        }
+
+        // Material gives the input a fixed 180px width, which pushes the fourth box out of view.
+        ::ng-deep .mat-form-field-infix {
+            width: auto;
+            min-width: 0;
+        }
+    }
 }
 
 .slider-row {

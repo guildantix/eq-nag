@@ -472,7 +472,6 @@ function setCombatGroupHits( characterId, combatGroupId, value ) {
 
 
 
-
 /**
  * Returns true if the dom rect is inside a display.
  * 
@@ -4285,6 +4284,66 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         y: 0,
     };
 
+    // The overlay this element belongs to, or null for other elements (roll panel, lists).
+    let movingOverlayId = null;
+    let movingTimer = null;
+    let lastMovingSentAt = 0;
+    let hasSentMoving = false;
+    // Only the pressed element may report; pointer-up reaches every overlay on the page.
+    let isPressed = false;
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Sends the box position to the open overlay editors right now. It reads the element itself,
+     * so a resize the display check refused does not show numbers the box does not have.
+     */
+    const sendMovingNow = function () {
+        hasSentMoving = true;
+        lastMovingSentAt = Date.now();
+        ipcRenderer.send( 'overlay:event:bounds-moving', {
+            overlayId: movingOverlayId,
+            bounds: {
+                x: dom.offsetLeft - origin.x,
+                y: dom.offsetTop - origin.y,
+                width: dom.offsetWidth,
+                height: dom.offsetHeight,
+            },
+        } );
+    };
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the open overlay editors where the box is during a drag, at most every 50 ms, so their
+     * position boxes follow along. The mouse-up event stays the final, authoritative one.
+     */
+    const notifyMoving = function () {
+        if ( movingOverlayId === null || movingTimer !== null ) {
+            return;
+        }
+
+        const waitMilliseconds = Math.max( 0, 50 - ( Date.now() - lastMovingSentAt ) );
+        movingTimer = setTimeout( () => {
+            movingTimer = null;
+            sendMovingNow();
+        }, waitMilliseconds );
+    };
+
     let trackN = function ( evt ) {
         const dy = bounds.y - evt.y;
         bounds.y = evt.y;
@@ -4294,6 +4353,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
             dom.style.top = `${bounds.y}px`;
             dom.style.height = `${bounds.height}px`;
         }
+        notifyMoving();
     }
 
     let trackS = function ( evt ) {
@@ -4303,6 +4363,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         if ( verifyDomRectOnDisplay( bounds ) ) {
             dom.style.height = `${bounds.height}px`;
         }
+        notifyMoving();
     }
 
     let trackE = function ( evt ) {
@@ -4312,6 +4373,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         if ( verifyDomRectOnDisplay( bounds ) ) {
             dom.style.width = `${bounds.width}px`;
         }
+        notifyMoving();
     }
 
     let trackW = function ( evt ) {
@@ -4323,6 +4385,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
             dom.style.left = `${bounds.x}px`;
             dom.style.width = `${bounds.width}px`;
         }
+        notifyMoving();
     }
 
     let trackMoveX = function ( evt ) {
@@ -4335,6 +4398,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         }
 
         dom.style.left = `${bounds.x}px`;
+        notifyMoving();
     }
 
     let trackMoveY = function ( evt ) {
@@ -4347,6 +4411,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         }
 
         dom.style.top = `${bounds.y}px`;
+        notifyMoving();
     }
 
     /**
@@ -4355,6 +4420,22 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
      * @param {PointerEvent} evt The pointer event.
      */
     let onMouseDown = function ( evt ) {
+        // The overlay can be moved or resized from outside while edit mode is on (the editor's
+        // position fields, Center on monitor), so the bounds captured at start-up may be stale.
+        bounds.x = dom.offsetLeft;
+        bounds.y = dom.offsetTop;
+        bounds.width = dom.offsetWidth;
+        bounds.height = dom.offsetHeight;
+
+        movingOverlayId = null;
+        hasSentMoving = false;
+        isPressed = true;
+        for ( const overlayId in overlayInstances ) {
+            if ( overlayInstances.hasOwnProperty( overlayId ) && dom === overlayInstances[ overlayId ].dom ) {
+                movingOverlayId = overlayId;
+            }
+        }
+
         const dx = evt.x - bounds.x;
         const dy = evt.y - bounds.y;
 
@@ -4397,6 +4478,13 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
     }
 
     let onMouseUp = function ( evt ) {
+        // Pointer-up reaches every overlay, but only the pressed one has anything to report.
+        // Without this, an overlay moved from the editor's boxes would report its stale bounds.
+        if ( !isPressed ) {
+            return;
+        }
+
+        isPressed = false;
         // We'll be using the fact that we can happily call remove event 
         // listener all day long and the js engine doesn't care if it's 
         // actually attached.
@@ -4406,6 +4494,10 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         document.removeEventListener( 'pointermove', trackW );
         document.removeEventListener( 'pointermove', trackMoveX );
         document.removeEventListener( 'pointermove', trackMoveY );
+
+        // The final bounds-changed below replaces any drag update still waiting.
+        clearTimeout( movingTimer );
+        movingTimer = null;
 
         // Next, lets check if the user made any changes.  If they have, then 
         // we need to let the overlay database know.
@@ -4421,6 +4513,12 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
                     changes = changes ? changes : instanceModel.y !== ( bounds.y - origin.y - instanceDisplayY );
                     changes = changes ? changes : overlayInstances[ overlayId ].model.windowWidth !== bounds.width;
                     changes = changes ? changes : overlayInstances[ overlayId ].model.windowHeight !== bounds.height;
+
+                    // A drag back to the start sends no bounds-changed, so the editor would
+                    // keep the last drag position without this.
+                    if ( !changes && hasSentMoving ) {
+                        sendMovingNow();
+                    }
 
                     if ( changes ) {
                         overlayInstances[ overlayId ].model.x = bounds.x - origin.x;
@@ -4450,6 +4548,9 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         dom.removeEventListener( 'pointerdown', onMouseDown );
         dom.removeEventListener( 'stop-tracking-mr', stopTracking );
         document.removeEventListener( 'pointerup', onMouseUp );
+        clearTimeout( movingTimer );
+        movingTimer = null;
+        isPressed = false;
         document.removeEventListener( 'pointermove', trackN );
         document.removeEventListener( 'pointermove', trackS );
         document.removeEventListener( 'pointermove', trackE );
