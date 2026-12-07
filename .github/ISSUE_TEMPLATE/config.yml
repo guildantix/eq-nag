@@ -1,1 +1,17 @@
 blank_issues_enabled: false
+contact_links:
+  - name: 💬 Discord Community
+    url: https://discord.gg/e3Z8PR8EXE
+    about: Join our Discord for quick setup help, questions, and live chat!
+
+  - name: 📖 Setup Guide & Wiki
+    url: https://guildantix.github.io/eq-nag/
+    about: Check the setup instructions and FAQ before reporting a bug.
+
+  - name: ⬇️ Latest stable Releases
+    url: https://github.com/guildantix/eq-nag/releases/latest
+    about: Make sure you're running, at minimum, the latest version before submitting an issue.
+
+  - name: ⬇️ Latest Pre-Releases and Test releases
+    url: https://github.com/guildantix/eq-nag/releases
+    about: Pre-releases and the even shakier Test releases may contain a fix, download and test a Portable version.
