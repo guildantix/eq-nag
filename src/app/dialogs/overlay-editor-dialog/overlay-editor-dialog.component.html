@@ -30,20 +30,14 @@
                 Soandso is mesmerized!<br/>
                 Complete Heal on Soandso</div>
 
-            <div class="timer-preview" *ngIf="model.overlayType === 'Timer'"
-                [class.reverse]="model.reverse"
-                [style.color]="previewFontColor"
-                [style.font-family]="previewFontFamily"
-                [style.font-weight]="fontWeight"
-                [style.text-shadow]="textShadow"
-                [style.font-size]="model.fontSize + 'px'">
-                <div class="timer-group-header" *ngIf="model.groupByTarget" [style.color]="model.groupHeaderColor" [style.font-weight]="model.groupHeaderWeight" [style.font-size.px]="previewGroupHeaderSize">Mob 01</div>
-                <div class="timer-bar" *ngFor="let sample of sampleTimers" [style.background]="previewTimerBackground">
-                    <div class="timer-fill" [style.width.%]="sample.percent" [style.background]="model.timerColor"></div>
-                    <span class="timer-name">{{sample.name}}<ng-container *ngIf="!model.hideTargetLabel && !model.groupByTarget"> --== Mob 01 ==--</ng-container></span>
-                    <span class="timer-time" *ngIf="model.showTimeRemaining">{{sample.time}}</span>
-                </div>
-            </div>
+            <app-timer-overlay-preview *ngIf="model.overlayType === 'Timer'"
+                [model]="model"
+                [fontFamily]="previewFontFamily"
+                [timerBackground]="previewTimerBackground"
+                [background]="backgroundColor"
+                [border]="border"
+                [lineHeight]="lineHeight"
+                [groupHeaderSize]="previewGroupHeaderSize"></app-timer-overlay-preview>
         </game-preview>
     </div>
 

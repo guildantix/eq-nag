@@ -142,41 +142,6 @@ mat-radio-group.horizontal {
         white-space: nowrap;
     }
 
-    .timer-preview {
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-        gap: 4px;
-        width: 70%;
-        margin: 0 auto;
-
-        &.reverse {
-            flex-direction: column-reverse;
-        }
-
-        .timer-bar {
-            position: relative;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 3px 8px;
-            overflow: hidden;
-            white-space: nowrap;
-
-            .timer-fill {
-                position: absolute;
-                left: 0;
-                top: 0;
-                bottom: 0;
-                opacity: 0.6;
-            }
-
-            .timer-name,
-            .timer-time {
-                position: relative;
-            }
-        }
-    }
 }
 
 .editor-body {
