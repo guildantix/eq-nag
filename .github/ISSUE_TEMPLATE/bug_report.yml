@@ -1,0 +1,59 @@
+name: Bug Report
+description: Something isn't working right
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What version are you running? See Settings tab.
+      placeholder: e.g. v0.2.29 (portable)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: server-type
+    attributes:
+      label: Server Type
+      description: Which server were you running against?
+      options:
+        - DBG Live
+        - DBG Test/Beta
+        - EQL
+        - P99
+        - Takp
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS / Platform
+      options:
+        - Windows
+        - Not Windows
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A short description of the bug.
+      placeholder: Tell us what went wrong...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: Steps to see the error again.
+      value: |
+        1. Go to '...'
+        2. Click '...'
+        3. See error
+    validations:
+      required: true
