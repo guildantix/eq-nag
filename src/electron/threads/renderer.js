@@ -2336,7 +2336,7 @@ function renderToken( token ) {
 
         listDiv.style.fontSize = `${listObj.fontSize ?? 16}px`;
         listDiv.style.fontWeight = `${listObj.fontWeight ?? 400}`;
-        listDiv.style.fontFamily = listObj.fontFamily ?? 'Oswald';
+        listDiv.style.fontFamily = listObj.fontFamily ? `"${listObj.fontFamily}"` : 'Oswald';
         listDiv.style.position = 'fixed';
         
         if ( listObj.textSpacing != undefined && listObj.textSpacing > 0 ) {
@@ -4150,7 +4150,7 @@ function renderListAction( component, restore ) {
 
     component.dom.style.fontSize = `${listObj.fontSize ?? 16}px`;
     component.dom.style.fontWeight = `${listObj.fontWeight ?? 400}`;
-    component.dom.style.fontFamily = listObj.fontFamily ?? 'Oswald';
+    component.dom.style.fontFamily = listObj.fontFamily ? `"${listObj.fontFamily}"` : 'Oswald';
     component.dom.style.position = 'fixed';
 
     if ( listObj.textSpacing != undefined && listObj.textSpacing > 0 ) {

@@ -6,7 +6,7 @@ import { ThemePalette } from '@angular/material/core';
 import { AbstractControl, FormControl } from '@angular/forms';
 import { ColorUtility, Color } from '../../utilities';
 import { canSendOverlayTest, sendOverlayTest } from 'src/app/overlays/overlay-test';
-import { getOverlayTypeClass, getOverlayTypeLabel, getWeightSliderIndex, isListedFont, resolveWeightToSave } from 'src/app/overlays/overlay-types';
+import { getOverlayTypeClass, getOverlayTypeLabel, getWeightSliderIndex, isListedFont, resolveWeightToSave, toCssFontFamily } from 'src/app/overlays/overlay-types';
 import { MonitorSelectDialogComponent } from '../monitor-select-dialog/monitor-select-dialog.component';
 import { MatDialog } from '@angular/material/dialog';
 import { DialogService } from '../dialog.service';
@@ -69,6 +69,23 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
      */
     public get isListedFont(): boolean {
         return isListedFont( this.model?.fontFamily );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The current font as a quoted CSS value for the preview, so names such as
+     * "Press Start 2P" are valid.
+     */
+    public get previewFontFamily(): string | null {
+        return toCssFontFamily( this.model?.fontFamily );
     }
 
 
