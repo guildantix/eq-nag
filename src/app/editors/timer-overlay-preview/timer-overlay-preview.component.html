@@ -1,0 +1,18 @@
+<div class="timer-preview"
+    [class.reverse]="isReversed"
+    [class.grouped]="isGrouped"
+    [style.font-family]="fontFamily"
+    [style.font-size]="model.fontSize + 'px'"
+    [style.line-height]="lineHeight"
+    [style.background]="background"
+    [style.border]="border">
+    <div class="timer-group" [style.min-width.px]="model.groupByTarget ? ( model.groupMinWidth > 0 ? model.groupMinWidth : 200 ) : null">
+        <h6 class="timer-group-header" *ngIf="model.groupByTarget && !model.hideTargetLabel" [style.color]="model.groupHeaderColor" [style.font-weight]="model.groupHeaderWeight" [style.font-size.px]="groupHeaderSize">Mob 01</h6>
+        <div class="timer-item" *ngFor="let sample of sampleTimers; trackBy: trackSampleTimer">
+            <p class="timer-label" [class.ungrouped]="!model.groupByTarget"><span *ngIf="model.showTimeRemaining">{{sample.label}}</span>{{sample.name}}<ng-container *ngIf="!model.hideTargetLabel && !model.groupByTarget"> --== Mob 01 ==--</ng-container></p>
+            <div class="timer-progress" [style.background-color]="timerBackground">
+                <div class="timer-fill" [style.transform]="'scaleX( ' + sample.fraction + ' )'" [style.background-color]="model.timerColor"></div>
+            </div>
+        </div>
+    </div>
+</div>

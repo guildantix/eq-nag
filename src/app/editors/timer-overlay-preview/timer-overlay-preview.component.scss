@@ -1,0 +1,101 @@
+// Mirrors the Timer overlay in the overlay window (src/electron/threads/renderer.html). Copy
+// changes to its .dot-text, .progress and .mob-dot-group styles here.
+:host {
+    display: block;
+    width: 70%;
+    height: 100%;
+    margin: 0 auto;
+
+    &.grouped {
+        width: auto;
+    }
+}
+
+.timer-preview {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    // The game-preview container centres its content; the real overlay pins bars to the top, or
+    // to the bottom when reversed, so the bars do not jump when one is added or removed.
+    justify-content: flex-start;
+    box-sizing: border-box;
+    height: 100%;
+    // Room for the icon column the overlay keeps left of the labels (label height plus 2px).
+    padding-left: calc( 1.4em + 2px );
+    overflow: hidden;
+
+    &.reverse {
+        justify-content: flex-end;
+    }
+
+    .timer-group {
+        display: flex;
+        flex-flow: column nowrap;
+    }
+
+    &.reverse:not( .grouped ) .timer-group {
+        flex-flow: column-reverse nowrap;
+    }
+
+    &.grouped .timer-group {
+        // Added to the icon column padding, as in the overlay.
+        margin-left: 25px;
+    }
+
+    .timer-group-header {
+        // Materialize's h6 at the overlay's 14px root font size (it is under 992px wide); the
+        // editor has another root size, so these are px. The font size comes from the settings.
+        margin: 10.73px 0 6.44px 0;
+        line-height: 110%;
+        text-align: center;
+        text-shadow: 0 0 1px #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+    }
+
+    .timer-label {
+        position: absolute;
+        z-index: 1;
+        margin: 0;
+        padding: 0.25em;
+        line-height: 0.9em;
+        letter-spacing: 1px;
+        color: white;
+        font-weight: 400;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        overflow: hidden;
+        text-shadow: -1px -1px 2px #000, 1px -1px 2px #000, -1px 1px 2px #000, 1px 1px 2px #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000;
+
+        &.ungrouped {
+            // The label is positioned against the preview, so leave out the icon column.
+            width: calc( 100% - 1.4em - 2px );
+            box-sizing: border-box;
+            padding-right: 30px;
+        }
+    }
+
+    .timer-progress {
+        position: relative;
+        height: 1.5em;
+        margin-top: -1px;
+        margin-bottom: 0.4em;
+        // Materialize's .progress.
+        border-radius: 2px;
+        overflow: hidden;
+
+        .timer-fill {
+            position: absolute;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            transform-origin: left center;
+            transition: transform 0.25s linear;
+        }
+    }
+}
+
+@media ( prefers-reduced-motion: reduce ) {
+    .timer-preview .timer-progress .timer-fill {
+        transition: none;
+    }
+}

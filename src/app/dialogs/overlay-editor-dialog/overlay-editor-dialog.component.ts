@@ -209,24 +209,6 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
 
 
     /**
-     * The bars shown in the timer preview.
-     */
-    public readonly sampleTimers = [
-        { name: 'Dot 01', percent: 85, time: '0:41' },
-        { name: 'Dot 02', percent: 55, time: '0:16' },
-        { name: 'Dot 03', percent: 25, time: '0:13' },
-    ];
-
-
-
-
-
-
-
-
-
-
-    /**
      * The flex alignment that places the preview text like the overlay does.
      */
     public get previewVerticalAlign(): string {
