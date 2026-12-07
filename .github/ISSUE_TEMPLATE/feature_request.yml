@@ -1,0 +1,39 @@
+name: Feature Request
+description: Suggest a new feature or improvement
+title: "[Idea]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What's your idea?
+      description: Describe the feature or improvement you'd like to see.
+      placeholder: It would be great if...
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would this be useful?
+      description: How would this help you while playing or managing things?
+      placeholder: Currently I have to...
+    validations:
+      required: false
+
+  - type: dropdown
+    id: server-type
+    attributes:
+      label: Relevant Server Type(s)
+      description: Which server types does this apply to? (Select all that apply)
+      multiple: true
+      options:
+        - All / Any
+        - DBG Live
+        - DBG Test/Beta
+        - EQL
+        - P99
+        - Takp
+        - Other
+    validations:
+      required: false
