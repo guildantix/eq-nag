@@ -61,6 +61,7 @@ export class IpcService {
     private _logDeactivatedObservers: Observer<any>[] = [];
     private _updateAvailableObservers: Observer<UpdateInfo>[] = [];
     private _overlayBoundsChangedObservers: Observer<OverlayBoundsChangedEventArgs>[] = [];
+    private _overlayBoundsMovingObservers: Observer<OverlayBoundsChangedEventArgs>[] = [];
     private _warningDialogObservers: Observer<DialogEventArgs>[] = [];
     private _warningResolvedObservers: Observer<DialogEventArgs>[] = [];
     private _onReceivedQuickShare: Observer<string>[] = [];
@@ -272,6 +273,14 @@ export class IpcService {
                 window.api.ipc.on( 'overlay:event:bounds-changed', ( event: any, data: OverlayBoundsChangedEventArgs ) => {
                     ngZone.run( () => {
                         this._overlayBoundsChangedObservers?.forEach( f => {
+                            f.next( data );
+                        } );
+                    } );
+                } );
+
+                window.api.ipc.on( 'overlay:event:bounds-moving', ( event: any, data: OverlayBoundsChangedEventArgs ) => {
+                    ngZone.run( () => {
+                        this._overlayBoundsMovingObservers?.forEach( f => {
                             f.next( data );
                         } );
                     } );
@@ -571,6 +580,33 @@ export class IpcService {
         } );
 
         return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Reports where an overlay's box is while it is being dragged or resized, before the final
+     * bounds are known. Nothing is saved.
+     *
+     * @returns A stream of the box position; unsubscribe to stop it.
+     */
+    public overlayBoundsMoving(): Observable<OverlayBoundsChangedEventArgs> {
+        return new Observable<OverlayBoundsChangedEventArgs>( ( observer: Observer<OverlayBoundsChangedEventArgs> ) => {
+            this._overlayBoundsMovingObservers.push( observer );
+            return () => {
+                const index = this._overlayBoundsMovingObservers.indexOf( observer );
+                if ( index > -1 ) {
+                    this._overlayBoundsMovingObservers.splice( index, 1 );
+                }
+            };
+        } );
     }
 
 

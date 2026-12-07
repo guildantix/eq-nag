@@ -2,6 +2,7 @@ import { Component, DoCheck, HostListener, NgZone, OnDestroy, OnInit } from '@an
 import { IpcService } from 'src/app/ipc.service';
 import { OverlayBoundsChangedEventArgs, OverlayWindowModel, TextOverflowModel, TriggerAction, TimerSortTypes, StylePropertiesModel, getFontWeights } from 'src/app/core.model';
 import { ActivatedRoute } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { ThemePalette } from '@angular/material/core';
 import { AbstractControl, FormControl } from '@angular/forms';
 import { ColorUtility, Color } from '../../utilities';
@@ -12,6 +13,12 @@ import { MatDialog } from '@angular/material/dialog';
 import { DialogService } from '../dialog.service';
 // import { Color } from '@angular-material-components/color-picker';
 // import { NgForm } from '@angular/forms';
+
+/** The component fields behind the four position and size boxes. */
+type PositionFieldKey = 'positionX' | 'positionY' | 'sizeWidth' | 'sizeHeight';
+
+/** The smallest width or height the boxes accept. Dragging has no minimum, so this only stops 0. */
+const minimumOverlaySize: number = 1;
 
 /**
  * The overlay editor window: a live preview next to the settings, with Save and Cancel.
@@ -47,6 +54,38 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
     /** True once Save, Cancel or Close is closing the editor, so the unload handler stays out. */
     private _finished: boolean = false;
     private _unsavedCheckTimer: number = null;
+    /** Pending timer that applies typed position and size values once typing pauses. */
+    private _positionApplyTimer: number = null;
+    /**
+     * True while one of the four boxes has focus, so a drag cannot overwrite half-typed text. Enter
+     * does not blur the box, so it only counts while this window itself has focus.
+     */
+    public isPositionFieldFocused: boolean = false;
+    private _boundsMovingSubscription: Subscription = null;
+    private _boundsChangedSubscription: Subscription = null;
+    /** The four boxes: what each is called, and which component field it edits. */
+    public readonly positionFields: ReadonlyArray<{ label: string, name: string, key: PositionFieldKey }> = [
+        { label: 'X', name: 'overlayX', key: 'positionX' },
+        { label: 'Y', name: 'overlayY', key: 'positionY' },
+        { label: 'Width', name: 'overlayWidth', key: 'sizeWidth' },
+        { label: 'Height', name: 'overlayHeight', key: 'sizeHeight' },
+    ];
+    /** The monitors Nag last listed, so a live drag can re-name the monitor without asking. */
+    private _knownDisplays: Electron.Display[] = [];
+    /** The overlay's monitor rectangle: from the model, or the matched display for old profiles. */
+    private _monitorBounds: Electron.Rectangle = null;
+    /** The matched monitor's scaling, as a whole percent. */
+    private _monitorScalePercent: number = 100;
+    /** The X box: the overlay's left edge, relative to its own monitor. */
+    public positionX: number = 0;
+    /** The Y box: the overlay's top edge, relative to its own monitor. */
+    public positionY: number = 0;
+    /** The Width box. */
+    public sizeWidth: number = 0;
+    /** The Height box. */
+    public sizeHeight: number = 0;
+    /** The monitor name shown above the boxes, numbered like the Overlays tab map. */
+    public monitorLabel: string = '';
     
     /**
      * The weights offered for the current font, or undefined when Nag has no list for it.
@@ -404,21 +443,10 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
                     this.textGlowIntensity = ColorUtility.FromHex( this.model.textGlowColor ).a * 100;
                     this.dotGroupHeaderWeightIndex = getWeightSliderIndex( this.fontWeights, this.model.groupHeaderWeight );
                     window.setTimeout( () => this._baseline = JSON.stringify( this.model ) );
+                    this.syncPositionFields();
                 } );
 
-                this.ipcService.overlayBoundsChanged().subscribe( e => {
-                    if ( e.overlayId === this.overlayId ) {
-                        this.model.x = e.bounds.x;
-                        this.model.y = e.bounds.y;
-                        this.model.windowWidth = e.bounds.width;
-                        this.model.windowHeight = e.bounds.height;
-                        this.model.displayBounds = e.displayBounds;
-                        this.model.displayId = e.displayId;
-                        if ( e.persisted === true ) {
-                            this.keepSavedBounds( e );
-                        }
-                    }
-                } );
+                this.subscribeToBoundsEvents();
             }
      
         } );
@@ -431,6 +459,9 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
 
     ngOnDestroy() {
         window.clearTimeout( this._unsavedCheckTimer );
+        window.clearTimeout( this._positionApplyTimer );
+        this._boundsMovingSubscription?.unsubscribe();
+        this._boundsChangedSubscription?.unsubscribe();
     }
 
 
@@ -855,6 +886,378 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
 
 
     
+    /**
+     * The monitor size shown in the subtitle, or empty when the display is unknown.
+     */
+    public get monitorSizeLabel(): string {
+        const bounds = this._monitorBounds;
+        if ( !bounds || !( bounds.width > 0 ) || !( bounds.height > 0 ) ) {
+            return '';
+        }
+
+        return `${bounds.width} \u00d7 ${bounds.height}`;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The small text under the "Position and size" title, naming the monitor, its size and its
+     * scaling when known.
+     */
+    public get positionSubtitle(): string {
+        const hasName = this.monitorLabel.length > 0;
+        const hasSize = this.monitorSizeLabel.length > 0;
+        const scaling = this._monitorScalePercent === 100 ? '' : ` at ${this._monitorScalePercent}% scaling`;
+        if ( hasName && hasSize ) {
+            return `On ${this.monitorLabel}, ${this.monitorSizeLabel}${scaling}. In pixels from its top-left corner.`;
+        }
+
+        if ( hasSize ) {
+            return `On a ${this.monitorSizeLabel} monitor${scaling}. In pixels from its top-left corner.`;
+        }
+
+        if ( hasName ) {
+            return `On ${this.monitorLabel}. In pixels from its top-left corner.`;
+        }
+
+        return 'Where the overlay sits on its monitor, in pixels.';
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Listens for the overlay's box moving while dragged, and for its final bounds when the drag
+     * ends. The moving events only refresh the boxes and the monitor text; the final event updates
+     * the model.
+     */
+    private subscribeToBoundsEvents(): void {
+        this._boundsMovingSubscription?.unsubscribe();
+        this._boundsMovingSubscription = this.ipcService.overlayBoundsMoving().subscribe( movingEvent => {
+            if ( movingEvent.overlayId !== this.overlayId ) {
+                return;
+            }
+
+            this.showMonitor( movingEvent.displayId, movingEvent.displayBounds, movingEvent.bounds );
+            if ( this.isPositionFieldFocused && document.hasFocus() ) {
+                return;
+            }
+
+            this.positionX = Math.round( movingEvent.bounds.x );
+            this.positionY = Math.round( movingEvent.bounds.y );
+            this.sizeWidth = Math.round( movingEvent.bounds.width );
+            this.sizeHeight = Math.round( movingEvent.bounds.height );
+        } );
+
+        this._boundsChangedSubscription?.unsubscribe();
+        this._boundsChangedSubscription = this.ipcService.overlayBoundsChanged().subscribe( boundsEvent => {
+            if ( boundsEvent.overlayId === this.overlayId ) {
+                this.model.x = boundsEvent.bounds.x;
+                this.model.y = boundsEvent.bounds.y;
+                this.model.windowWidth = boundsEvent.bounds.width;
+                this.model.windowHeight = boundsEvent.bounds.height;
+                this.model.displayBounds = boundsEvent.displayBounds;
+                this.model.displayId = boundsEvent.displayId;
+                this.syncPositionFields();
+                if ( boundsEvent.persisted === true ) {
+                    this.keepSavedBounds( boundsEvent );
+                }
+            }
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Reads one of the four boxes, for the template.
+     *
+     * @param key Which box.
+     * @returns The box's current value.
+     */
+    public getPositionField( key: PositionFieldKey ): number {
+        return this[ key ];
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Stores what was typed in one of the four boxes, for the template.
+     *
+     * @param key Which box.
+     * @param value What the box now holds.
+     */
+    public setPositionField( key: PositionFieldKey, value: number ): void {
+        this[ key ] = value;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Copies the model's position and size into the boxes as whole numbers. The model
+     * can hold fractions after "Center on monitor", and the boxes should not show them.
+     */
+    private syncPositionFields(): void {
+        this.showModelInBoxes();
+        this.refreshMonitorLabel();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Shows the model's position and size, rounded, in the four boxes.
+     */
+    private showModelInBoxes(): void {
+        this.positionX = Math.round( this.model.x ?? 0 );
+        this.positionY = Math.round( this.model.y ?? 0 );
+        this.sizeWidth = Math.round( this.model.windowWidth ?? 0 );
+        this.sizeHeight = Math.round( this.model.windowHeight ?? 0 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Lists the monitors, then names the overlay's monitor with the same "Monitor N" numbering the
+     * Overlays tab map uses.
+     */
+    private refreshMonitorLabel(): void {
+        this.ipcService.getAllDisplays().subscribe( displays => {
+            this._knownDisplays = displays;
+            this.showMonitor( this.model.displayId, this.model.displayBounds, { x: this.model.x, y: this.model.y } );
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Works out which monitor an overlay is on and updates the monitor text. Windows can hand out
+     * new display ids after a reboot or reconnect, so this falls back to the saved monitor
+     * rectangle, then to the monitor that holds the overlay's corner.
+     *
+     * @param displayId The monitor id stored with the overlay.
+     * @param savedBounds The monitor rectangle stored with the overlay, if any.
+     * @param corner The overlay's top-left corner, relative to that monitor.
+     * @param corner.x The corner's distance from the monitor's left edge.
+     * @param corner.y The corner's distance from the monitor's top edge.
+     */
+    private showMonitor( displayId: number, savedBounds: Electron.Rectangle, corner: { x: number, y: number } ): void {
+        const displays = this._knownDisplays;
+        let index = displays.findIndex( display => display.id === displayId );
+        if ( index < 0 && savedBounds ) {
+            index = displays.findIndex( display => display.bounds.x === savedBounds.x
+                && display.bounds.y === savedBounds.y
+                && display.bounds.width === savedBounds.width
+                && display.bounds.height === savedBounds.height );
+        }
+
+        if ( index < 0 && savedBounds ) {
+            const cornerX = savedBounds.x + corner.x;
+            const cornerY = savedBounds.y + corner.y;
+            index = displays.findIndex( display => cornerX >= display.bounds.x
+                && cornerX < display.bounds.x + display.bounds.width
+                && cornerY >= display.bounds.y
+                && cornerY < display.bounds.y + display.bounds.height );
+        }
+
+        if ( index < 0 ) {
+            this.monitorLabel = '';
+            this._monitorScalePercent = 100;
+            this._monitorBounds = savedBounds ?? null;
+            return;
+        }
+
+        const display = displays[ index ];
+        const isMain = display.bounds.x === 0 && display.bounds.y === 0;
+        this.monitorLabel = `Monitor ${index + 1}${isMain ? ' (main)' : ''}`;
+        this._monitorScalePercent = Math.round( ( display.scaleFactor ?? 1 ) * 100 );
+        this._monitorBounds = savedBounds ?? display.bounds;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Applies the typed position and size after a short pause in typing, so the
+     * box follows along without moving on every keystroke. The boxes keep what was typed, because
+     * rewriting them mid-typing would turn a half-typed 300 into the minimum.
+     */
+    public schedulePositionApply(): void {
+        window.clearTimeout( this._positionApplyTimer );
+        this._positionApplyTimer = window.setTimeout( () => this.applyPositionFields( false ), 700 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Applies the boxes the user actually changed to the model and moves the live overlay box. A
+     * box counts as changed when its number differs from the rounded model value, so untouched
+     * values (fractions, sizes below any minimum, overlays wider than one monitor) are left exactly
+     * as they are. Nothing is saved; Save and Cancel handle that through the model.
+     *
+     * @param rewriteBoxes True to show the resulting whole numbers in the boxes (Enter or leaving
+     * the box); false while the user may still be typing.
+     */
+    public applyPositionFields( rewriteBoxes: boolean ): void {
+        window.clearTimeout( this._positionApplyTimer );
+        const typedX = this.parseTypedNumber( this.positionX );
+        const typedY = this.parseTypedNumber( this.positionY );
+        const typedWidth = this.parseTypedNumber( this.sizeWidth );
+        const typedHeight = this.parseTypedNumber( this.sizeHeight );
+        const isXEdited = typedX !== null && Math.round( typedX ) !== Math.round( this.model.x ?? 0 );
+        const isYEdited = typedY !== null && Math.round( typedY ) !== Math.round( this.model.y ?? 0 );
+        const isWidthEdited = typedWidth !== null && Math.round( typedWidth ) !== Math.round( this.model.windowWidth ?? 0 );
+        const isHeightEdited = typedHeight !== null && Math.round( typedHeight ) !== Math.round( this.model.windowHeight ?? 0 );
+
+        if ( isXEdited || isYEdited || isWidthEdited || isHeightEdited ) {
+            const monitorWidth = this._monitorBounds?.width;
+            const monitorHeight = this._monitorBounds?.height;
+            const hasMonitorSize = monitorWidth > 0 && monitorHeight > 0;
+
+            if ( isXEdited ) {
+                const largestX = hasMonitorSize ? Math.max( 0, monitorWidth - this.model.windowWidth ) : Infinity;
+                this.model.x = this.clampWholeNumber( typedX, 0, largestX );
+            }
+
+            if ( isYEdited ) {
+                const largestY = hasMonitorSize ? Math.max( 0, monitorHeight - this.model.windowHeight ) : Infinity;
+                this.model.y = this.clampWholeNumber( typedY, 0, largestY );
+            }
+
+            if ( isWidthEdited ) {
+                const largestWidth = hasMonitorSize ? Math.max( minimumOverlaySize, monitorWidth - this.model.x ) : Infinity;
+                this.model.windowWidth = this.clampWholeNumber( typedWidth, minimumOverlaySize, largestWidth );
+            }
+
+            if ( isHeightEdited ) {
+                const largestHeight = hasMonitorSize ? Math.max( minimumOverlaySize, monitorHeight - this.model.y ) : Infinity;
+                this.model.windowHeight = this.clampWholeNumber( typedHeight, minimumOverlaySize, largestHeight );
+            }
+
+            this.broadcastModel();
+        }
+
+        if ( rewriteBoxes ) {
+            this.showModelInBoxes();
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Reads what a box holds.
+     *
+     * @param typedValue What the box holds; empty or invalid input comes through as null or NaN.
+     * @returns The number, or null when the box is empty or not a number.
+     */
+    private parseTypedNumber( typedValue: unknown ): number | null {
+        const parsed = typeof typedValue === 'number' ? typedValue : Number.parseFloat( String( typedValue ) );
+        return Number.isFinite( parsed ) ? parsed : null;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Turns a number into a whole number inside a range.
+     *
+     * @param value The number to limit.
+     * @param minimum The smallest allowed value.
+     * @param maximum The largest allowed value.
+     * @returns The whole number to use.
+     */
+    private clampWholeNumber( value: number, minimum: number, maximum: number ): number {
+        return Math.round( Math.min( maximum, Math.max( minimum, value ) ) );
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Sends a test display text to the overlay.
      */

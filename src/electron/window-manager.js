@@ -695,6 +695,46 @@ class WindowManager {
                 }
             } );
 
+        ipcMain.on( 'overlay:event:bounds-moving',
+            /**
+             * Forwards the box position while it is dragged to the open overlay editors, so
+             * their position boxes follow along. Nothing is saved; the main window is not told.
+             *
+             * @param {any} event The event args.
+             * @param {{overlayId: string, bounds: Electron.Rectangle}} movingData Bounds data.
+             */
+            ( event, movingData ) => {
+                const openEditors = this.#openOverlayEditors.filter( window => window && !window.isDestroyed() );
+                if ( openEditors.length === 0 ) {
+                    return;
+                }
+
+                const movingBounds = movingData?.bounds;
+                const hasFiniteBounds = [ movingBounds?.x, movingBounds?.y, movingBounds?.width, movingBounds?.height ]
+                    .every( value => Number.isFinite( value ) );
+                if ( !hasFiniteBounds ) {
+                    return;
+                }
+
+                const display = ElectronUtilities.determineContainingDisplay( movingBounds );
+                if ( display === undefined || display === null ) {
+                    return;
+                }
+
+                const payload = {
+                    overlayId: movingData.overlayId,
+                    bounds: {
+                        x: movingBounds.x - display.bounds.x,
+                        y: movingBounds.y - display.bounds.y,
+                        width: movingBounds.width,
+                        height: movingBounds.height,
+                    },
+                    displayId: display.id,
+                    displayBounds: display.bounds,
+                };
+                openEditors.forEach( window => window.webContents.send( 'overlay:event:bounds-moving', payload ) );
+            } );
+
         ipcMain.on( 'gina:dialog:import', ( event, arg ) => {
             this.ginaImportWindow = new BrowserWindow( {
                 parent: mainWindowRef.reference,
