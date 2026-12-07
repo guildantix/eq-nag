@@ -3,6 +3,7 @@ import { ContextMenuModel } from 'src/app/context-menu/context-menu.model';
 import { ContextService } from 'src/app/context-menu/context.service';
 import { getFontWeights, OverlayWindowModel, TriggerAction } from 'src/app/core.model';
 import { IpcService } from 'src/app/ipc.service';
+import { toCssFontFamily } from 'src/app/overlays/overlay-types';
 
 /**
  * Returns a hex number for the given value.
@@ -64,6 +65,32 @@ export class TriggerActionDisplayTextComponent implements OnInit {
             return null;
         }
     }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The font as a quoted CSS value for the preview. Kept apart from fontFamily, which
+     * the weight lookups need as the raw name.
+     */
+    public get previewFontFamily(): string | null {
+        return toCssFontFamily( this.fontFamily );
+    }
+
+
+
+
+
+
+
+
+
 
     public get fontWeight(): string {
         if ( this.action.textUseCustomFont && this.action.textWeight ) {

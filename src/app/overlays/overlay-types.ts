@@ -91,6 +91,33 @@ export function isListedFont( fontFamily: string | null | undefined ): boolean {
 
 
 /**
+ * The font name as a quoted CSS font-family value. Unquoted, every word must be a
+ * valid identifier, so a name like "Press Start 2P" (the "2P" starts with a digit)
+ * makes the whole declaration invalid and the browser falls back to the default font.
+ *
+ * @param fontFamily The font family name, which may be missing or empty.
+ * @returns The quoted name, or null for an empty name so the binding is dropped.
+ */
+export function toCssFontFamily( fontFamily: string | null | undefined ): string | null {
+    if ( fontFamily === null || fontFamily === undefined || fontFamily === '' ) {
+        return null;
+    }
+
+    const escapedFontFamily = fontFamily.replace( /\\/g, '\\\\' ).replace( /"/g, '\\"' );
+
+    return `"${escapedFontFamily}"`;
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Where a stored weight sits in the weight list of its font.
  *
  * @param weights The weights of the font, or undefined when the font has no list.
