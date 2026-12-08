@@ -1,7 +1,7 @@
 name: Bug Report
 description: Something isn't working right
-title: "[Bug]: "
 labels: ["bug"]
+type: Bug
 body:
   - type: input
     id: version
@@ -18,11 +18,11 @@ body:
       label: Server Type
       description: Which server were you running against?
       options:
-        - DBG Live
-        - DBG Test/Beta
-        - EQL
-        - P99
-        - Takp
+        - Daybreak (Live)
+        - Daybreak (Test/Beta)
+        - EQ Legends
+        - P1999
+        - TAKP
         - Other
     validations:
       required: true
@@ -47,13 +47,39 @@ body:
       required: true
 
   - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What should have happened instead?
+      placeholder: I expected it to...
+    validations:
+      required: false
+
+  - type: textarea
     id: reproduce
     attributes:
       label: How to reproduce it
       description: Steps to see the error again.
-      value: |
+      placeholder: |
         1. Go to '...'
         2. Click '...'
         3. See error
     validations:
       required: true
+
+  - type: textarea
+    id: logs-or-trigger
+    attributes:
+      label: Relevant log lines or trigger export
+      description: Paste any matching EQ log lines or the exported trigger text. **Note:** Issues are public—replace character or guild names first if needed.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context & attachments
+      description: Add any extra notes, screenshots, `perf-report.json`, or a `.nag` trigger file (rename `.nag` to `.zip` to attach it here).
+    validations:
+      required: false
