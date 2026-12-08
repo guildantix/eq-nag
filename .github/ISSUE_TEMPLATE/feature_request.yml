@@ -1,7 +1,7 @@
 name: Feature Request
 description: Suggest a new feature or improvement
-title: "[Idea]: "
 labels: ["enhancement"]
+type: Feature
 body:
   - type: textarea
     id: idea
@@ -29,11 +29,19 @@ body:
       multiple: true
       options:
         - All / Any
-        - DBG Live
-        - DBG Test/Beta
-        - EQL
-        - P99
-        - Takp
+        - Daybreak (Live)
+        - Daybreak (Test/Beta)
+        - EQ Legends
+        - P1999
+        - TAKP
         - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context & attachments
+      description: Add any extra notes, mockups, screenshots, or example `.nag` files (rename `.nag` to `.zip` to attach).
     validations:
       required: false
