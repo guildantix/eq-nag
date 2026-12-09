@@ -1,0 +1,85 @@
+name: Bug Report
+description: Something isn't working right
+labels: ["bug"]
+type: Bug
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What version are you running? See Settings tab.
+      placeholder: e.g. v0.2.29 (portable)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: server-type
+    attributes:
+      label: Server Type
+      description: Which server were you running against?
+      options:
+        - Daybreak (Live)
+        - Daybreak (Test/Beta)
+        - EQ Legends
+        - P1999
+        - TAKP
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS / Platform
+      options:
+        - Windows
+        - Not Windows
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A short description of the bug.
+      placeholder: Tell us what went wrong...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: What should have happened instead?
+      placeholder: I expected it to...
+    validations:
+      required: false
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: Steps to see the error again.
+      placeholder: |
+        1. Go to '...'
+        2. Click '...'
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs-or-trigger
+    attributes:
+      label: Relevant log lines or trigger export
+      description: Paste any matching EQ log lines or the exported trigger text. **Note:** Issues are public—replace character or guild names first if needed.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context & attachments
+      description: Add any extra notes, screenshots, `perf-report.json`, or a `.nag` trigger file (rename `.nag` to `.zip` to attach it here).
+    validations:
+      required: false
