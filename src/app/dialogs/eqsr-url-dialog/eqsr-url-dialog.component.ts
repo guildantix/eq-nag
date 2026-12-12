@@ -1,7 +1,7 @@
 import { Component, HostListener } from '@angular/core';
 import { MatDialogRef } from '@angular/material/dialog';
 
-/** Accepts EQ Spell Resources spell pages, e.g. https://spells.eqresource.com/spells.php?id=1447 */
+/** Accepts EQResource Spell pages, e.g. https://spells.eqresource.com/spells.php?id=1447 */
 const eqsrSpellUrlRegex = /^https?:\/\/spells\.eqresource\.com\/spells\.php\?id=\d+$/i;
 
 @Component( {
@@ -55,7 +55,7 @@ export class EqsrUrlDialogComponent {
 
 
     /**
-     * Closes the dialog with the EQ Spell Resources url.
+     * Closes the dialog with the EQResource Spell url.
      */
     public accept(): void {
         this.dialogRef.close( this.url.trim() );
