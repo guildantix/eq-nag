@@ -75,16 +75,16 @@ export class TriggerDialogComponent implements OnInit {
             return false;
         }
         if ( this.model.externalSource === ExternalDataSources.Allakhazam ) {
-            // Allakhazam triggers move to EQ Spell Resources, which has no raid
+            // Allakhazam triggers move to EQResource, which has no raid
             // ability generator.
             return this.model.importType !== ImportTypes.Ability;
         }
         return this.model.externalSource === ExternalDataSources.EqSpellResources;
     }
 
-    /** Re-imports always come from EQ Spell Resources; Allakhazam is no longer used. */
+    /** Re-imports always come from EQResource; Allakhazam is no longer used. */
     public get serviceName(): string {
-        return this.model.importType != ImportTypes.None ? 'EQ Spell Resources' : 'None';
+        return this.model.importType != ImportTypes.None ? 'EQResource' : 'None';
     }
 
     constructor( private ipcService: IpcService, private route: ActivatedRoute, public dialogService: DialogService, private snackBar: MatSnackBar ) { }

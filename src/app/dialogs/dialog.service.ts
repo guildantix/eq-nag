@@ -677,9 +677,9 @@ export class DialogService {
 
 
     /**
-     * Asks for the EQ Spell Resources page of a spell.
+     * Asks for the EQResource page of a spell.
      * 
-     * @returns The EQ Spell Resources url, or null if cancelled.
+     * @returns The EQResource Spell url, or null if cancelled.
      */
     public showEqsrUrlDialog(): Observable<string | null> {
         return this.dialog.open<EqsrUrlDialogComponent, void, string>( EqsrUrlDialogComponent, {

@@ -1170,7 +1170,7 @@ export class NewTriggerPackageComponent implements OnInit {
         this.dialogService.showConfirmationDialog(
             [
                 `Are you sure you want to recover ${packageTrigger.name}?`,
-                'If the original trigger was imported from Gina or Allakhazam/EQ Spell Resources, the information on where the trigger came from will be lost. However, the trigger itself is still recoverable.'
+                'If the original trigger was imported from Gina or Allakhazam/EQResource, the information on where the trigger came from will be lost. However, the trigger itself is still recoverable.'
             ],
             'Click "Yes" to recover this trigger from the package, adding it back to your local trigger library.',
             'Click "No" to close this dialog without recovering the deleted trigger.' ).subscribe( confirmed => {
