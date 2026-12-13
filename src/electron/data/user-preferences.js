@@ -1211,17 +1211,17 @@ class UserPreferencesStore extends Store {
         } );
 
         ipcMain.on( 'settings:download-log', () => {
-            let logPath = path.join( this.userDataPath, 'logs', 'main.log' );
+            const logPath = path.join( this.userDataPath, 'logs', 'main.log' );
 
             if ( fs.existsSync( logPath ) ) {
-                let filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-log.zip`;
-                let logZip = path.join( this.userDataPath, filename );
-                let output = fs.createWriteStream( logZip );
-                let zip = archiver( 'zip' );
+                const filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-log.zip`;
+                const logZip = path.join( this.userDataPath, filename );
+                const output = fs.createWriteStream( logZip );
+                const zip = archiver( 'zip' );
                 
                 output.on( 'close', () => {
 
-                    let options = {
+                    const options = {
                         //Placeholder 1
                         title: "EQ Nag - Log File",
                 
@@ -1258,20 +1258,20 @@ class UserPreferencesStore extends Store {
         } );
 
         ipcMain.on( 'settings:download-data-files', () => {
-            let dataPath = path.join( this.userDataPath, 'migrations_backup' );
+            const dataPath = path.join( this.userDataPath, 'migrations_backup' );
 
             if ( !fs.existsSync( dataPath ) ) {
                 fs.mkdirSync( dataPath );
             }
 
-            let filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-full-backup.zip`;
-            let dataZip = path.join( this.userDataPath, filename );
-            let output = fs.createWriteStream( dataZip );
-            let zip = archiver( 'zip' );
+            const filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-full-backup.zip`;
+            const dataZip = path.join( this.userDataPath, filename );
+            const output = fs.createWriteStream( dataZip );
+            const zip = archiver( 'zip' );
                 
             output.on( 'close', () => {
 
-                let options = {
+                const options = {
                     //Placeholder 1
                     title: "EQ Nag - Data Backup",
                 
