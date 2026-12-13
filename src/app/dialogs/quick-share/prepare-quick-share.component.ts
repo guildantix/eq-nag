@@ -19,6 +19,7 @@ import { NotificationTypes } from '../notification-dialog/notification-dialog.mo
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { getPackageImportProperties } from 'src/app/core.decorators';
+import { getFileTimestamp } from 'src/electron/utilities/file-system';
 
 interface QuickShareTreeNode {
     expandable: boolean;
@@ -447,11 +448,10 @@ export class PrepareQuickShareDialogComponent implements OnInit {
             files: files,
         };
 
-        const now = new Date();
-        const date = `${now.getFullYear()}-${String( now.getMonth() + 1 ).padStart( 2, '0' )}-${String( now.getDate() ).padStart( 2, '0' )}`;
-        const name = triggers.length === 1 ? triggers[ 0 ].name : folders[ 0 ]?.name ?? triggers[ 0 ]?.name ?? 'triggers';
+            const name = triggers.length === 1 ? triggers[ 0 ].name : folders[ 0 ]?.name ?? triggers[ 0 ]?.name ?? 'triggers';
+            const timestamp = getFileTimestamp( undefined, 'backup' );
 
-        this.ipcService.saveShareFile( payload, `Nag - ${name} - ${date}.nag` ).subscribe( result => {
+            this.ipcService.saveShareFile( payload, 'Nag - ' + name + ' - ' + timestamp + '.nag' ).subscribe( result => {
 
             this.creatingQuickShare = false;
 
