@@ -1214,7 +1214,8 @@ class UserPreferencesStore extends Store {
             let logPath = path.join( this.userDataPath, 'logs', 'main.log' );
 
             if ( fs.existsSync( logPath ) ) {
-                let logZip = path.join( this.userDataPath, 'log.zip' );
+                let filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-log.zip`;
+                let logZip = path.join( this.userDataPath, filename );
                 let output = fs.createWriteStream( logZip );
                 let zip = archiver( 'zip' );
                 
@@ -1225,7 +1226,7 @@ class UserPreferencesStore extends Store {
                         title: "EQ Nag - Log File",
                 
                         //Placeholder 2
-                        defaultPath: "nag-log.zip",
+                        defaultPath: filename,
                 
                         //Placeholder 4
                         buttonLabel: "Save Log File",
@@ -1263,7 +1264,7 @@ class UserPreferencesStore extends Store {
                 fs.mkdirSync( dataPath );
             }
 
-            let filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_full-backup.zip`;
+            let filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-full-backup.zip`;
             let dataZip = path.join( this.userDataPath, filename );
             let output = fs.createWriteStream( dataZip );
             let zip = archiver( 'zip' );
