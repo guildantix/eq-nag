@@ -93,7 +93,7 @@ export class TriggerDialogComponent implements OnInit {
 
     /** Re-imports always come from EQResource; Allakhazam is no longer used. */
     public get serviceName(): string {
-        return this.model.importType != ImportTypes.None ? 'EQResource' : 'None';
+        return this.model.importType !== ImportTypes.None ? 'EQResource' : 'None';
     }
 
     constructor( private ipcService: IpcService, private route: ActivatedRoute, public dialogService: DialogService, private snackBar: MatSnackBar ) { }
