@@ -82,6 +82,15 @@ export class TriggerDialogComponent implements OnInit {
         return this.model.externalSource === ExternalDataSources.EqSpellResources;
     }
 
+
+
+
+
+
+
+
+
+
     /** Re-imports always come from EQResource; Allakhazam is no longer used. */
     public get serviceName(): string {
         return this.model.importType != ImportTypes.None ? 'EQResource' : 'None';
