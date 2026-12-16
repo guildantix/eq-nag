@@ -193,13 +193,13 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
     public get textShadow(): string {
         let shdw = null;
         if ( this.model.showTextBorder && this.textBorderColor ) {
-            let textBorderColor = ColorUtility.FromHex( this.textBorderColor ).toHexString( this.model.textBorderIntensity );
+            const textBorderColor = ColorUtility.FromHex( this.textBorderColor ).toHexString( this.textBorderIntensity / 100 );
             shdw = shdw ? shdw : '';
             shdw += `0px 0px 1px ${textBorderColor}, -1px -1px 0 ${textBorderColor}, 1px -1px 0 ${textBorderColor}, -1px 1px 0 ${textBorderColor}, 1px 1px 0 ${textBorderColor}`;
         }
 
         if ( this.model.showTextGlow && this.textGlowColor && this.textGlowIntensity ) {
-            let textGlowColor = ColorUtility.FromHex( this.textGlowColor ).toHexString( this.model.textGlowIntensity );
+            const textGlowColor = ColorUtility.FromHex( this.textGlowColor ).toHexString( this.textGlowIntensity / 100 );
             shdw = shdw ? shdw + ',' : '';
             shdw += `0px 0px ${this.model.textGlowSize}px ${textGlowColor}, -1px -1px ${this.model.textGlowSize}px ${textGlowColor}, 1px -1px ${this.model.textGlowSize}px ${textGlowColor}, -1px 1px ${this.model.textGlowSize}px ${textGlowColor}, 1px 1px ${this.model.textGlowSize}px ${textGlowColor}`;
         }
@@ -592,6 +592,25 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
 
 
     
+    /**
+     * Shows the group header weight under the slider while it is dragged. The header in the preview
+     * reads the model, which otherwise only changes when the slider is released.
+     * @param weightIndex The slider position, as an index into the font's weight list.
+     */
+    public onInputGroupHeaderWeight( weightIndex: number ): void {
+        this.dotGroupHeaderWeightIndex = weightIndex;
+        this.model.groupHeaderWeight = resolveWeightToSave( this.fontWeights, weightIndex, this.model.groupHeaderWeight );
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Sets the font color and broadcasts the model.
      */
