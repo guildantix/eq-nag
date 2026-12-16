@@ -32,14 +32,14 @@ Nag reads your EverQuest log as you play and tells you what matters, with alerts
 </div>
 
 <div class="nag-whatsnew">
-  <p class="nag-whatsnew-head"><strong>What's new in 0.2.30</strong> <span class="nag-badge">Pre-release</span> <a class="nag-more" href="{{ '/whats-new/' | relative_url }}">All release notes &rarr;</a></p>
+  <p class="nag-whatsnew-head"><strong>What's new in 0.2.31</strong> <span class="nag-badge">Pre-release</span> <a class="nag-more" href="{{ '/whats-new/' | relative_url }}">All release notes &rarr;</a></p>
   <ul>
-    <li>Push Recap shows who pushed the boss. <a href="{{ '/guides/push-recap' | relative_url }}">How Push Recap works</a>.</li>
-    <li>Trigger shares can be saved as .nag files.</li>
-    <li>Settings are reorganized, with a Status card.</li>
-    <li>Less CPU use in raids.</li>
+    <li>The Overlays tab shows a map of your monitors. Drag overlays into position, with snap. <a href="{{ '/guides/arrange-overlays' | relative_url }}">How to use the map</a>.</li>
+    <li>Type the exact position and size of an overlay in its editor.</li>
+    <li>The Console is a panel under the tabs. <a href="{{ '/help/console' | relative_url }}">The Console</a>.</li>
+    <li>The actions are now called "Show text" and "Play sound".</li>
   </ul>
-  <p>The latest stable release is 0.2.28. Pages marked <strong>Applies to v0.2.30</strong> describe the 0.2.30 pre-release. On 0.2.28, some settings are in different places.</p>
+  <p>The latest stable release is 0.2.28. Pages marked <strong>Applies to v0.2.30</strong> or <strong>Applies to v0.2.31</strong> describe pre-release versions. On 0.2.28, some settings are in different places.</p>
 </div>
 
 Support the development of Nag on [Patreon](https://www.patreon.com/EverQuestNag). Nag is open source on [GitHub](https://github.com/guildantix/eq-nag).

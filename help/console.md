@@ -2,8 +2,8 @@
 title: The Console
 parent: "Troubleshooting & FAQ"
 nav_order: 2
-applies_to: "0.2.30"
-last_verified: 2026-11-26
+applies_to: "0.2.31"
+last_verified: 2026-12-07
 ---
 
 # The Console
@@ -12,12 +12,18 @@ The Console is a list of what Nag is doing. It shows each time a trigger action 
 
 ## Open and close the Console
 
-1. Click **Console** at the bottom right of the main window. The Console opens as a panel along the bottom of the window. Drag its top edge to make it taller or shorter.
-2. To close it, click **Hide** in the Console's top bar.
+1. Click **Console** at the bottom right of the main window. The Console opens as a panel along the bottom of the window. The panel is below the tabs and their pages, so it never covers them.
+2. To close it, click **Hide** in the Console's top bar. The panel then becomes a small **Console** button.
 
 You can also press F12 to open and close it.
 
-![The Console open with a few lines]({{ '/assets/images/help/console-open.png' | relative_url }})
+![The Console docked under the Triggers tab]({{ '/assets/images/help/console-docked.png' | relative_url }})
+
+## Resize the Console
+
+To change the height of the panel, drag its top edge up or down. The tabs above it become smaller or larger to match. The Console can use up to 80% of the window height.
+
+When Nag starts again, it keeps the height of the Console. It also opens or closes the Console as you left it.
 
 ## The top bar
 
@@ -57,7 +63,7 @@ Click the trigger's name in a line to open that trigger so you can edit it.
 | The pattern is not a valid regular expression, so this trigger will not match. | A phrase with **RegEx** on has a mistake, such as a missing bracket. Nag skips that phrase and tells you once. Fix the phrase in the trigger. See [Why didn't my trigger fire?]({{ '/triggers/why-didnt-it-fire' | relative_url }}). |
 | System Error The pattern is not valid: ... | A red line with no trigger name, shown next to the line above for the same broken phrase. It gives the reason the phrase was refused, in the words of the regular expression checker, such as "Unterminated group". Use the reason to find the mistake. |
 
-The Console keeps the most recent lines only. It starts empty each time you start Nag.
+The Console keeps only the most recent lines. Its list is empty each time that you start Nag, even if the panel opens automatically.
 
 ![A red Console line for a trigger whose phrase is not valid]({{ '/assets/images/help/console-invalid-pattern.png' | relative_url }})
 
