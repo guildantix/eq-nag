@@ -74,20 +74,21 @@
             </div>
 
             <div class="card-property">
-                <div class="text-preview-container" [ngClass]="{'colored-back': showColoredBackground}">
-                    <div class="text-preview" 
-                        [style.color]="fontColor"
-                        [style.font-family]="previewFontFamily"
-                        [style.font-weight]="fontWeight"
-                        [style.line-height]="fontSpacing"
-                        [style.text-shadow]="textShadow"
-                        [style.font-size]="fontSize">
-                        The quick brown fox jumped over the lazy dog.<br/>
-                        The quick brown fox jumped over the lazy dog.<br/>
-                        The quick brown fox jumped over the lazy dog.</div>
+                <div class="text-preview-wrapper">
+                    <preview-background [(color)]="previewBackground">
+                        <div class="text-preview" 
+                            [style.color]="fontColor"
+                            [style.font-family]="previewFontFamily"
+                            [style.font-weight]="fontWeight"
+                            [style.line-height]="fontSpacing"
+                            [style.text-shadow]="textShadow"
+                            [style.font-size]="fontSize">
+                            The quick brown fox jumped over the lazy dog.<br/>
+                            The quick brown fox jumped over the lazy dog.<br/>
+                            The quick brown fox jumped over the lazy dog.</div>
+                    </preview-background>
                 </div>
             </div>
-            <mat-checkbox [(ngModel)]="showColoredBackground" name="cbxShowColoredBackground">Show against color</mat-checkbox>
 
         </div>
     </mat-tab>

@@ -1,0 +1,11 @@
+bg_t_l01.webp
+Nag 2026-12-15 https://github.com/Albin-Gedda
+Resized to 256x256 webp.
+Created using https://www.meshy.ai/textures/stone/dark-cobblestone-pavement, see below.
+
+
+Downloaded from:
+https://www.meshy.ai/textures/stone/dark-cobblestone-pavement
+CC0 1.0 Universal
+Created using PavingStones142 from ambientCG.com, licensed under the Creative Commons CC0 1.0 Universal License.
+Originally published on ambientCG on 2024-09-30.

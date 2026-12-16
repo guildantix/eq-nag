@@ -1,0 +1,10 @@
+bg_t_d01.webp
+Nag 2026-12-15 https://github.com/Albin-Gedda
+Resized to 256x256 webp.
+Created using https://www.meshy.ai/textures/stone/dark-slate-flagstone, see below.
+
+
+Downloaded from:
+https://www.meshy.ai/textures/tiles/dark-slate-flagstone
+Created using Tiles093 from ambientCG.com, licensed under the Creative Commons CC0 1.0 Universal License.
+Originally published on ambientCG on 2021-04-25.

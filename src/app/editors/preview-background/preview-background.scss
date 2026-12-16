@@ -1,0 +1,317 @@
+.preview-background-container-container {
+    overflow: hidden;
+    width: 100%;
+    height: 100%;
+
+    .preview-background-container {
+        position: relative; // anchors .preview-background-options, the WebGL canvas and the light overlay
+        isolation: isolate; // keeps the canvas and overlay (z-index: -1) above this background but below the content
+        overflow: clip;
+        border: 2px solid black;
+        width: calc(100% - 4px);
+        height: calc(100% - 4px);
+        display: flex;
+        flex-flow: column wrap;
+        justify-content: center;
+        align-content: center;
+
+        // Variables
+        --text-shadow:  0px 0px 1px #000000ff, -1px -1px 1px #000000ff, 1px -1px 1px #000000ff, -1px 1px 1px #000000ff, 1px 1px 1px #000000ff,
+                        0px 0px 5px #000000d9, -1px -1px 5px #000000d9, 1px -1px 5px #000000d9, -1px 1px 5px #000000d9, 1px 1px 5px #000000d9;
+        --scroll-duration: 40s; // time to move 3 tiles right and 1 tile down
+
+        // Pointer light, set from the component. The transitions smooth the movement.
+        transition: --mx 0.12s ease-out, --my 0.12s ease-out, --mi 0.35s ease-out;
+
+        // CSS tile background (shown while textures load, and as the fallback if WebGL fails)
+        background-repeat: repeat;
+        background-size: var(--tile-w) var(--tile-h);
+        animation: preview-bg-scroll var(--scroll-duration) linear infinite;
+
+        // Light overlay for the flat backgrounds. Hidden for dark/light/chaos, where a shader does the lighting.
+        &::after {
+            content: '';
+            display: none;
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            pointer-events: none;
+            opacity: var(--mi);
+        }
+
+        .preview-background-options {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            display: flex;
+            flex-flow: column nowrap;
+            align-items: flex-start; // keeps each label as wide as its text, so only the text is clickable
+
+            > span {
+                text-shadow: var(--text-shadow);
+                cursor: pointer;
+                margin: 5px;
+                font-size: 12px;
+                opacity: 0.667;
+
+                &:hover {
+                    color: #c269f0;
+                }
+
+                &:active {
+                    color: #b13cec;
+                }
+
+                &.active {
+                    opacity: 1;
+                    text-decoration: underline;
+                }
+            }
+        }
+
+        &.dark {
+            --tile-w: 320px;
+            --tile-h: 320px;
+            background-image: url('/assets/images/bg/bg_t_d01-color.webp');
+        }
+
+        &.light {
+            --tile-w: 320px;
+            --tile-h: 320px;
+            background-image: url('/assets/images/bg/bg_t_l01-color.webp');
+        }
+
+        // White can't get brighter, so it is lit by a warm lamp: warm spot, cooler shade everywhere else.
+        &.white {
+            background: #ffffff;
+            animation: none;
+
+            &::after {
+                display: block;
+                mix-blend-mode: multiply;
+                background: radial-gradient(circle 240px at var(--mx) var(--my),
+                    rgba(255, 214, 150, 0.35) 0%,
+                    rgba(200, 205, 225, 0.55) 55%,
+                    rgba(110, 120, 160, 0.60) 100%);
+            }
+        }
+
+        // Black gets a soft bluish glow under the pointer.
+        &.black {
+            background: #000000;
+            animation: none;
+
+            &::after {
+                display: block;
+                mix-blend-mode: screen;
+                background: radial-gradient(circle 200px at var(--mx) var(--my),
+                    rgba(150, 165, 255, 0.40) 0%,
+                    rgba(150, 165, 255, 0.00) 100%);
+            }
+        }
+
+        // Fixed rainbow stripes, the last stop equals the first so the repeat is seamless
+        &.colors {
+            background: repeating-linear-gradient(135deg,
+                #e5484d 0px, #f5a524 40px, #f5d90a 80px, #30a46c 120px,
+                #12a594 160px, #3e63dd 200px, #8e4ec6 240px, #e5484d 280px);
+            animation: none;
+
+            &::after {
+                display: block;
+                mix-blend-mode: overlay;
+                background: radial-gradient(circle 220px at var(--mx) var(--my),
+                    rgba(255, 244, 220, 0.75) 0%,
+                    rgba(255, 244, 220, 0.00) 100%);
+            }
+        }
+
+        // Cycles through every hue while a soft three-color gradient drifts across the box
+        &.cycle {
+            background-image: linear-gradient(135deg,
+                hsl(var(--preview-hue) 65% 42%),
+                hsl(calc(var(--preview-hue) + 70) 65% 36%),
+                hsl(calc(var(--preview-hue) + 140) 65% 42%));
+            background-size: 300% 300%;
+            background-repeat: no-repeat;
+            animation:
+                preview-hue-cycle 16s linear infinite,
+                preview-gradient-drift 8s ease-in-out infinite alternate;
+
+            &::after {
+                display: block;
+                mix-blend-mode: overlay;
+                background: radial-gradient(circle 220px at var(--mx) var(--my),
+                    rgba(255, 244, 220, 0.75) 0%,
+                    rgba(255, 244, 220, 0.00) 100%);
+            }
+        }
+
+        // The fractal is drawn by WebGL; this vaporwave swirl shows while it loads or if WebGL fails.
+        &.chaos {
+            background: conic-gradient(from 0deg at 50% 50%,
+                #ff71ce, #01cdfe, #05ffa1, #b967ff, #fffb96, #ff71ce);
+            animation: none;
+        }
+
+        // The sprites fly between the fractal and the projected content.
+        .chaos-sprites {
+            position: absolute;
+            inset: 0;
+            z-index: -1;
+            overflow: hidden;
+            pointer-events: none;
+
+            .chaos-sprite {
+                position: absolute;
+                width: auto;
+                filter: drop-shadow(0 0 8px #ff71ce);
+                animation-iteration-count: infinite;
+            }
+
+            // Flies left to right, bobbing and rocking.
+            .chaos-kitten {
+                top: 14%;
+                left: -140px;
+                height: 150px;
+                animation-name: chaos-fly-right, chaos-bob, chaos-wobble;
+                animation-duration: 6s, 0.55s, 0.9s;
+                animation-timing-function: linear, ease-in-out, ease-in-out;
+                animation-direction: normal, alternate, alternate;
+            }
+
+            // Flies right to left, so the picture is mirrored to face the way it travels.
+            .chaos-unicorn {
+                top: 31%;
+                left: 100%;
+                height: 140px;
+                scale: -1 1;
+                animation-name: chaos-fly-left, chaos-bob, chaos-wobble;
+                animation-duration: 8s, 0.7s, 1.1s;
+                animation-timing-function: linear, ease-in-out, ease-in-out;
+                animation-direction: normal, alternate, alternate;
+                animation-delay: 1.5s, 0s, 0s;
+            }
+
+            // Spins while it drifts across the box and thumps on the beat.
+            .chaos-pizza {
+                top: 10%;
+                left: -120px;
+                height: 110px;
+                animation-name: chaos-drift, chaos-spin, chaos-thump;
+                animation-duration: 5s, 1.6s, 0.555s;
+                animation-timing-function: linear, linear, ease-out;
+                animation-delay: 3s, 0s, 0s;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            animation: none;
+
+            &::after {
+                display: none !important; // no pointer light under reduced motion
+            }
+
+            &.cycle {
+                animation: none;
+                --preview-hue: 210;
+            }
+
+            .chaos-sprites .chaos-sprite {
+                animation: none;
+            }
+
+            .chaos-sprites .chaos-kitten {
+                left: 10%;
+            }
+
+            .chaos-sprites .chaos-unicorn {
+                left: 45%;
+            }
+
+            .chaos-sprites .chaos-pizza {
+                left: 75%;
+            }
+        }
+    }
+}
+
+// top level of the file, outside the nesting
+@property --preview-hue {
+    syntax: '<number>';
+    inherits: false;
+    initial-value: 0;
+}
+
+// Pointer light variables, registered so they can be transitioned.
+// inherits: true so the ::after overlay receives them.
+@property --mx {
+    syntax: '<length-percentage>';
+    inherits: true;
+    initial-value: 50%;
+}
+
+@property --my {
+    syntax: '<length-percentage>';
+    inherits: true;
+    initial-value: 50%;
+}
+
+@property --mi {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0;
+}
+
+@keyframes preview-bg-scroll {
+    from { background-position: 0 0; }
+    to   { background-position: calc(var(--tile-w) * 3) var(--tile-h); }
+}
+
+@keyframes preview-hue-cycle {
+    from { --preview-hue: 0; }
+    to   { --preview-hue: 360; }
+}
+
+@keyframes preview-gradient-drift {
+    from { background-position: 0% 0%; }
+    to   { background-position: 100% 100%; }
+}
+
+// Sprite travel uses left/top. Bob, rock, spin and thump use the separate translate, rotate and
+// scale properties, so several animations can run on one sprite without fighting.
+@keyframes chaos-fly-right {
+    from { left: -140px; }
+    to   { left: 100%; }
+}
+
+@keyframes chaos-fly-left {
+    from { left: 100%; }
+    to   { left: -160px; }
+}
+
+@keyframes chaos-drift {
+    from { left: -120px; top: 5%; }
+    to   { left: 100%; top: 70%; }
+}
+
+@keyframes chaos-bob {
+    from { translate: 0 -16px; }
+    to   { translate: 0 16px; }
+}
+
+@keyframes chaos-wobble {
+    from { rotate: -8deg; }
+    to   { rotate: 8deg; }
+}
+
+@keyframes chaos-spin {
+    from { rotate: 0deg; }
+    to   { rotate: 360deg; }
+}
+
+@keyframes chaos-thump {
+    from { scale: 1.25; }
+    to   { scale: 1; }
+}

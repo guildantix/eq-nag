@@ -4,6 +4,7 @@ import { ContextService } from 'src/app/context-menu/context.service';
 import { getFontWeights, OverlayWindowModel, TriggerAction } from 'src/app/core.model';
 import { IpcService } from 'src/app/ipc.service';
 import { toCssFontFamily } from 'src/app/overlays/overlay-types';
+import { PreviewBackground } from '../preview-background/preview-background';
 
 /**
  * Returns a hex number for the given value.
@@ -24,7 +25,7 @@ export class TriggerActionDisplayTextComponent implements OnInit {
 
     public selectedOverlay: OverlayWindowModel = null;
     public fontWeightIndex: number = 0;
-    public showColoredBackground: boolean = false;
+    public previewBackground: PreviewBackground = 'cycle';
 
     public get fontSize(): string {
         if ( this.action.textUseCustomSize && this.action.textSize ) {
@@ -66,15 +67,6 @@ export class TriggerActionDisplayTextComponent implements OnInit {
         }
     }
 
-
-
-
-
-
-
-
-
-
     /**
      * The font as a quoted CSS value for the preview. Kept apart from fontFamily, which
      * the weight lookups need as the raw name.
@@ -82,15 +74,6 @@ export class TriggerActionDisplayTextComponent implements OnInit {
     public get previewFontFamily(): string | null {
         return toCssFontFamily( this.fontFamily );
     }
-
-
-
-
-
-
-
-
-
 
     public get fontWeight(): string {
         if ( this.action.textUseCustomFont && this.action.textWeight ) {
@@ -111,15 +94,6 @@ export class TriggerActionDisplayTextComponent implements OnInit {
             return 1;
         }
     }
-
-
-
-
-
-
-
-
-
 
     /**
      * Whether the selected font family has weights to choose from; the weight 

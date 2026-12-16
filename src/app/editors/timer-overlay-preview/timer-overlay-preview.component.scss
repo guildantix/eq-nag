@@ -15,7 +15,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    // The game-preview container centres its content; the real overlay pins bars to the top, or
+    // The preview-background container centres its content; the real overlay pins bars to the top, or
     // to the bottom when reversed, so the bars do not jump when one is added or removed.
     justify-content: flex-start;
     box-sizing: border-box;
