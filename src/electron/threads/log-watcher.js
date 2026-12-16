@@ -2,7 +2,7 @@
 const { ipcRenderer } = require( 'electron' );
 const fs = require( 'fs' );
 const crypto = require( 'crypto' );
-const { Trigger, TriggerAction, ActionTypes, TriggerConditionTypes, OperatorTypes, CharacterClassLevel, TriggerSubAction, TriggerFolder, TriggerCondition, CapturePhrase, Phrase, TriggerParseHistoryModel, getActionLabel, LogTypes, ErrorMessages } = require( '../data/models/trigger' );
+const { Trigger, TriggerAction, ActionTypes, TriggerConditionTypes, OperatorTypes, CharacterClassLevel, TriggerSubAction, TriggerFolder, TriggerCondition, CapturePhrase, Phrase, TriggerParseHistoryModel, getActionLabel, LogTypes, ErrorMessages, pushRecapFeatureKey } = require( '../data/models/trigger' );
 const { QuickShareAuthorListTypes, SimulationProgress, NConditionalModel, VConditionalOperationModel, SConditionalModel, LConditionalOperationModel, SConditionalOperationModel } = require( '../data/models/common' );
 const { PhraseParse, LogTrigger, LogList } = require( './log.model' );
 const { OverlayComponent, OverlayWindow, TriggerSecondaryActionModel } = require( '../data/models/overlay-window' );
@@ -2861,18 +2861,13 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
         speakPhrase( action.displayText, action.interruptSpeech, action.speakNext, trigger._conditionResults, simulating, res.result, duration, deltaTime, action.speechVolume, action.speechRate );
     
-    } else if ( action.actionType === ActionTypes.DisplayDeathRecap ) {
-        /* --== Death Recap ==-- */
-        
-        loadLastDeathRecap();
-        
-    } else if ( action.actionType === ActionTypes.DisplayPushRecap ) {
-        /* --== Push Recap ==-- */
+    } else if ( action.actionType === ActionTypes.Features ) {
+        /* --== Features ==-- */
 
-        loadPushRecap();
+        runFeatureAction( action, trigger );
 
     } else if ( action.actionType === ActionTypes.ScreenGlow ) {
-        /* --== Death Recap ==-- */
+        /* --== Screen Glow ==-- */
         
         displayScreenGlow( action, trigger.triggerId );
         
@@ -2884,6 +2879,46 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         /* --== List Action ==-- */
         
         displayListAction( res, action, trigger );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/** Trigger ids that already logged a warning for an unknown feature key, so each is told once. */
+const triggerIdsWithFeatureWarning = new Set();
+
+
+
+
+
+
+
+
+
+
+/**
+ * Runs the feature a Features action points at. A missing or empty key is Death Recap, as it was
+ * before the key existed. A key this version does not know (a newer Nag shared it) runs nothing and
+ * is logged once per trigger.
+ *
+ * @param {TriggerAction} action The Features action to run.
+ * @param {Trigger} trigger The trigger the action belongs to.
+ */
+function runFeatureAction( action, trigger ) {
+    if ( action.featureKey === undefined || action.featureKey === null || action.featureKey === '' ) {
+        loadLastDeathRecap();
+    } else if ( action.featureKey === pushRecapFeatureKey ) {
+        loadPushRecap();
+    } else if ( !triggerIdsWithFeatureWarning.has( trigger.triggerId ) ) {
+        triggerIdsWithFeatureWarning.add( trigger.triggerId );
+        log( `Trigger "${trigger.name}" (${trigger.triggerId}) uses the unknown feature "${action.featureKey}". Nothing was run.` );
     }
 }
 

@@ -18,8 +18,7 @@
                     <span class="material-icons" *ngIf="action.actionType === actionTypes.Counter">{{actionTypeIcons(actionTypes.Counter)}}</span>
                     <span class="material-icons" *ngIf="action.actionType === actionTypes.Clipboard">{{actionTypeIcons(actionTypes.Clipboard)}}</span>
                     <span class="material-icons" *ngIf="action.actionType === actionTypes.BeneficialTimer">{{actionTypeIcons(actionTypes.BeneficialTimer)}}</span>
-                    <span class="material-icons" *ngIf="action.actionType === actionTypes.DisplayDeathRecap">{{actionTypeIcons(actionTypes.DisplayDeathRecap)}}</span>
-                    <span class="material-icons" *ngIf="action.actionType === actionTypes.DisplayPushRecap">{{actionTypeIcons(actionTypes.DisplayPushRecap)}}</span>
+                    <span class="material-icons" *ngIf="action.actionType === actionTypes.Features">{{actionTypeIcons(actionTypes.Features)}}</span>
                     <span class="material-icons" *ngIf="action.actionType === actionTypes.ScreenGlow">{{actionTypeIcons(actionTypes.ScreenGlow)}}</span>
                     <span class="material-icons material-icons-outlined" *ngIf="action.actionType === actionTypes.ClearAll">{{actionTypeIcons(actionTypes.ClearAll)}}</span>
                     <span class="material-icons material-icons-outlined" *ngIf="action.actionType === actionTypes.Stopwatch">{{actionTypeIcons(actionTypes.Stopwatch)}}</span>
@@ -38,8 +37,7 @@
                     <span *ngIf="action.actionType === actionTypes.Counter">Track the number of times an event occurs.</span>
                     <span *ngIf="action.actionType === actionTypes.Clipboard">Put text into the clipboard.</span>
                     <span *ngIf="action.actionType === actionTypes.BeneficialTimer">Creates a countdown until the buff expires.</span>
-                    <span *ngIf="action.actionType === actionTypes.DisplayDeathRecap">Displays the Death Recap window.</span>
-                    <span *ngIf="action.actionType === actionTypes.DisplayPushRecap">Displays the Push Recap window.</span>
+                    <span *ngIf="action.actionType === actionTypes.Features">Features: {{featureLabel(action)}}</span>
                     <span *ngIf="action.actionType === actionTypes.ScreenGlow">Renders a glow around the main display.</span>
                     <span *ngIf="action.actionType === actionTypes.ClearAll">Stops all active components.</span>
                     <span *ngIf="action.actionType === actionTypes.Stopwatch">Starts a stopwatch.</span>
@@ -115,11 +113,8 @@
                                     <button mat-menu-item (click)="selectActionType(action, actionTypes.ClearAll, menuTrigger)">
                                         <mat-icon>{{actionTypeIcons(actionTypes.ClearAll)}}</mat-icon>{{ actionTypeLabels(actionTypes.ClearAll) }}
                                     </button>
-                                    <button mat-menu-item (click)="selectActionType(action, actionTypes.DisplayDeathRecap, menuTrigger)">
-                                        <mat-icon>{{actionTypeIcons(actionTypes.DisplayDeathRecap)}}</mat-icon>{{ actionTypeLabels(actionTypes.DisplayDeathRecap) }}
-                                    </button>
-                                    <button mat-menu-item (click)="selectActionType(action, actionTypes.DisplayPushRecap, menuTrigger)">
-                                        <mat-icon>{{actionTypeIcons(actionTypes.DisplayPushRecap)}}</mat-icon>{{ actionTypeLabels(actionTypes.DisplayPushRecap) }}
+                                    <button mat-menu-item (click)="selectActionType(action, actionTypes.Features, menuTrigger)">
+                                        <mat-icon>{{actionTypeIcons(actionTypes.Features)}}</mat-icon>{{ actionTypeLabels(actionTypes.Features) }}
                                     </button>
                                 </div>
                             </div>
@@ -212,14 +207,10 @@
     
                 </div>
     
-                <div *ngIf="action.actionType === actionTypes.DisplayDeathRecap">
-    
-                    <app-trigger-action-death-recap [action]="action"></app-trigger-action-death-recap>
-    
-                </div>
-    
-                <div *ngIf="action.actionType === actionTypes.DisplayPushRecap">
-                    <p>This action will load the Push Recap window for the last boss kill in the log.</p>
+                <div *ngIf="action.actionType === actionTypes.Features">
+
+                    <app-trigger-action-features [action]="action"></app-trigger-action-features>
+
                 </div>
 
                 <div *ngIf="action.actionType === actionTypes.ScreenGlow">

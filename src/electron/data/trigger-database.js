@@ -22,6 +22,8 @@ const {
     OwnedTriggerAction,
     TriggerConditionTypes,
     TriggerParseHistoryModel,
+    legacyPushRecapActionType,
+    pushRecapFeatureKey,
 } = require( './models/trigger' );
 const ForwardRef = require( '../forward-ref' );
 const { sanitizeTriggerIcons } = require( '../utilities/icons' );
@@ -289,7 +291,10 @@ class TriggerDatabaseStore extends Store {
         // two windows.  A switched-off one doesn't count, so Push Recap still works.
         const hasUserPushRecapTrigger = this.#data.triggers.some( trigger => {
             return !trigger.predefined && trigger.enabled !== false
-                && trigger.actions?.some( action => action.actionType === ActionTypes.DisplayPushRecap );
+                && trigger.actions?.some( action => {
+                    return ( action.actionType === ActionTypes.Features && action.featureKey === pushRecapFeatureKey )
+                        || action.actionType === legacyPushRecapActionType;
+                } );
         } );
         const pushRecapIndex = ArrayUtilities.findIndex( this.#data?.triggers, f => f.triggerId === pushRecapTrigger.triggerId );
         if ( pushRecapIndex > -1 ) {

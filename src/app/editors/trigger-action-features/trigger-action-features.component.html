@@ -1,0 +1,9 @@
+<mat-form-field>
+    <mat-label>Feature</mat-label>
+    <mat-select [(ngModel)]="selectedFeatureKey" name="ddlFeature">
+        <mat-option *ngFor="let feature of features" [value]="feature.key">{{ feature.label }}</mat-option>
+    </mat-select>
+</mat-form-field>
+
+<p *ngIf="selectedFeature">{{ selectedFeature.description }}</p>
+<p *ngIf="!selectedFeature">This version of Nag does not know the feature "{{ action.featureKey }}", so this action does nothing.</p>

@@ -1,5 +1,7 @@
 const {
     ActionTypes,
+    legacyPushRecapActionType,
+    pushRecapFeatureKey,
     ImportTypes,
     TimerRestartBehaviors,
     TriggerStoreModel,
@@ -11,7 +13,7 @@ const customAlphabet = require( 'nanoid' ).customAlphabet;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
-const currentTriggerDbVersion = 97;
+const currentTriggerDbVersion = 98;
 
 
 
@@ -1014,6 +1016,22 @@ function executeDataMigration( data ) {
         } );
 
         data.version = 97;
+
+    }
+    if ( data.version < 98 ) {
+
+        // The pre-release Push Recap action (type 16) became the Features action (type 11)
+        // with the push-recap feature, so the Action menu holds general actions only.
+        data?.triggers?.forEach( trigger => {
+            trigger?.actions?.forEach( action => {
+                if ( action?.actionType === legacyPushRecapActionType ) {
+                    action.actionType = ActionTypes.Features;
+                    action.featureKey = pushRecapFeatureKey;
+                }
+            } );
+        } );
+
+        data.version = 98;
 
     }
 
