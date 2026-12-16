@@ -504,7 +504,11 @@ export class NewTriggerRaidAbilityComponent implements OnInit {
                 trigger.actions = trigger.actions.concat( recastCountdowns, hitTimer ? [ hitTimer ] : [] );
 
                 if ( trigger.triggerId != null ) {
-                    this.ipcService.updateTrigger( trigger ).subscribe( updated => { } );
+                    this.ipcService.updateTrigger( trigger ).subscribe( updated => {
+                        if ( updated ) {
+                            this.ipcService.resetTriggerCooldown( trigger.triggerId );
+                        }
+                    } );
                 } else {
                     this.ipcService.createNewTrigger( trigger ).subscribe( triggerId => { trigger.triggerId = triggerId; } );
                 }
@@ -517,7 +521,11 @@ export class NewTriggerRaidAbilityComponent implements OnInit {
             trigger.actions = trigger.actions.concat( recastCountdowns, hitTimer ? [ hitTimer ] : [] );
 
             if ( trigger.triggerId != null ) {
-                this.ipcService.updateTrigger( trigger ).subscribe( updated => { } );
+                this.ipcService.updateTrigger( trigger ).subscribe( updated => {
+                    if ( updated ) {
+                        this.ipcService.resetTriggerCooldown( trigger.triggerId );
+                    }
+                } );
             } else {
                 this.ipcService.createNewTrigger( trigger ).subscribe( triggerId => { trigger.triggerId = triggerId; } );
             }

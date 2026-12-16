@@ -1427,11 +1427,39 @@ export class IpcService {
         window.api.ipc.send( 'log:simulate:lines', lines );
     }
 
-    public beginSimulation( lines: string[], characterId: string, lineIndex: number | null = null ): Observable<string> {
+
+
+
+
+
+
+
+
+
+    /**
+     * Starts a log simulation.
+     *
+     * @param lines The log lines to simulate.
+     * @param characterId The character whose log watcher runs the simulation.
+     * @param lineIndex The line to start from, or null to start at the first line.
+     * @param clearCooldowns If true, every trigger's cooldown ends before the first line.
+     * @param clearEverything If true, a Clear All runs before the first line (cooldowns, counters,
+     * variables, text and timers).
+     * @returns The simulation id.  The observable errors with 'character-missing' or 'no-timestamp'
+     * when the run could not start.
+     */
+    public beginSimulation( lines: string[], characterId: string, lineIndex: number | null = null,
+        clearCooldowns: boolean = false, clearEverything: boolean = false ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'log:simulate:begin', ( e, simulationId ) => {
+            window.api.ipc.once( 'log:simulate:begin', ( e, simulationId, failureReason ) => {
                 this.ngZone.run( () => {
+
+                    // A null id means the main process refused to start the run.
+                    if ( simulationId === null ) {
+                        observer.error( failureReason );
+                        return;
+                    }
 
                     this._simProgress[ simulationId ] = [];
 
@@ -1451,7 +1479,13 @@ export class IpcService {
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'log:simulate:begin', { lines: lines, characterId: characterId, lineIndex: lineIndex } );
+            window.api.ipc.send( 'log:simulate:begin', {
+                lines: lines,
+                characterId: characterId,
+                lineIndex: lineIndex,
+                clearCooldowns: clearCooldowns,
+                clearEverything: clearEverything,
+            } );
 
         } );
 
@@ -1630,6 +1664,25 @@ export class IpcService {
         } );
 
         return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Ends the cooldown of a trigger the user just saved in the trigger editor, so it fires again
+     * on the next matching line.
+     *
+     * @param triggerId The id of the saved trigger.
+     */
+    public resetTriggerCooldown( triggerId: string ): void {
+        window.api.ipc.send( 'trigger:reset-cooldown', triggerId );
     }
 
     public deleteTrigger( triggerId: string ): Observable<boolean> {

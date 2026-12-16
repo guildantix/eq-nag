@@ -250,7 +250,11 @@ export class NewTriggerDialogComponent implements OnInit {
                 trigger.actions[ 0 ].timerIcon = icon;
 
                 if ( trigger.triggerId != null ) {
-                    this.ipcService.updateTrigger( trigger ).subscribe( updated => { } );
+                    this.ipcService.updateTrigger( trigger ).subscribe( updated => {
+                        if ( updated ) {
+                            this.ipcService.resetTriggerCooldown( trigger.triggerId );
+                        }
+                    } );
                 } else {
                     this.ipcService.createNewTrigger( trigger ).subscribe( triggerId => { trigger.triggerId = triggerId; } );
                 }
@@ -261,7 +265,11 @@ export class NewTriggerDialogComponent implements OnInit {
         } else {
 
             if ( trigger.triggerId != null ) {
-                this.ipcService.updateTrigger( trigger ).subscribe( updated => { } );
+                this.ipcService.updateTrigger( trigger ).subscribe( updated => {
+                    if ( updated ) {
+                        this.ipcService.resetTriggerCooldown( trigger.triggerId );
+                    }
+                } );
             } else {
                 this.ipcService.createNewTrigger( trigger ).subscribe( triggerId => { trigger.triggerId = triggerId; } );
             }

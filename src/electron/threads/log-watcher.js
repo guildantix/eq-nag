@@ -466,7 +466,8 @@ function LogWatcher(character, logPosition) {
          * Begins the simulation.
          * 
          * @param {any} event Electron event args.
-         * @param {{lines: string, lineIndex: number|null, simulationId: string}} model Simulation data.
+         * @param {{lines: string, lineIndex: number|null, simulationId: string,
+         * clearCooldowns: boolean, clearEverything: boolean}} model Simulation data.
          */
         async ( event, model ) => {
         
@@ -474,16 +475,33 @@ function LogWatcher(character, logPosition) {
                 return;
             }
 
+            // Only lines that start with a [time stamp] can be timed.  Check before anything is
+            // backed up or cleared, so a bad paste leaves no half-started simulation behind.
+            const simulationLines = model.lines.filter( line => /^\[(.*?)\]\s*/.test( line ) );
+            if ( simulationLines.length === 0 ) {
+                return;
+            }
+
             if ( simulationId ) {
                 await waitForSimulationToEnd();
             }
 
-            // Keep a backup of the stored variables.
-            simulationCache[ 'storedVariables' ] = storedVariables;
-            simulationCache[ 'counters' ] = counters;
-            simulationCache[ 'usedConditionValues' ] = usedConditionValues;
+            // Keep a backup of the stored variables.  The backup is a copy, taken before any clear
+            // below, so the clear and the simulated lines cannot change the values that come back.
+            simulationCache[ 'storedVariables' ] = copyStoredVariables( storedVariables );
+            simulationCache[ 'counters' ] = copyCounters( counters );
+            simulationCache[ 'usedConditionValues' ] = copyStoredVariables( usedConditionValues );
+
+            // Clear before the first simulated line.  The lines come with this same message, so
+            // no line can be processed ahead of the clear.
+            if ( model.clearEverything === true ) {
+                resetAllTriggerCooldowns();
+                clearAll();
+            } else if ( model.clearCooldowns === true ) {
+                resetAllTriggerCooldowns();
+            }
             
-            simulationMaxIndex = model.lines.length - 1;
+            simulationMaxIndex = simulationLines.length - 1;
             simulationLineIndex = -1;
             simulationId = model.simulationId;
             let simTimerId = null;
@@ -498,6 +516,7 @@ function LogWatcher(character, logPosition) {
                 storedVariables = simulationCache[ 'storedVariables' ];
                 counters = simulationCache[ 'counters' ];
                 usedConditionValues = simulationCache[ 'usedConditionValues' ];
+                cacheStoredVariables();
                 allVariablesChanged();
                 flushTriggerGate();
                 
@@ -537,13 +556,13 @@ function LogWatcher(character, logPosition) {
             var lineData = [];
 
             let currentTimestamp = null;
-            let start = new Date( /^\[(.*?)\]\s*/gi.exec( model.lines[ 0 ] )[ 1 ] );
+            const start = new Date( /^\[(.*?)\]\s*/gi.exec( simulationLines[ 0 ] )[ 1 ] );
             let di = -1;
     
             // Process each log file into a chunk that contains all entries at the same second.
-            for ( let i = 0; i < model.lines.length; i++ ) {
-                if ( model.lines[ i ]?.length > 0 ) {
-                    let lineTimestamp = new Date( /^\[(.*?)\]\s*/gi.exec( model.lines[ i ] )[ 1 ] );
+            for ( let i = 0; i < simulationLines.length; i++ ) {
+                if ( simulationLines[ i ]?.length > 0 ) {
+                    const lineTimestamp = new Date( /^\[(.*?)\]\s*/gi.exec( simulationLines[ i ] )[ 1 ] );
     
                     if ( currentTimestamp == null || lineTimestamp.getTime() != currentTimestamp.getTime() ) {
                         currentTimestamp = lineTimestamp;
@@ -555,7 +574,7 @@ function LogWatcher(character, logPosition) {
                         };
                     }
     
-                    lineData[ di ].lines.push( model.lines[ i ] );
+                    lineData[ di ].lines.push( simulationLines[ i ] );
                 }
             }
     
@@ -785,6 +804,17 @@ function LogWatcher(character, logPosition) {
         logTriggerGate();
         perf.enabled && perf.record( 'log-watcher: tick (rebuild triggers)', perfStart );
     } );
+
+    ipcRenderer.on( 'log:reset-trigger-cooldown',
+        /**
+         * Ends the cooldown of a trigger the user just saved, so it can fire again right away.
+         *
+         * @param {any} event Electron event args.
+         * @param {string} triggerId The id of the saved trigger.
+         */
+        ( event, triggerId ) => {
+            resetTriggerCooldown( triggerId );
+        } );
 
     ipcRenderer.on( 'component:destroy', function ( event, instanceId ) {
 
@@ -1109,6 +1139,102 @@ function carryTriggerState( previous, next ) {
             trigger._onCooldown = old._onCooldown;
             trigger._cooldownStart = old._cooldownStart;
         }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a copy of a map of value lists, such as the stored variables or the used condition
+ * values, with its own list per key.
+ *
+ * @param {Record<string, string[]>} variables The map to copy.
+ * @returns {Record<string, string[]>} The copy.
+ */
+function copyStoredVariables( variables ) {
+    const copy = {};
+    for ( const key of Object.keys( variables ) ) {
+        copy[ key ] = Array.isArray( variables[ key ] ) ? variables[ key ].slice() : variables[ key ];
+    }
+    return copy;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a copy of the counters, with their own value and last update.  The hidden
+ * `_definition` is copied too, so a later tick still recognises the counter.
+ *
+ * @param {Record<string, any>} sourceCounters The counters to copy.
+ * @returns {Record<string, any>} The copy.
+ */
+function copyCounters( sourceCounters ) {
+    const copy = {};
+    for ( const key of Object.keys( sourceCounters ) ) {
+        const counterCopy = { ...sourceCounters[ key ] };
+        if ( sourceCounters[ key ]._definition !== undefined ) {
+            Object.defineProperty( counterCopy, '_definition', { value: sourceCounters[ key ]._definition, enumerable: false } );
+        }
+        copy[ key ] = counterCopy;
+    }
+    return copy;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Ends the cooldown of one trigger.  Only the cooldown is reset: the open sequence of a sequential
+ * trigger is a separate field and stays.
+ *
+ * @param {string} triggerId The id of the trigger to reset.
+ */
+function resetTriggerCooldown( triggerId ) {
+    triggers?.forEach( trigger => {
+        if ( trigger.triggerId === triggerId ) {
+            trigger._onCooldown = false;
+            trigger._cooldownStart = undefined;
+        }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Ends the cooldown of every trigger.  Used before a log simulation so each test starts with all
+ * triggers ready.
+ */
+function resetAllTriggerCooldowns() {
+    triggers?.forEach( trigger => {
+        trigger._onCooldown = false;
+        trigger._cooldownStart = undefined;
     } );
 }
 

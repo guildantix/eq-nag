@@ -199,16 +199,47 @@ class LogBootstrapper {
             }
         } );
 
+        ipcMain.on( 'trigger:reset-cooldown',
+            /**
+             * Passes the id of a trigger the user just saved to every log watcher, which ends that
+             * trigger's cooldown.  Package installs and other rewrites never send this.
+             *
+             * @param {Electron.IpcMainEvent} event Electron event args.
+             * @param {string} triggerId The id of the saved trigger.
+             */
+            ( event, triggerId ) => {
+                for ( const key of Object.keys( logWatchers ) ) {
+                    logWatchers[ key ].window?.webContents.send( 'log:reset-trigger-cooldown', triggerId );
+                }
+            } );
+
         // TODO: Extend simulation to the combat watcher as well.
         ipcMain.on( 'log:simulate:begin',
             /**
              * Runs the simulation.
              * 
              * @param {Electron.IpcMainEvent} event Electron event args.
-             * @param {{ lines: string[], characterId: string, lineIndex: number|null }} data The data to simulate.
+             * @param {{ lines: string[], characterId: string, lineIndex: number|null,
+             * clearCooldowns: boolean, clearEverything: boolean }} data The data to simulate.
              */
             function ( event, data ) {
-                
+
+                // The character may have been deleted since the simulator window picked it, and the
+                // handler below needs the character's log watcher.
+                if ( !characterDatabase.find( data.characterId ) ) {
+                    log.warn( `LogBootstrap > Simulation skipped, character not found: ${data.characterId}` );
+                    // A null id tells the simulator window the run did not start.
+                    event.sender?.send( 'log:simulate:begin', null, 'character-missing' );
+                    return;
+                }
+
+                // Lines without a [time stamp] cannot be timed; the log watcher skips them.
+                if ( !data.lines?.some( line => /^\[(.*?)\]\s*/.test( line ) ) ) {
+                    log.warn( 'LogBootstrap > Simulation skipped, no log lines with a time stamp.' );
+                    event.sender?.send( 'log:simulate:begin', null, 'no-timestamp' );
+                    return;
+                }
+
                 let powerSaveBlockerId = null;
                 const powerSaveBlocker = require( 'electron' ).powerSaveBlocker;
 
@@ -220,6 +251,8 @@ class LogBootstrapper {
                     lines: data.lines,
                     lineIndex: data.lineIndex,
                     simulationId: simulationId,
+                    clearCooldowns: data.clearCooldowns === true,
+                    clearEverything: data.clearEverything === true,
                 };
 
                 // Create a clean up function that unregisters the sim events.
