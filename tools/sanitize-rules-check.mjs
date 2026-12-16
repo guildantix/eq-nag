@@ -1,7 +1,7 @@
 /**
  * Feeds the text style cleaner of the HTML allowlist a set of safe and unsafe style attributes. The
  * safe formatting has to survive and every style that loads a url, positions content, runs script
- * or is too large has to be dropped. Runs without Electron.
+ * or is over the freeze guard has to be dropped. Runs without Electron.
  *
  * Run from the repository root: node tools/sanitize-rules-check.mjs
  */
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire( import.meta.url );
 const repositoryRoot = path.resolve( path.dirname( fileURLToPath( import.meta.url ) ), '..' );
-const { cleanStyle } = require( path.join( repositoryRoot, 'src/electron/utilities/sanitize-rules.js' ) );
+const { cleanStyle, checkAttribute, sanitizeConfig, allowedTags, allowedAttributes } = require( path.join( repositoryRoot, 'src/electron/utilities/sanitize-rules.js' ) );
 
 const problems = [];
 let checkCount = 0;
@@ -132,12 +132,74 @@ expectDropped( 'display: grid' );
 expectDropped( 'display: table' );
 expectDropped( 'content: "x"' );
 expectDropped( 'width: 100000px' );
-expectDropped( 'height: 5000px' );
-expectDropped( 'border: 500px solid red' );
-expectDropped( 'padding: 400px' );
-expectDropped( 'margin: -5000px' );
+expectDropped( 'height: 8001px' );
+expectDropped( 'border: 8001px solid red' );
+expectDropped( 'padding: 8001px' );
+expectDropped( 'margin: -8001px' );
 expectDropped( "font-family: 'a; background: url(x)" );
 expectDropped( 'color: red } body { background: red' );
+
+// The one freeze guard: values at the cap pass, values just over it fail.
+expectKept( 'width: 8000px' );
+expectKept( 'height: 5000px' );
+expectKept( 'border: 500px solid red' );
+expectKept( 'padding: 400px' );
+expectKept( 'margin: -5000px' );
+expectKept( 'text-shadow: 0 0 8000px red' );
+expectDropped( 'text-shadow: 0 0 8001px red' );
+expectKept( 'font-size: 500em' );
+expectDropped( 'font-size: 501em' );
+expectKept( 'font-size: 500rem' );
+expectDropped( 'font-size: 501rem' );
+expectKept( 'width: 1000%' );
+expectDropped( 'width: 1001%' );
+expectKept( 'line-height: 500' );
+expectDropped( 'line-height: 501' );
+expectKept( 'font-size: 8000pt' );
+expectDropped( 'font-size: 8001pt' );
+const tenShadows = Array( 10 ).fill( '1px 1px 2px red' ).join( ', ' );
+expectKept( `text-shadow: ${tenShadows}` );
+expectDropped( `text-shadow: ${tenShadows}, 1px 1px 2px red` );
+
+/**
+ * Runs the attribute hook on one attribute and returns whether the attribute is kept.
+ *
+ * @param {string} attrName The attribute name.
+ * @param {string} attrValue The attribute value.
+ * @returns {boolean} True if the attribute is kept.
+ */
+function isAttributeKept( attrName, attrValue ) {
+    const data = { attrName, attrValue, keepAttr: true };
+    checkAttribute( {}, data );
+    return data.keepAttr;
+}
+
+for ( const tag of [ 'bdi', 'bdo', 'caption', 'col', 'colgroup', 'kbd', 'marquee', 'nobr', 'q', 'rb', 'rp', 'rt', 'rtc', 'ruby', 'samp', 'tfoot', 'tt', 'var', 'wbr' ] ) {
+    expectThat( allowedTags.includes( tag ), `tag allowed: ${tag}` );
+}
+expectThat( !allowedTags.includes( 'script' ) && !allowedTags.includes( 'a' ) && !allowedTags.includes( 'svg' ), 'script, a and svg stay blocked' );
+expectThat( !allowedAttributes.includes( 'class' ) && !allowedAttributes.includes( 'href' ) && !allowedAttributes.includes( 'cite' ), 'class, href and cite stay blocked' );
+expectThat( !allowedAttributes.some( name => name.startsWith( 'on' ) ), 'no event handler attribute is allowed' );
+for ( const name of [ 'dir', 'span', 'colspan', 'rowspan', 'behavior', 'direction', 'loop', 'scrollamount', 'scrolldelay', 'truespeed', 'bgcolor', 'hspace', 'vspace' ] ) {
+    expectThat( allowedAttributes.includes( name ) && sanitizeConfig.ADD_URI_SAFE_ATTR.includes( name ), `attribute allowed and URI safe: ${name}` );
+}
+
+for ( const [ name, value ] of [
+    [ 'dir', 'rtl' ], [ 'dir', 'auto' ], [ 'span', '2' ], [ 'colspan', '3' ], [ 'rowspan', '2' ], [ 'behavior', 'alternate' ],
+    [ 'direction', 'up' ], [ 'loop', '-1' ], [ 'loop', '3' ], [ 'scrollamount', '5' ], [ 'scrolldelay', '60' ], [ 'truespeed', '' ],
+    [ 'bgcolor', '#ff0000' ], [ 'bgcolor', 'red' ], [ 'hspace', '4' ], [ 'vspace', '4' ], [ 'width', '8000' ], [ 'height', '10' ],
+] ) {
+    expectThat( isAttributeKept( name, value ), `attribute value kept: ${name}="${value}"` );
+}
+for ( const [ name, value ] of [
+    [ 'dir', 'javascript:alert(1)' ], [ 'span', 'url(x)' ], [ 'colspan', 'javascript:x' ], [ 'behavior', 'url(x)' ],
+    [ 'direction', 'javascript:x' ], [ 'loop', 'javascript:x' ], [ 'scrollamount', 'url(https://example.invalid)' ],
+    [ 'scrolldelay', 'javascript:x' ], [ 'bgcolor', 'url(x)' ], [ 'bgcolor', 'javascript:x' ], [ 'hspace', 'javascript:x' ],
+    [ 'width', '8001' ], [ 'height', 'url(x)' ], [ 'src', 'https://example.invalid/a.png' ], [ 'truespeed', 'javascript:x' ],
+] ) {
+    expectThat( !isAttributeKept( name, value ), `attribute value dropped: ${name}="${value}"` );
+}
+expectThat( isAttributeKept( 'constructor', 'x' ), 'an attribute named constructor does not crash the hook' );
 
 if ( problems.length > 0 ) {
     problems.forEach( problem => console.error( `FAIL: ${problem}` ) );
