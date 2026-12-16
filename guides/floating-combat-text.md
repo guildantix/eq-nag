@@ -18,7 +18,7 @@ You set it up in groups. Each group picks the kinds of hits it shows, the look o
 2. Click **Floating Combat Text**.
 3. Tick **Enable FCT** at the top right.
 
-You also need an overlay of the type **Floating Combat Text**. See [Overlays]({{ '/guides/arrange-overlays' | relative_url }}).
+You also need an overlay of the type **Floating combat text**. See [Overlays]({{ '/guides/arrange-overlays' | relative_url }}).
 
 {: .note }
 FCT is off until you turn it on. The first time, Nag may ask if you want to **Create default combat groups**. They include starter groups such as **My Hits**. Change them, or click **New** to make your own.
@@ -118,7 +118,7 @@ You can pick more than one of each. The numbers start from the positions you pic
 
 ### Properties
 
-Under **Overlay**, pick the overlay that draws this group. The list only has overlays of the type **Floating Combat Text**. A group with no overlay shows nothing, and its box is marked red.
+Under **Overlay**, select the overlay that draws this group. The list shows only overlays of the type **Floating combat text**. A group with no overlay shows nothing, and its box is marked red.
 
 Under **Hit Data**, you can tick:
 

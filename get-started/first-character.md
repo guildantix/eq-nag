@@ -50,7 +50,7 @@ The first time Nag opens, a window called **Setup** appears. Click **Next** afte
 
 When you click **Next** on the **Overlays** step, Nag creates your overlays. An overlay is the on-screen box where timers and alerts show up. You get **Detrimental Timers**, **Beneficial Timers** and **Text Notifications**. If you turned on **Enable FCT**, you also get **FCT My Damage** and **FCT Damage to Me**.
 
-A window called **Arrange Overlays** opens at the same time. You will see your new overlays on screen. Drag each one to where you want it, then click **Save**. Click **Cancel** to keep the default places. You can do this again later.
+A window called **Arrange overlays** opens at the same time. You will see your new overlays on screen. Drag each overlay to the position that you want. Then click **Done**. To keep the default positions, click **Cancel**. You can arrange the overlays again later.
 
 You can turn FCT on later in the **Combat** tab, under **Floating Combat Text**. If you click **Cancel Setup Wizard**, a green gear button appears at the top of Nag. Click it to start the Setup window again.
 
@@ -86,9 +86,9 @@ You will see **Could not locate your EverQuest folder. Please select your charac
 
 5. Click **Create**.
 
-If Nag does not recognize the file name, it asks you for **Character Name**, **Service** and **Server**. Fill them in and click **Continue**, then **Create**. For **Service**, pick **P1999**, **Daybreak**, **TAKP**, **THJ** or **Other**.
+If Nag does not recognize the file name, it asks you for **Character name**, **Service** and **Server**. Fill in these boxes. Then click **Continue**, and then click **Create**. For **Service**, select **P1999**, **Daybreak**, **TAKP**, **THJ** or **Other**.
 
-![The New Character window asking for Character Name, Service and Server, with a Continue button]({{ '/assets/images/first-character/new-character-manual.png' | relative_url }})
+![The New Character window asking for Character name, Service and Server, with a Continue button]({{ '/assets/images/first-character/new-character-manual.png' | relative_url }})
 
 ## 4. Set the class
 
