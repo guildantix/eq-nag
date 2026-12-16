@@ -14,7 +14,7 @@ Triggers live in folders.
 
 1. Click the **Triggers** tab.
 2. Look at **Trigger folders** on the left. If you have none, click the **+** button above the list.
-3. Type a **Folder Name**, for example `My Triggers`.
+3. Type a **Folder name**, for example `My Triggers`.
 4. Click **Create Folder**.
 5. Click the folder to select it. Make sure it is highlighted. Clicking a selected folder again deselects it.
 
@@ -24,7 +24,7 @@ You will see the folder highlighted.
 
 1. Click **New Trigger**. If no folder is selected, a window called **Select a Folder** asks for one. Pick it there.
 2. A window called **Trigger** opens on the **Capture** tab.
-3. In **Trigger Name**, type `Tell alert`.
+3. In **Trigger name**, type `Tell alert`.
 
 ## 3. Say what Nag should look for
 
@@ -41,16 +41,16 @@ Nag looks for these words anywhere in a log line. It ignores capital letters. An
 
 1. Click the **Actions** tab.
 2. Click **New**. A card appears.
-3. Click the **Action Type** box, which says **Unset Action**, then click **Display Text**.
+3. Click the **Action type** box. It shows **Unset Action**. Then click **Show text**.
 
-   ![The Actions tab with the action type list open: Display Text, Speak, Countdown, Timer and more]({{ '/assets/images/first-trigger/trigger-action-picker.png' | relative_url }})
+   ![The Actions tab with the action type list open: Show text, Speak, Countdown, Timer and more]({{ '/assets/images/first-trigger/trigger-action-picker.png' | relative_url }})
 
-4. Open **Trigger on phrase** and pick `tells you,`.
-5. In **Display Text**, type `You got a tell!`
-6. Open **Overlay Window** and pick **Text Notifications**. An overlay is the on-screen box where Nag shows text and timers.
-7. Next to **Overlay Window**, type `8` in the **Sec** box. The text stays on screen for that many seconds. If you leave it empty, the text vanishes at once.
+4. In **Trigger on phrase**, select `tells you,`.
+5. In **Show text**, type `You got a tell!`
+6. In **Overlay window**, select **Text Notifications**. An overlay is the box on the screen where Nag shows text and timers.
+7. Next to **Overlay window**, type `8` in the **Sec** box. The text stays on the screen for that number of seconds. If the box is empty, Nag removes the text immediately.
 
-   ![The Display Text action with Trigger on phrase set to tells you, the text You got a tell!, Overlay Window set to Text Notifications and 8 in the Sec box]({{ '/assets/images/first-trigger/trigger-display-text-action.png' | relative_url }})
+   ![The Show text action with Trigger on phrase set to tells you, the text You got a tell!, Overlay window set to Text Notifications and 8 in the Sec box]({{ '/assets/images/first-trigger/trigger-display-text-action.png' | relative_url }})
 
 {: .warning }
 Do not skip **Trigger on phrase**. Without it, the action never runs.

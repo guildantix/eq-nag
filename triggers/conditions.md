@@ -26,7 +26,7 @@ Each condition in the **Conditions** group has three boxes:
 
 | Box | What goes in it |
 |---|---|
-| **Variable Name** | Pick a variable from the list. It lists the variables your triggers create with a **Store Variable** action, and your counters. |
+| **Variable Name** | Select a name from the list. The list has two groups: **Variables**, which your **Store Variable** actions make, and **Counters**. Each name shows one time in a group. A group shows only when it has names. A name can be both a variable and a counter. Then it is in both groups. The group that you select it from sets the type of condition. |
 | **Operator** | **Is empty**, **Equals**, **Is not equal to** or **Contains** |
 | **Value** | The text to compare. Separate several choices with a vertical bar. Spaces around the bar are ignored. |
 
@@ -72,13 +72,13 @@ The **Store Variable** action has these options for a **Local Variable**:
 
 | Option | What it does |
 |---|---|
-| **Variable Name** | The name other triggers use in conditions and in `${Name}`. |
+| **Variable name** | The name other triggers use in conditions and in `${Name}`. |
 | **Check if value is used?** | Only saves the value if some trigger uses it as a condition value. |
 | **Loop-back for value?** | When the log loads, Nag loops backwards through the log to find the most recent matching line. |
 
 ## Counter conditions
 
-A counter appears in the same **Variable Name** list. Pick one and the operators change to **Equals**, **Is not equal to**, **Is less than** and **Is greater than**. Type a number in **Value**. The condition compares that number with the counter's current value. See the Counter action in [Advanced Trigger Mechanics]({{ '/guides/advanced-triggers' | relative_url }}).
+A counter appears in the same **Variable Name** list, under **Counters**. When you select one, the operators change to **Equals**, **Is not equal to**, **Is less than** and **Is greater than**. Type a number in **Value**. The condition compares that number with the counter's current value. See the Counter action in [Advanced Trigger Mechanics]({{ '/guides/advanced-triggers' | relative_url }}).
 
 ## How a variable stores its values
 
@@ -90,7 +90,7 @@ When text shows a variable with several values, `${Name}` joins them with commas
 
 ## Clear Variable and its three rules {#clear-variable-and-its-three-rules}
 
-The **Clear Variable** action removes values from a variable. Pick the variable under **Variable Name**. Nag follows three rules, in this order, and stops at the first that applies:
+The **Clear Variable** action removes values from a variable. Select the variable under **Variable name**. Nag follows three rules, in this order, and stops at the first that applies:
 
 1. **A named group matches the variable.** If the phrase that fired the action has a named group with the same name as the variable, that captured value is removed from the list. A phrase that uses `${Name}` has such a group, because Nag adds it when the value matches.
 2. **The trigger has a condition on the variable.** If the trigger has a variable condition that passed, the value that passed it is removed.

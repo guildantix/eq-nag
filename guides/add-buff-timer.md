@@ -30,9 +30,9 @@ Copy the page of the **spell**, not an item or a scroll. The address has `spells
 1. In Nag, click the **Triggers** tab.
 2. Click the folder where the new trigger should go. Make sure it is highlighted. Clicking a selected folder again deselects it. If no folder is selected, Nag asks you to pick one.
 3. Click the three dots at the top right.
-4. Click **Auto Generation**, then under **EQ Spell Resources** click **Buff Timer**.
+4. Click **Timer from spell**. Then, under **EQ Spell Resources**, click **Buff Timer**.
 
-   ![The three-dot menu in the Triggers tab, open on Auto Generation, then EQ Spell Resources, with DoT Timer and Buff Timer]({{ '/assets/images/first-trigger/triggers-menu.png' | relative_url }})
+   ![The three-dot menu in the Triggers tab, open on Timer from spell, then EQ Spell Resources, with DoT Timer and Buff Timer]({{ '/assets/images/first-trigger/triggers-menu.png' | relative_url }})
 
 You will see a window called **Import Buff Timer (EQ Spell Resources)**.
 
@@ -78,7 +78,7 @@ For buffs cast on others, the log does not say who got the buff. Nag guesses fro
 
 ## 6. Pick the overlay
 
-1. Open **Timer Overlay Window** and pick the overlay that shows your timers.
+1. In **Timer overlay window**, select the overlay that shows your timers.
 2. Tick **End timer early if your target dies.** if you do not want the timer after the target dies.
 3. Click **Next**.
 

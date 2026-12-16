@@ -34,9 +34,9 @@ Copy the page of the **spell**, not an item or a scroll. The address has `spells
 1. In Nag, click the **Triggers** tab.
 2. Click the folder where the new trigger should go, for example one for your DoTs. Make sure it is highlighted. Clicking a selected folder again deselects it. If no folder is selected, Nag asks you to pick one.
 3. Click the three dots at the top right.
-4. Click **Auto Generation**, then under **EQ Spell Resources** click **DoT Timer**.
+4. Click **Timer from spell**. Then, under **EQ Spell Resources**, click **DoT Timer**.
 
-   ![The three-dot menu in the Triggers tab, open on Auto Generation, then EQ Spell Resources, with DoT Timer and Buff Timer]({{ '/assets/images/first-trigger/triggers-menu.png' | relative_url }})
+   ![The three-dot menu in the Triggers tab, open on Timer from spell, then EQ Spell Resources, with DoT Timer and Buff Timer]({{ '/assets/images/first-trigger/triggers-menu.png' | relative_url }})
 
 You will see a window called **Import DoT Timer (EQ Spell Resources)**.
 
@@ -51,7 +51,7 @@ You will see the **Tracking** step.
 
 ## 4. Pick your options
 
-1. Open **Overlay Window** and pick the overlay that shows your timers.
+1. In **Overlay window**, select the overlay that shows your timers.
 2. Tick **End timer early if your target dies.** to remove the timer when the target dies. This works with "was slain by" and the older "has been slain by".
 3. Tick **Only execute for rare and raid targets.** only if you want to skip ordinary mobs. Nag guesses "rare" from the name: a name that starts with a lowercase letter, or with "A" or "An", counts as ordinary. It can guess wrong.
 4. Click **Next**.

@@ -36,7 +36,7 @@ Timers and countdowns take their length from the **Timer duration** you set. If 
 | Property | Used by | Description |
 |---|---|---|
 | Tick damage phrase (hint: "Select the capture phrase for the dot's tick damage (not the initial damage).") | DoT | Restarts the clock, which already started at the cast, on the first tick. See [DoT Timer](#dot-timer). |
-| **Overlay Window** | All | The Timer overlay that shows the bar. |
+| **Overlay window** | All | The Timer overlay that shows the bar. |
 | **Timer name** (**Stopwatch name**) | Timer, Countdown, Beneficial, Stopwatch | The label on the bar. On a Timer, Countdown or Stopwatch, snippets are filled in, and a name that was never filled in falls back to the trigger's name. On a Beneficial Timer it is the spell's name (see [Beneficial Timer](#beneficial-timer)). DoT timers have no name box. |
 | **Timer duration** | Timer, Countdown, DoT, Beneficial | The length. On a DoT Timer the label also shows the number of ticks. The **Storage Formula** link on a Timer or Countdown takes the length from a stored variable or Persistent Dictionary instead. A Beneficial Timer shows the link but does not use it. |
 | **AA Extended Focus Only** | Beneficial | Item click effects only benefit from AA extended focus. |
@@ -74,7 +74,7 @@ Runs once when the time left drops to the **Notify duration** you set. It is ava
 | **Notify when ending** | Turns the tab on. A duration box appears. The rest of the tab stays hidden until you set a duration above zero. |
 | **Show Timer** | Only if the timer is hidden: shows the bar when the ending time arrives. |
 | **Change timer color** | Changes the bar color at the ending time. |
-| **Display Text** | Shows text, with an **Overlay Window** and a duration. Snippets are filled in. |
+| **Show text** | Shows text, with an **Overlay window** and a duration. Snippets are filled in. |
 | **Speak phrase** | Speaks the phrase. **Interrupt speech** stops anything Nag is already saying. |
 | **Send text to clipboard** | Copies the text. |
 | **Play an audio clip** | Plays a saved clip. **Select new audio file.** adds one. |
@@ -89,13 +89,13 @@ Runs when the time reaches zero.
 | **Remain after ended** (**Notify when ended** on a DoT Timer) | Keeps the bar on screen for the duration you set after it reaches zero. It is the same setting under two labels. |
 | **Change timer color** | Changes the bar color while it remains. |
 | **Enable ended notifications.** (**Execute actions when timer ends.** on a DoT Timer) | Turns on the options below. |
-| **Display Text**, **Speak phrase**, **Send text to clipboard**, **Play an audio clip** | The same options as **Timer Ending**. |
+| **Show text**, **Speak phrase**, **Send text to clipboard**, **Play an audio clip** | The same options as **Timer Ending**. |
 | **Execute actions when ended.** | Timer, Countdown, Beneficial and Stopwatch only. |
 
 Right-click the **Timer Ended** tab to **Copy Timer Ended Properties** and **Paste Timer Ended Properties** between actions.
 
 {: .note }
-While **Repeat timer** is on, the timer never really ends, so the **Display Text**, **Speak phrase**, clipboard and audio options on this tab do not run. **Execute actions when ended.** still runs each time around.
+When **Repeat timer** is on, the timer does not end. Thus the **Show text**, **Speak phrase**, clipboard and audio options on this tab do not run. **Execute actions when ended.** still runs each time that the timer repeats.
 
 ### Running other actions from a timer
 
@@ -119,7 +119,7 @@ End Early phrases are different from capture phrases in four ways:
 
 - They can use `${name}` to reuse a named group from the phrase that started the bar, and `{S1}` or `{N1}` to reuse a captured value. They cannot capture new values. Use `(.+?)` instead.
 - The reused value is inserted as plain text. In a **RegEx** phrase it is not escaped, so a mob name with brackets or dots can change what the phrase means. In a plain-text phrase it is escaped.
-- Each phrase has its own **RegEx** checkbox and an **i** button in the **Ops** column (tooltip "Ignore Case"). Mob names often start with a capital letter in one line and not in another ("A cave lurker was slain" and "You have slain a cave lurker"), so turn on **i**.
+- Each phrase has its own **RegEx** checkbox and an **i** button in the **Ignore case** column (tooltip "Ignore Case"). A mob name can start with a capital letter in one line and not in another. Examples are "A cave lurker was slain" and "You have slain a cave lurker". Thus, turn on **i**.
 - A plain-text phrase here is a "contains" check that is case sensitive unless **i** is on. Plain-text capture phrases are always case-insensitive.
 
 ## Exclude Targets
@@ -159,7 +159,7 @@ A Stopwatch counts up from zero. It has three tabs.
 | Tab | Description |
 |---|---|
 | **Stopwatch** | The same settings as a timer, except there is no duration, repeat or cast time. |
-| **Stopwatch Ended** | **Store stopwatch duration in variable.** saves the final time in **Variable Name**, in milliseconds. It is the unit a timer's **Storage Formula** expects, so another timer can take its length from the stopwatch. **Change stopwatch color**, **Enable ended notifications.** and **Execute actions when ended.** work as on a timer. |
+| **Stopwatch Ended** | **Store stopwatch duration in variable.** saves the final time in **Variable name**, in milliseconds. It is the unit that the **Storage Formula** of a timer uses. Thus another timer can get its length from the stopwatch. **Change stopwatch color**, **Enable ended notifications.** and **Execute actions when ended.** work as on a timer. |
 | **Stop Stopwatch** | Phrases that stop the stopwatch. "If any of the below phrases match a new log entry, the stopwatch will end and execute any specified ended actions." |
 
 ## Hide conditions

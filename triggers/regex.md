@@ -3,6 +3,8 @@ title: Regex for Nag
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 3
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Regex for Nag
@@ -55,7 +57,7 @@ The full stop at the end of most EverQuest lines is the classic one: `\.$`. Load
 | `\s` | A space or a tab | none |
 | `\w+` | One word: letters, digits and `_` | none |
 
-A snippet is a ready-made piece of regex. `{S1}` grabs text and gives it the name `S1`, so you can write `{S1}` in your Display Text, the text Nag shows on screen. Number them from 1 and use each number once per phrase. Step 6 explains names.
+A snippet is a ready-made piece of regex. `{S1}` captures text and gives it the name `S1`. You can then write `{S1}` in your Show text action, which is the text that Nag shows on the screen. Number the snippets from 1. Use each number only one time in a phrase. Step 6 explains names.
 
 ### Lazy versus greedy: `.+?` and `.+`
 
@@ -107,12 +109,14 @@ Names matter for variables. When a Clear Variable action runs from a phrase that
 
 ## Performance tips
 
-Since 0.2.30, Nag first looks for a short piece of fixed text from each phrase in the log line. If it isn't there, the trigger is skipped for that line; if it is, the full phrase runs as usual. This never makes a trigger miss: when Nag can't find fixed text it is sure about, the trigger simply runs on every line.
+Since 0.2.30, Nag does a fast check before it runs a phrase. Nag looks for a piece of fixed text from the phrase in the log line. If the text is not in the line, Nag does not run the trigger for that line. If the text is in the line, Nag runs the full phrase as usual. This check never causes a trigger to miss a line. If Nag cannot find fixed text that is safe to use, the trigger runs on every line.
 
-Nag uses the **longest stretch of fixed text** in the phrase and checks its **first 16 characters**, ignoring upper and lower case. Shortcodes such as `{S1}` and `{C}`, wildcards, `[ ]` and anything inside `( )` end a stretch. `^` and `$` are ignored. A plain-text phrase uses its own first 16 characters.
+Nag finds the **longest stretch of fixed text** in the phrase. It checks the **first 32 characters** of that stretch and ignores upper and lower case. Shortcodes such as `{S1}`, wildcards, `[ ]` and all text inside `( )` end a stretch. In a RegEx phrase, Nag first replaces `{C}` and `${Character}` with the name of your character. Thus the name counts as fixed text. Nag ignores `$`. A plain-text phrase uses its own first 32 characters. In a plain-text phrase, Nag searches for `{C}` as ordinary text.
 
-- Give every phrase at least 3 characters of fixed text outside `( )`. With top-level `|`, each side needs its own.
-- Make the distinctive part the longest stretch. `^{S1} begins casting Complete Heal` checks for ` begins casting `, which is on every cast line. Wrap the common words in `(?:...)` and Nag skips them: `^{S1} (?:begins casting) Complete Heal` checks for ` complete heal`. Both phrases match exactly the same lines.
+A phrase can start with `^` and then fixed text. Nag uses this start stretch if it has 8 or more characters. Nag also uses it if it is at least half as long as the longest stretch after it. Otherwise, Nag uses the longest stretch. When Nag uses the start stretch, it checks only the start of the message, after the timestamp. This is one fast check. The same rule applies to each side of a top-level `|`. For example, Nag checks `^Soandso is hit with a silk` only against the start of the line. For `^Your {S1} spell has worn off\.$`, the start stretch `Your ` is too short, so Nag checks for ` spell has worn off.`.
+
+- Give every phrase at least 3 characters of fixed text outside `( )`. A phrase such as `^{C} is hit`, or a phrase that is only `^{C}`, has enough, because your name is fixed text. With a top-level `|`, each side needs its own 3 characters.
+- Make the distinctive part the longest stretch. `^{S1} tells the group, '{S2} needs a heal'` checks for ` tells the group, '`. This text is in every group message. Put the common words in `(?:...)`, and Nag does not use them for the check. `^{S1} (?:tells the group), '{S2} needs a heal'` checks for ` needs a heal'`. The two phrases match the same lines.
 - Alternatives inside `( )` are not used for the check. When merging near-identical triggers with `(?:a|b)`, keep the shared fixed text outside the group, as in `^Your (?:Shield of Dreams|Shield of Fate) spell has worn off\.$`.
 - These phrases run on every line: a side of `|` with fewer than 3 fixed characters, a plain phrase with `${Variable}` or `{L}`, and escapes such as `\x`, `\u` or `\1`. A **Sequential** trigger is checked with its first phrase.
 
@@ -135,7 +139,7 @@ When a phrase does run, the usual regex advice still applies:
 | Fires on chat spam | No `^` anchor | Anchor the phrase at the start |
 | `{S2}` shows one letter | A lazy capture at the very end of the phrase | End with the fixed text that follows it, then `$` |
 | Stopped working in October 2026 | An emote now starts with `~ ` | Add `(?:~ )?` after the `^` |
-| "You" does not match "you" | Regex is case-sensitive | Turn on **Ignore Case** with the **i** button in the **Ops** column |
+| "You" does not match "you" | Regex is case-sensitive | Turn on **Ignore Case** with the **i** button in the **Ignore case** column |
 | Starts with `^[` and never fires | Nag removes the `[timestamp]` before matching | Start the phrase at the text after the timestamp |
 | `{N1}` ignores a number such as `1,234` or `12.5` | `{N1}` only matches whole digits | Use a regex of your own, such as `[0-9,.]+` |
 

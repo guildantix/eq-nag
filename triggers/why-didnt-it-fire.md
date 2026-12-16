@@ -3,6 +3,8 @@ title: "Why didn't my trigger fire?"
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 24
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Why didn't my trigger fire?
@@ -41,7 +43,7 @@ Each phrase has a **RegEx** check box. It changes how the phrase is read.
 | | RegEx off | RegEx on |
 |---|---|---|
 | Match | The log line only has to contain the text. | The pattern is checked with JavaScript regular expression rules. |
-| Capital letters | Ignored. | Matter, unless the **i** button (Ignore Case) in the **Ops** column is on. |
+| Capital letters | Ignored. | Matter, unless the **i** button in the **Ignore case** column is on. |
 | `{S1}`, `{N1}`, `{TS}` | Not filled in. They are just text. | Turned into captures. |
 | `.`, `(`, `?`, `^`, `$` | Plain characters. | Special characters. Put `\` before a literal one, such as `\.`. |
 
@@ -75,7 +77,7 @@ Make the prefix optional so the phrase works on live and emulator servers:
 
 ## Did you turn on Ignore case?
 
-Regular-expression phrases are case sensitive. If a name sometimes starts with a capital letter, as in "A cave lurker" and "a cave lurker", click the **i** button in the **Ops** column so it is highlighted.
+Regular-expression phrases are case sensitive. A name can start with a capital letter in one line and not in another, as in "A cave lurker" and "a cave lurker". Then click the **i** button in the **Ignore case** column. The button is highlighted when it is on.
 
 ## Is Cooldown blocking it?
 
@@ -94,10 +96,10 @@ On the **Actions** tab, each action has a **Trigger on phrase** box. A phrase ca
 
 ## It fires, but I see or hear nothing
 
-- **Display Text and timers** need an overlay window. Check **Overlay Window** on the action, and that the overlay is visible. See [the Overlays guide]({{ '/guides/arrange-overlays' | relative_url }}).
+- **Show text** and timers need an overlay window. Set an **Overlay window** on the action. Then check that the overlay is visible. See [the Overlays guide]({{ '/guides/arrange-overlays' | relative_url }}).
 - **Screen Glow** can be switched off. Open **Settings**, choose **Sharing**, turn on **Advanced**, and look under **Shared and installed trigger permissions**. **Disable screen glow** stops glow on triggers made by another author. **Disable all screen glow actions** stops it on every trigger.
 - **Speak** needs a voice chosen in **Settings**.
-- **Play Audio** needs a clip chosen, and volume above zero in **Settings**.
+- **Play sound** needs a selected sound file and a volume above zero in **Settings**.
 - A **Timer** or **Countdown** with a duration of zero is not shown.
 
 ## Test it with Simulate Log

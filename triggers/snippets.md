@@ -3,11 +3,13 @@ title: Snippets and variables
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 5
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Snippets and variables
 
-Snippets are short codes in curly braces, such as `{S1}` and `{TS}`. In a **capture phrase** they grab part of the log line. In **text** (Display Text, timer names, Speak and so on) they are replaced with what was grabbed.
+Snippets are short codes in curly braces, such as `{S1}` and `{TS}`. In a **capture phrase**, they capture part of the log line. In **text** (Show text, timer names, Speak and other text), Nag replaces them with the captured text.
 
 This page has one entry for each snippet. Try any of them in the tester on [Regex for Nag]({{ '/triggers/regex' | relative_url }}).
 
@@ -25,9 +27,18 @@ This page has one entry for each snippet. Try any of them in the tester on [Rege
 
 ## Which text fields accept snippets
 
-Snippets in text work in **Display Text**, in the name of a **Timer**, **Countdown** or **Stopwatch**, in **Speak**, in **Clipboard**, and in the Ending and Ended text, speak and clipboard fields of a timer. The names of DoT Timers and Beneficial Timers are built by Nag from the trigger name or spell name and the target, so they take no snippets. End Early phrases also accept snippets, with a difference: Nag fills in the values from the match that started the timer and then builds the phrase from the result. A plain-text phrase is searched as text. A phrase with **RegEx** ticked stays a regex, with the values inserted as typed. Codes such as `{S1}` are replaced by the captured text, not expanded into capture groups.
+You can use snippets in these text fields:
 
-Snippets in phrases only work when **RegEx** is ticked. A plain-text phrase is searched for exactly as typed.
+- **Show text**
+- the name of a **Timer**, **Countdown** or **Stopwatch**
+- **Speak** and **Clipboard**
+- the Ending and Ended text, speak and clipboard fields of a timer
+
+Nag makes the names of DoT Timers and Beneficial Timers from the trigger name or spell name and the target. Thus these names take no snippets.
+
+End Early phrases also accept snippets, but they work differently. Nag fills in the values from the match that started the timer. Then it makes the phrase from the result. Nag searches for a plain-text phrase as text. A phrase with **RegEx** ticked stays a regex, and Nag inserts the values as they are. Nag replaces codes such as `{S1}` with the captured text. It does not change them into capture groups.
+
+In a phrase, most snippets work only when **RegEx** is ticked. The exception is `${Variable}` for a stored variable, which also works in a plain-text phrase. See [${Variable}](#snip-var). Nag searches for the rest of a plain-text phrase exactly as typed.
 
 ## {C}: your character {#snip-c}
 
@@ -127,14 +138,14 @@ Shown      Floor in 2m 30s
 ```
 
 {: .nag-doesnot }
-**Does not** start a timer from ordinary words such as "soon". Only the first `{TS}` in a phrase is expanded. In a **Display Text** action `{TS}` is the action's own **Duration** setting, not the captured time, because Display Text is not a timer.
+**Does not** start a timer from ordinary words such as "soon". Nag expands only the first `{TS}` in a phrase. In a **Show text** action, `{TS}` is the **Duration** setting of the action, not the captured time. This is because Show text is not a timer.
 
 ## {L}: the matched log text {#snip-l}
 
 {% include chip.html k="out" g="&para;" t="{L}" %} Output only.
 
 - **What it is:** The text the phrase matched. For a plain-text phrase, or a regex that starts with `^` and ends with `$`, that is the whole line.
-- **Where you can use it:** Display Text, Speak, Clipboard and the other text fields. Never in a phrase.
+- **Where you can use it:** Show text, Speak, Clipboard and the other text fields. Never in a phrase.
 
 ```
 Log line   Fizzlethorp tells you, 'need a port'
@@ -179,7 +190,7 @@ Shown   Deaths tonight: 3
 
 A variable is a list of values kept by a **Store Variable** action. See [Conditions and variables]({{ '/triggers/conditions' | relative_url }}).
 
-**In a regex phrase.** Nag replaces `${Variable}` with a capture that takes any text, then checks whether the text it captured is one of the variable's stored values. If it is, the phrase matches and the value is also available as a named group called `Variable`.
+**In a regex phrase.** `${Variable}` matches one of the stored values of the variable. The value is also available as a named group called `Variable`. It works anywhere in the phrase: at the start without `^`, at the end, or directly next to another variable. When more than one stored value fits, Nag uses the longest value. Thus Nag uses "Mob King" and not "Mob". A quantifier (a count such as `{2}`) directly after it applies to the whole value. Thus `${Variable}{2}` means the value two times. Do not put `${Variable}` inside a character class such as `[${Variable}]`. A class matches single characters, so the result is not correct.
 
 ```
 Log line   Your Boil Blood spell is interrupted.
@@ -188,14 +199,22 @@ Stored     SpellBeingCast = Boil Blood
 Result     Fires. ${SpellBeingCast} is now a named group holding "Boil Blood".
 ```
 
-**In text.** Nag looks, in this order, for a stored variable with that name, then (everywhere except Display Text) a value that passed one of the trigger's variable conditions, then a named group of the phrase. The first one found wins. If several values are stored, they are joined with commas and no space.
+**More than one variable.** A phrase can have more than one `${Variable}` code. Nag expands each code. You can use the same variable two times. In a regex phrase, the two uses must match the same text. For example, `^${Target} hits ${Target}\.$` matches "Soandso hits Soandso." It does not match "Soandso hits Someone." A plain-text phrase can also have more than one variable. Nag tries each stored value of each variable. The phrase matches if the line contains one of the resulting texts.
+
+**In text.** Nag looks for these items, in this order, and uses the first one that it finds:
+
+- a stored variable with that name
+- a value that passed one of the variable conditions of the trigger (not in Show text)
+- a named group of the phrase
+
+If the variable has more than one stored value, Nag joins the values with commas and no space.
 
 Variables Nag keeps for you: `${Character}` is your character name, `${CurrentZone}` comes from the Capture Zone trigger and `${SpellBeingCast}` comes from the Capture spell casting trigger. Those two triggers ship with Nag.
 
-`${deltaTime}` is a special value for text, such as Display Text, in **Sequential** triggers: the milliseconds since the previous phrase in the sequence matched. It is 0 on the first phrase. It is text-only. Inside a regex phrase Nag treats it as a stored variable named `deltaTime`, which never has a value, so the phrase never matches.
+`${deltaTime}` is a special value for text in **Sequential** triggers, for example in Show text. It is the number of milliseconds since the previous phrase in the sequence matched. It is 0 on the first phrase. Use it only in text. In a regex phrase, Nag reads it as a stored variable named `deltaTime`. This variable never has a value, so the phrase never matches.
 
 {: .nag-doesnot }
-**Does not** work for more than one variable in a phrase. Nag only expands the first `${...}` it finds, and the second stays as plain text and never matches. Using the same `${Variable}` twice in one phrase is an error (duplicate group), and the trigger never fires. The match is exact and case-sensitive, even with **Ignore Case** on, and a variable with no stored value can never match. If a stored variable and a named group share a name, text shows the stored variable. Use a regex phrase when you need a stored variable in a phrase. Plain-text phrases do not handle stored values reliably.
+**Does not** ignore case in a regex phrase. The stored value must match exactly, even when **Ignore Case** is on. A plain-text phrase always ignores case. A variable with no stored value never matches, in both kinds of phrase. In a plain-text phrase, Nag tries a maximum of 1000 combinations of values. If a phrase needs more, the Console shows a message.
 
 ## {1}, #{1} and ${1}: numbered groups {#snip-index}
 
@@ -219,7 +238,7 @@ Shown      a cave lurker died to Soandso
 `?{Name}`
 
 - **What it is:** In a later phrase of a **Sequential** trigger, matches the same text that a named group called `Name` captured in an earlier phrase.
-- **Where you can use it:** regex phrases of a Sequential trigger.
+- **Where you can use it:** regex phrases of a Sequential trigger, anywhere in the phrase. A phrase can hold several different `?{Name}` codes, or the same one twice.
 
 {: .nag-doesnot }
-**Does not** work in an **Any match** trigger. Nag only expands it in Sequential triggers.
+**Does not** work in an **Any match** trigger. Nag only expands it in Sequential triggers. It also never matches in the first phrase, because no text is captured yet.

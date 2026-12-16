@@ -18,12 +18,12 @@ Nag can copy your GINA triggers, so you do not start from zero. This page shows 
 
 1. Click the **Triggers** tab.
 2. Click the three dots at the top right, then **Import from GINA**. You can also use **Settings**, then **Import from GINA**, then **Import**.
-3. A window called **GINA Import** opens. If you see **Could not load GINA data.** or **Could not find the GINA data directory**, Nag cannot find GINA on this PC.
+3. A window called **GINA Import** opens. If you see **Could not load GINA data.**, Nag cannot find GINA on this PC. If you see **Could not read the GINA configuration.**, Nag cannot read the GINAConfig.xml file. Check that GINA is installed and that this file is not damaged.
 4. In **GINA Components** on the left, tick the folders and triggers you want. To bring over a spoken-word fix, click it under **Phonetic Transforms** and click **Import**.
 5. Click **Generate Models**.
-6. If some triggers listen for the same words, **Duplicate Triggers** appears. Use **Merge** to combine two triggers or **Ignore** to leave them as they are. Then click **Continue**.
-7. **Map Gina Folders** shows your GINA folders. New folders show in green. Click a name to use one of your Nag folders instead. Then click **Continue**.
-8. **Restrict by Zone** is optional. Type a zone name to make a trigger work only there. Use a bar to type more than one, like `Zone One|Zone Two`.
+6. If some triggers listen for the same words, **Duplicate triggers** appears. Use **Merge** to combine two triggers or **Ignore** to leave them as they are. Then click **Continue**.
+7. **Map GINA folders** shows your GINA folders. New folders show in green. Click a name to use one of your Nag folders instead. Then click **Continue**.
+8. **Restrict by zone** is optional. Type a zone name to make a trigger work only there. Use a bar to type more than one, like `Zone One|Zone Two`.
 9. Click **Import Triggers**, then **Yes**.
 
 Nag picks the overlays for you from your default overlays. An overlay is the on-screen box where text and timers show up.
@@ -40,10 +40,10 @@ Items that are already imported are hidden from the list. Click the round check 
 | Trigger | Trigger |
 | Search text | **Capture Phrase** |
 | Use Regular Expressions | **RegEx** box on the phrase |
-| Display text | **Display Text** action, shown for 6 seconds |
+| Display text | **Show text** action, shown for 6 seconds |
 | Copy to clipboard | **Clipboard** action |
 | Text to voice | **Speak** action |
-| Play media file | **Play Audio** action. Nag copies the sound file in. |
+| Play media file | **Play sound** action. Nag copies the sound file in. |
 | Timer | **Countdown** action |
 | Repeating timer | **Countdown** action that repeats |
 | Stopwatch | **Stopwatch** action |
