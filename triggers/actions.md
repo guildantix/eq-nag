@@ -3,6 +3,8 @@ title: Actions reference
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 20
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Actions reference
@@ -11,13 +13,13 @@ Actions are what a trigger does when one of its capture phrases matches. Open th
 
 Every action except **List** has a **Trigger on phrase** box. Tick one or more of the trigger's capture phrases there. An action with no phrase ticked never fires on its own, but a timer can still run it from its **Timer Ending** or **Timer Ended** tab (see [Timers in depth]({{ '/triggers/timers' | relative_url }})).
 
-Actions run from top to bottom in the order shown, so use the up and down arrows on an action card when order matters. For example, put a **Counter** above the **Display Text** that shows its value.
+Actions run from top to bottom in the order that you see. When the order is important, use the up and down arrows on an action card to change it. For example, put a **Counter** above the **Show text** action that shows its value.
 
 ## All action types
 
 | Action | The app's description | Details |
 |---|---|---|
-| Display Text | Display text on an overlay. | [Display Text](#display-text) |
+| Show text | Show text on an overlay. | [Show text](#show-text) |
 | Speak | Speak a phrase. | [Speak](#speak) |
 | Countdown | Start a countdown. | [Timer and Countdown](#timer-and-countdown) |
 | Timer | Start a timer. | [Timer and Countdown](#timer-and-countdown) |
@@ -27,7 +29,7 @@ Actions run from top to bottom in the order shown, so use the up and down arrows
 | Clipboard | Put text into the clipboard. | [Clipboard](#clipboard) |
 | Store Variable | Store a value in a variable. | [Store Variable](#store-variable) |
 | Clear Variable | Empties the value in a variable. | [Clear Variable](#clear-variable) |
-| Play Audio | Play an audio file. | [Play Audio](#play-audio) |
+| Play sound | Play an audio file. | [Play sound](#play-sound) |
 | Stopwatch | Starts a stopwatch. | [Stopwatch](#stopwatch) |
 | List | Start and manage a list. | [List](#list) |
 | Screen Glow | Renders a glow around the main display. | [Screen Glow](#screen-glow) |
@@ -38,14 +40,16 @@ Actions run from top to bottom in the order shown, so use the up and down arrows
 {: .note }
 Text boxes in actions accept snippets such as `{S1}`, `${Name}` and `+{Counter}`. See the [Triggers & Regex]({{ '/triggers/' | relative_url }}) section for the snippet reference. A snippet only fills in if the phrase that fired the action captured it.
 
-## Display Text
+<span id="display-text"></span>
 
-Shows text on an **Alert** overlay. The **Overlay Window** list only offers Alert overlays.
+## Show text
+
+Shows text on a text overlay. The **Overlay window** list shows only text overlays.
 
 | Property | Description |
 |---|---|
-| **Display Text** | The text to show. Snippets are filled in. |
-| **Overlay Window** | The Alert overlay to draw on. |
+| **Show text** | The text to show. Snippets are filled in. |
+| **Overlay window** | The text overlay that shows the text. |
 | Duration (**Hrs**, **Mins**, **Sec**) | How long the text stays on screen. |
 | **Custom color** | Shows the text in a color you pick. Off means the overlay's own color is used. |
 | **Custom size** | Turns on a **Size** slider (1 to 64) and a **Spacing** slider (10 to 300, in steps of 5). |
@@ -54,7 +58,18 @@ Shows text on an **Alert** overlay. The **Overlay Window** list only offers Aler
 | **Custom font** | Picks a font from the list (Roboto, Red Rose, Oswald, Roboto Mono, Open Sans Condensed, Ranchers, Press Start 2P) and a weight slider. |
 | **Show against color** | Only changes the preview box in the editor. |
 
-The preview box at the bottom of the tab shows how the custom options look. Right-click inside the action to **Copy Properties** and **Paste Properties** between Display Text actions.
+The preview box at the bottom of the tab shows how the custom options look. To copy the settings from one Show text action to a different one, right-click inside the action. Then click **Copy Properties** or **Paste Properties**.
+
+### Formatting in text {#text-formatting}
+
+Text from a trigger can have simple formatting (HTML, the code that web pages use for layout). Nag keeps these items:
+
+- bold, italic, colors, sizes and fonts
+- line breaks, lists and tables
+- images that are part of the text itself
+- some style settings, for example text color, background color, text shadow, borders, padding and text alignment. Nag sets a maximum size for each of these settings.
+
+Nag removes links, SVG (vector drawings), style classes and positioning. It also removes all items that load a file or a web address. Thus a link shows as plain text. The same rules apply to timer text, overlay names and log text. Overlays never load images, sounds or fonts from the internet. At this time, Nag does not show SVG.
 
 ## Speak
 
@@ -63,8 +78,8 @@ Speaks a phrase with the text-to-speech voice you chose in **Settings**.
 | Property | Description |
 |---|---|
 | **Text to speak** | The phrase. Snippets are filled in. The play button next to the box speaks it so you can listen. |
-| **Volume** | A slider from 1 to 100. It is scaled by **Master Volume** and **Text to Speech Volume** in Settings. |
-| **Rate** | **Normal**, **Fast** or **Very Fast**. These are 1.00, 1.75 and 2.25 times the **Base Speaking Rate** in Settings. |
+| **Volume** | A slider from 1 to 100. Nag scales it by **Main volume** and **Text to speech volume** in Settings. |
+| **Rate** | **Normal**, **Fast** or **Very Fast**. These are 1.00, 1.75 and 2.25 times the **Base speaking rate** in Settings. |
 | **Interrupt speech** | If Nag is already speaking, stop that speech and say this phrase now. |
 | **Speak Next** | If Nag is already speaking, let it finish, then say this phrase before anything else that is waiting. |
 
@@ -73,7 +88,9 @@ If both **Interrupt speech** and **Speak Next** are ticked, **Interrupt speech**
 {: .note }
 Speak does nothing if no voice is selected in **Settings**. Nag shows the problem in the Console instead of speaking.
 
-## Play Audio
+<span id="play-audio"></span>
+
+## Play sound
 
 Plays one sound file.
 
@@ -81,7 +98,7 @@ Plays one sound file.
 |---|---|
 | **Saved audio clips** | The sounds Nag already knows. The play button next to the list previews the selected clip. |
 | **Select new audio file.** | Adds a file to the list. Nag accepts .mp3, .ogg, .m4a, .opus, .webm and .aac. |
-| **Volume** | A slider from 1 to 100. It is scaled by **Master Volume** and **Audio Volume** in Settings. |
+| **Volume** | A slider from 1 to 100. Nag scales it by **Main volume** and **Audio volume** in Settings. |
 
 ## Screen Glow
 
@@ -156,19 +173,19 @@ Saves a value so other triggers can use it in conditions, in capture phrases and
 | Property | Description |
 |---|---|
 | **Storage Type** | **Local Variable** or **Persistent Dictionary**. |
-| **Variable Name** | The name other triggers use. In text and phrases, write `${VariableName}`. |
+| **Variable name** | The name other triggers use. In text and phrases, write `${VariableName}`. |
 | **Check if value is used?** | Only saves the value if an active trigger's condition asks for it. |
 | **Loop-back for value?** | When Nag starts reading a log, it looks backward through the log for the latest matching line, so the variable has a value right away. |
 
 The value saved is the first capture group of the phrase that fired the action. If the phrase has no capture group, the whole matched text is saved. A variable can hold several values at once.
 
-A **Persistent Dictionary** keeps its values after Nag closes. It uses **Variable Name** as the dictionary key, such as `CastTimes[{S1}]`, and **Value** as the text to store. The name must have the `Name[key]` form, with the square brackets. Without them Nag raises an error. Timers can read a stored value through the **Storage Formula** link next to **Timer duration**.
+A **Persistent Dictionary** keeps its values after Nag closes. It uses **Variable name** as the dictionary key, such as `CastTimes[{S1}]`, and **Value** as the text to store. The name must have the `Name[key]` form, with the square brackets. Without the brackets, Nag gives an error. Timers can read a stored value through the **Storage Formula** link next to **Timer duration**.
 
 For how conditions read variables, see [Triggers & Regex]({{ '/triggers/' | relative_url }}).
 
 ## Clear Variable
 
-Removes values from a stored variable. Pick the name in **Variable Name**.
+Removes values from a stored variable. Select the name in **Variable name**.
 
 Nag decides what to remove in this order:
 
@@ -182,13 +199,13 @@ Tracks a list of names, usually for raid mechanics where Nag calls out whose tur
 
 | Tab | What it holds |
 |---|---|
-| **List** | **List Name**. The capture phrase that starts the list. The variable that holds the names, as a comma-separated list. How the list moves on: **Auto Enumerate List** (on a timer) or **Manual Enumerate List** (on a phrase), and the phrases that clear the list or begin and end enumeration. |
+| **List** | **List name**. The capture phrase that starts the list. The variable that holds the names, as a comma-separated list. How the list moves to the next name: **Auto Enumerate List** (on a timer) or **Manual Enumerate List** (on a phrase). The phrases that clear the list, and the phrases that begin and end enumeration. |
 | **Enrollment** | **Enable Enrollment** notifies players running Nag when their own name is in the list. Options for **Show Timer**, skip, activate, deactivate, remove and add phrases, and **Enable Action Tracking**. |
 | **Display** | **Show List** places a sample list on your monitor so you can position it. **Use backdrop**, **Custom font** and **Custom size** style it. |
 | **Timers** | **Enable Top Timer** and **Enable Bottom Timer**. Each one gets its own tab with a duration, the phrases that start it, **Hide Timer** and **Reset on Deactivated**. |
-| **Boxing** | **Character Name**. When you fill this in, Nag tracks that character in the list instead of you. |
+| **Boxing** | **Character name**. When you fill this in, Nag tracks that character in the list instead of you. |
 
-Phrases that act on one name in the list (activate, deactivate, and the Top and Bottom Timer phrases) must contain `{LN}`, and they must be regular expressions. Plain-text phrases cannot use list snippets. The editor warns you when an activate or deactivate phrase has no `{LN}`.
+Some phrases act on one name in the list: activate, deactivate, and the Top and Bottom Timer phrases. These phrases must contain `{LN}`, and they must be regular expressions. Plain-text phrases cannot use list snippets. The editor warns you when an activate or deactivate phrase has no `{LN}`.
 
 ## Clear All
 

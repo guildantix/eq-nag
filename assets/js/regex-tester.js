@@ -11,6 +11,19 @@
   var SLOT_COUNT = 4;
   var TIMESTAMP_RX = /^\[(.*?)\]\s*/i;
 
+  /**
+   * Whether this browser can switch Ignore case off inside a group, as Nag does for stored values.
+   * Chrome 125, Firefox 132 and Safari 18 can; older browsers fall back to a check after the match.
+   */
+  var CAN_SWITCH_CASE_OFF = ( function () {
+    try {
+      new RegExp( '(?-i:a)', 'i' );
+      return true;
+    } catch ( error ) {
+      return false;
+    }
+  } )();
+
   var PRESETS = [
     { id: 'tell', name: 'Tell', log: "Fizzlethorp tells you, 'Can I get a port to the Nexus?'", phrase: "^{S1} tells you, '{S2}'$", text: 'Tell from {S1}: {S2}' },
     { id: 'damage', name: 'Damage {N}', log: 'You crush a training dummy for 1234 points of damage.', phrase: '^You (?:crush|slash|pierce) {S1} for {N1>=1000} points of damage\\.$', text: 'Big hit: {N1} on {S1}' },
@@ -133,15 +146,17 @@
    * Port of Nag's phrase expansion. It follows the order in
    * src/electron/threads/log-watcher.js (generateTriggerFns, regex branch):
    * string.js parseNConditionalCodesToRegex, then parseShortCodesToRegex, then
-   * parseStoredVariablesToRegexConditional. List codes ({L1}) and sequential
-   * groups (?{name}) are not handled here.
+   * parseStoredVariablesToRegexConditional and insertStoredVariableValues. List codes
+   * ({L1}) and sequential groups (?{name}) are not handled here.
    *
    * @param {string} phrase The phrase as typed in Nag.
    * @param {string} characterName The current character's name.
-   * @param {function} makeId Returns the random id Nag puts in generated group names.
+   * @param {function} makeId Returns the random id Nag puts in generated group names. It gets
+   *   the position of the variable, so that every variable gets its own group name.
+   * @param {object} storedVariables The stored values of each variable name.
    * @returns {{source: string, nChecks: object[], varChecks: object[]}}
    */
-  function expandPhrase( phrase, characterName, makeId ) {
+  function expandPhrase( phrase, characterName, makeId, storedVariables ) {
     var value = phrase;
     var nChecks = [];
     var varChecks = [];
@@ -285,34 +300,81 @@
       value = value.replace( /{N([0-9]*?)}/gi, '(?<N$1>[0-9]+)' );
     }
 
-    // parseStoredVariablesToRegexConditional: only the first ${name} is handled.
-    var result = /\${(.[^}]*)}/g.exec( value );
+    // parseStoredVariablesToRegexConditional and insertStoredVariableValues. Nag first writes a lazy
+    // group for each variable and then puts the stored values in it; the result is the same as doing
+    // both at once. A variable used again becomes a backreference, so it must match the same text.
+    // Example: ^${Target} hits ${Target}\.$ with Target = Soandso|Someone becomes
+    // ^(?<nag_x>(?-i:Soandso|Someone)) hits \k<nag_x>\.$
+    var checksByKey = Object.create( null );
 
-    if ( result && result.length > 1 ) {
-      for ( var i = 1; i < result.length; i++ ) {
-        var check = { key: result[ i ], name: 'nag_' + makeId() };
-        value = value.replace( RegExp( '\\${' + result[ i ] + '}', 'g' ), '(?<' + check.name + '>.+?)' );
-        varChecks.push( check );
+    value = value.replace( /\${(.[^}]*)}/g, function ( fullMatch, variableName ) {
+      if ( checksByKey[ variableName ] ) {
+        return '\\k<' + checksByKey[ variableName ].name + '>';
       }
-    }
+
+      var check = { key: variableName, name: 'nag_' + makeId( varChecks.length ) };
+      var candidates = getStoredCandidates( storedVariables, variableName );
+      // Longest first, so a value that starts with another stored value is still found whole.
+      // (?-i: ) keeps the values exact under Ignore case. With no value, the group can never match.
+      var alternation = candidates.length > 0
+        ? ( CAN_SWITCH_CASE_OFF ? '(?-i:' : '(?:' ) + candidates.map( escapeRegex ).join( '|' ) + ')'
+        : '(?!)';
+
+      check.hasValues = candidates.length > 0;
+      checksByKey[ variableName ] = check;
+      varChecks.push( check );
+
+      return '(?<' + check.name + '>' + alternation + ')';
+    } );
 
     return { source: value, nChecks: nChecks, varChecks: varChecks };
   }
 
   /**
-   * Fills captured values and stored values into text such as Display Text,
+   * Lists the texts a stored variable can match, as Nag does: no empty or repeated values, longest first.
+   *
+   * @param {object} storedVariables The stored values of each variable name.
+   * @param {string} variableName The name of the variable.
+   * @returns {string[]} The values, empty when there are none.
+   */
+  function getStoredCandidates( storedVariables, variableName ) {
+    var stored = Object.prototype.hasOwnProperty.call( storedVariables, variableName ) ? storedVariables[ variableName ] : null;
+    var candidates = [];
+
+    if ( Array.isArray( stored ) ) {
+      stored.forEach( function ( storedValue ) {
+        if ( typeof storedValue === 'string' && storedValue.length > 0 && candidates.indexOf( storedValue ) === -1 ) {
+          candidates.push( storedValue );
+        }
+      } );
+    }
+
+    return candidates.sort( function ( first, second ) { return second.length - first.length; } );
+  }
+
+  /**
+   * Escapes a text so a regular expression matches it literally.
+   *
+   * @param {string} value The text to escape.
+   */
+  function escapeRegex( value ) {
+    return value.replace( /[-\/\\^$*+?.()|[\]{}]/g, '\\$&' );
+  }
+
+  /**
+   * Fills captured values and stored values into text such as Show text,
    * timer names and Speak phrases.
    *
    * Port of the render order in src/electron/threads/log-watcher.js
-   * (displayTextComponent for Display Text, displayTimerCountdownComponent and
+   * (displayTextComponent for Show text, displayTimerCountdownComponent and
    * speakPhrase for the rest): string.js parseShortCodeValuesToLiteral,
    * parseStoredVariablesToLiteral, parseMatchesToLiteral and
-   * parseCountersToLiteral. Display Text applies counters before matches.
+   * parseCountersToLiteral. Show text applies counters before matches.
    *
    * @param {string} text The text as typed in Nag.
    * @param {object} ctx characterName, duration (seconds), match (RegExp result),
    *   storedVariables, counters and deltaTime.
-   * @param {boolean} displayText True when rendering a Display Text action.
+   * @param {boolean} displayText True when rendering a Show text action.
    */
   function renderText( text, ctx, displayText ) {
     var value = text;
@@ -429,13 +491,14 @@
   /**
    * Runs a phrase against a log line the way Nag does.
    *
-   * @returns {{expansion: object, regex: RegExp, match: RegExpExecArray, error: string, failed: string}}
+   * @returns {{expansion: object, regex: RegExp, match: RegExpExecArray, error: string, failed: string,
+   *   notes: string[]}}
    */
   function runMatch( line, phrase, options ) {
-    var out = { expansion: null, regex: null, match: null, error: '', failed: '' };
+    var out = { expansion: null, regex: null, match: null, error: '', failed: '', notes: [] };
     var expansion;
     try {
-      expansion = expandPhrase( phrase, options.characterName, options.makeId );
+      expansion = expandPhrase( phrase, options.characterName, options.makeId, options.storedVariables );
     } catch ( expandError ) {
       out.expansion = { source: phrase, nChecks: [], varChecks: [] };
       out.error = cleanError( expandError );
@@ -455,6 +518,15 @@
       }
     }
 
+    expansion.varChecks.forEach( function ( check ) {
+      if ( !check.hasValues ) {
+        out.notes.push( '${' + check.key + '} has no stored value, so this phrase can never match.' );
+      }
+    } );
+    if ( options.ignoreCase && !CAN_SWITCH_CASE_OFF && expansion.varChecks.length > 0 ) {
+      out.notes.push( 'This browser cannot keep stored values case-exact under Ignore case, so a value in another case may match here and not in Nag.' );
+    }
+
     var match = out.regex.exec( line );
 
     if ( match && match.groups ) {
@@ -462,6 +534,11 @@
         var check = expansion.varChecks[ v ];
         var found = false;
         var values = options.storedVariables[ check.key ];
+
+        // A group in an alternation branch the match did not take has nothing to check.
+        if ( match.groups[ check.name ] === undefined ) {
+          continue;
+        }
 
         if ( match.groups[ check.name ] && values && values.length > 0 ) {
           for ( var i = 0; i < values.length; i++ ) {
@@ -474,9 +551,7 @@
         }
 
         if ( !found ) {
-          out.failed = values && values.length > 0
-            ? '${' + check.key + '} did not equal a stored value'
-            : '${' + check.key + '} has no stored value';
+          out.failed = '${' + check.key + '} did not equal a stored value';
           return out;
         }
       }
@@ -599,7 +674,7 @@
     var depth = [];
     var cap = 0;
     var i = 0;
-    var firstVar = null;
+    var seenVariables = Object.create( null );
     var ginaPresent = /{N([0-9]*?)(>|>=|<|<=|=|!=)([0-9]*?)}/i.test( phrase );
     var tsSeen = false;
     var m;
@@ -648,14 +723,13 @@
         continue;
       }
       if ( ( m = /^\${(.[^}]*)}/.exec( rest ) ) ) {
-        if ( firstVar === null ) {
-          firstVar = m[ 1 ];
-        }
-        if ( m[ 1 ] === firstVar ) {
+        // A variable used again is a backreference, not a new capture group.
+        if ( seenVariables[ m[ 1 ] ] ) {
+          tokens.push( { k: 'var', s: m[ 0 ] } );
+        } else {
+          seenVariables[ m[ 1 ] ] = true;
           cap++;
           tokens.push( { k: 'var', s: m[ 0 ], cap: cap } );
-        } else {
-          tokens.push( { k: 'plain', s: m[ 0 ], why: 'Nag only expands the first ${Variable} in a phrase' } );
         }
         i += m[ 0 ].length;
         continue;
@@ -894,8 +968,9 @@
     return out;
   }
 
-  function placeholderId() {
-    return 'xxxxxxxxxxxxxxxx';
+  function placeholderId( variablePosition ) {
+    // Nag uses a random id; each variable needs its own group name, so later ones end in their position.
+    return variablePosition > 0 ? 'xxxxxxxxxxxxxx' + ( '0' + variablePosition ).slice( -2 ) : 'xxxxxxxxxxxxxxxx';
   }
 
   function init( rootEl ) {
@@ -962,7 +1037,8 @@
       }
 
       part( 'expanded' ).textContent = out.expansion.source;
-      part( 'stripped' ).textContent = raw === line ? '' : 'Nag removes the [timestamp] before matching, so it was left out here.';
+      part( 'stripped' ).textContent = [ raw === line ? '' : 'Nag removes the [timestamp] before matching, so it was left out here.' ]
+        .concat( out.notes ).filter( Boolean ).join( ' ' );
 
       if ( out.error ) {
         status.className = 'status err';

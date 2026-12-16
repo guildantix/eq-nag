@@ -2,8 +2,8 @@
 title: Combat Statistics and the DPS meter
 parent: How-to guides
 nav_order: 13
-applies_to: "0.2.30"
-last_verified: 2026-11-26
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Combat Statistics and the DPS meter
@@ -92,7 +92,7 @@ Use **Search players** to find a player by name or class. Click **Show less** to
 
 ## Choose whose log to use
 
-Open the **Combat** tab, then **Combat Statistics**. The **Combat Character** box at the top picks the character whose log Nag reads for the meter. **Auto** follows the character you are playing. Pick a name to stay with one character.
+Open the **Combat** tab, then **Combat Statistics**. The **Combat character** box at the top sets the character whose log Nag reads for the meter. **Auto** follows the character that you play. To use only one character, select its name.
 
 The gear button next to it opens the Combat settings.
 

@@ -3,6 +3,8 @@ title: Capture phrases
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 2
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Capture phrases
@@ -18,12 +20,12 @@ Open a trigger, then stay on the **Capture** tab. The **Phrases** group has thes
 | Part | What it does |
 |---|---|
 | **New** | Adds a phrase row. |
-| **Capture Method** | How the phrases work together. See [Any match or Sequential](#any-match-or-sequential). |
+| **Capture method** | How the phrases work together. See [Any match or Sequential](#any-match-or-sequential). |
 | **Cooldown** | Pauses the trigger after it fires. See [Cooldown](#cooldown). |
 | Up and down arrows | Move a phrase up or down. The **No.** column shows each phrase's position. |
 | **Phrase** | The text to look for. |
 | **RegEx** | Tick it to treat the phrase as a regular expression. |
-| **Ops** | The **i** button turns **Ignore Case** on or off for that phrase. |
+| **Ignore case** | The **i** button turns Ignore Case on or off for that phrase. |
 | Clear (X) button | Deletes the phrase after a confirmation. |
 
 You can add as many phrases as you like. On the **Actions** tab, each action uses **Trigger on phrase** to pick which phrases make it run.
@@ -49,9 +51,9 @@ Nag matches against the log line without its `[timestamp]`. In a regex phrase, `
 
 ## Any match or Sequential
 
-**Capture Method** has three entries.
+**Capture method** has three entries.
 
-| Capture Method | What it does |
+| Capture method | What it does |
 |---|---|
 | **Any match** | Every phrase is checked against every new log line. Each phrase that matches runs the actions linked to it. |
 | **Sequential** | The phrases must match in order, on separate log lines. Phrase 2 is only checked after phrase 1 has matched, phrase 3 after phrase 2, and so on. Each phrase runs its own linked actions when it matches. |
@@ -65,7 +67,7 @@ Use **Sequential** for two-step events, such as an emote followed by a shout. Wh
 | **Restart on Phrase #1** | Restart the sequence when phrase #1 matches exactly. |
 | **Restart on any Phrase after #1** | Restart the sequence when any phrase after the first matches exactly. |
 
-In the text of an action on a Sequential trigger you can use `${deltaTime}`, which is how many milliseconds passed since the previous phrase matched. It works in text only, never inside a phrase. In a later phrase you can use `?{Name}`, which repeats a named group from an earlier phrase. See [Snippets and variables]({{ '/triggers/snippets' | relative_url }}).
+In the text of an action on a Sequential trigger, you can use `${deltaTime}`. It is the number of milliseconds since the previous phrase matched. It works only in text, never in a phrase. In a later phrase, you can use `?{Name}` anywhere in the phrase. It repeats a named group from an earlier phrase. It never matches in the first phrase, because no text is captured yet. See [Snippets and variables]({{ '/triggers/snippets' | relative_url }}).
 
 ## Cooldown
 
@@ -81,12 +83,12 @@ Do not turn on **Cooldown** for a **Sequential** trigger unless you mean it. Whi
 
 ## Ignore case
 
-Each phrase has its own **i** button in the **Ops** column. Hover it to see **Ignore Case**.
+Each phrase has its own **i** button in the **Ignore case** column. Hover it to see **Ignore Case**.
 
 - New phrases start with Ignore Case on.
 - It only changes a regex phrase. A plain-text phrase always ignores case.
 - It is the JavaScript `i` flag, the only regex flag Nag uses. When it is off, `you` does not match `You`.
-- Ignore Case does not apply to a stored `${Variable}` match. The captured text must equal the stored value exactly.
+- In a regex phrase, Ignore Case does not apply to a stored `${Variable}` match. The captured text must be exactly the same as the stored value. A plain-text phrase also ignores case for a stored variable.
 
 ## The Regex Visualizer
 

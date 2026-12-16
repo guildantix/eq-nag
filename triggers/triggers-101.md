@@ -34,7 +34,7 @@ EverQuest writes one line to your log for everything that happens. Nag reads eac
   <li class="nag-act">
     <div class="nag-where">Actions tab</div>
     <h4>Actions</h4>
-    <p>Run each action that is linked to the phrase that matched: Display Text, Countdown, Speak and so on.</p>
+    <p>Run each action that is linked to the phrase that matched: Show text, Countdown, Speak and so on.</p>
   </li>
   <li>
     <div class="nag-where">You see and hear</div>
@@ -52,7 +52,7 @@ Nag checks every enabled trigger against every new line. One line can fire sever
 |---|---|---|---|
 | Conditions | **Capture** tab, **Conditions** group. **Character Classes** tab. Right-click a trigger folder and choose **Folder Conditions**. | Should this trigger listen right now? | [Conditions and variables]({{ '/triggers/conditions' | relative_url }}) |
 | Capture phrases | **Capture** tab, **Phrases** group | Is this the line I care about, and what is in it? | [Capture phrases]({{ '/triggers/capture-phrases' | relative_url }}), [Regex for Nag]({{ '/triggers/regex' | relative_url }}) |
-| Actions | **Actions** tab. Click **New**, pick an **Action Type**, then pick the phrases in **Trigger on phrase**. | What should happen? | [Advanced Trigger Mechanics]({{ '/guides/advanced-triggers' | relative_url }}) |
+| Actions | **Actions** tab. Click **New** and select an **Action type**. Then select the phrases in **Trigger on phrase**. | What should happen? | [Advanced Trigger Mechanics]({{ '/guides/advanced-triggers' | relative_url }}) |
 
 Each action only runs for the phrases you picked in **Trigger on phrase**. That is how one trigger can show a warning for one phrase and start a timer for another.
 

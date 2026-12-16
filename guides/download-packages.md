@@ -2,8 +2,8 @@
 title: Downloading trigger packages
 parent: How-to guides
 nav_order: 2
-applies_to: "0.2.30"
-last_verified: 2026-11-26
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Downloading trigger packages
@@ -35,7 +35,7 @@ Under the buttons, **History** lists what changed in each version of the package
 
 An overlay is the on-screen box where timers and alerts show up. Some packages use an overlay you do not have. Nag then opens a window called **Missing an Overlay**.
 
-- Click **Use Existing**, pick one of your overlays under **Existing Overlay**, then click **Use this overlay**.
+- Click **Use Existing**. Under **Existing overlay**, select one of your overlays. Then click **Use this overlay**.
 - Or click **Copy** to make a copy of the package's overlay. Move and resize it, then click **Done**.
 
 {: .warning }

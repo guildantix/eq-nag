@@ -13,7 +13,7 @@ The log lines are shown without the `[timestamp]`. Nag removes the timestamp bef
 
 | Recipe | Uses |
 |---|---|
-| [Tell alert with the sender name](#tell-alert-with-the-sender-name) | `{S1}`, Display Text, Clipboard |
+| [Tell alert with the sender name](#tell-alert-with-the-sender-name) | `{S1}`, Show text, Clipboard |
 | [Raid emote with a countdown](#raid-emote-with-a-countdown) | `{TS}`, Countdown, Timer Ending and Ended |
 | [AE warning in one zone only](#ae-warning-in-one-zone-only) | Variable condition, `CurrentZone` |
 | [Death counter](#death-counter) | Counter, reset phrase |
@@ -41,9 +41,9 @@ Fizzlethorp tells you, 'are you up for a group?'
 
 **Settings**
 
-- **Display Text** action, **Trigger on phrase** 1: `Tell from {S1}`, on an Alert overlay.
+- **Show text** action, **Trigger on phrase** 1: `Tell from {S1}`, on a text overlay.
 - **Clipboard** action, **Trigger on phrase** 1: `/tell {S1} ` (with a space at the end).
-- Optional **Play Audio** action with a sound you like.
+- Optional **Play sound** action with a sound you like.
 
 **What fires**
 
@@ -70,7 +70,7 @@ Lord Vexwick shouts, 'The floor gives way in 2 minutes 30 seconds!'
 
 **Settings**
 
-- **Countdown** action, **Trigger on phrase** 1. **Overlay Window**: pick a Timer overlay. **Timer name**: `Floor`. **Timer duration**: 30 seconds as a spare. The length in the log line wins.
+- **Countdown** action, **Trigger on phrase** 1. **Overlay window**: a Timer overlay. **Timer name**: `Floor`. **Timer duration**: 30 seconds, as a fallback. When the log line gives a length, Nag uses that length.
 - **Timer Ending** tab: tick **Notify when ending**, set 10 seconds, tick **Speak phrase** and enter `floor in ten`.
 - A **Screen Glow** action with **Trigger on phrase** empty: red, **Glow Flash** ticked.
 - **Timer Ended** tab: tick **Enable ended notifications.**, click the plus button next to **Execute actions when ended.**, and pick the Screen Glow action.
@@ -109,7 +109,7 @@ The `|` separates alternatives. Spaces around it are ignored. The condition pass
 
 **Settings**
 
-- **Display Text** action: `AE! Spread out`.
+- **Show text** action: `AE! Spread out`.
 - **Speak** action: `spread`.
 
 **What fires**
@@ -146,7 +146,7 @@ Add the actions in this order, because actions run from top to bottom.
 ^(?:~ )?{C} resets the death count\.$
 ```
 
-2. **Display Text** action, **Trigger on phrase** 1: `Death #+{Deaths}`.
+2. **Show text** action, **Trigger on phrase** 1: `Death #+{Deaths}`.
 
 **What fires**
 
@@ -172,7 +172,7 @@ A cave lurker was slain by Soandso!
 **Settings**
 
 - Trigger name: `Fizzlethorp's Venom`. Use the spell's real name. Nag uses it to notice the "worn off" message.
-- **Capture Method**: **Sequential**.
+- **Capture method**: **Sequential**.
 - Phrase 1 (**RegEx** on). `target` is a named group, and DoT Timers need it:
 
 ```
@@ -215,12 +215,12 @@ Lord Vexwick slams his fists into the ground.
 
 **Settings**
 
-- **Capture Method**: **Sequential**.
+- **Capture method**: **Sequential**.
 - Phrase 1 (**RegEx** on): `^Lord Vexwick raises his arms\.$`
 - Phrase 2 (**RegEx** on): `^Lord Vexwick slams his fists into the ground\.$`
 - In **Sequential Rules**, set **Restart Behavior** to **Restart on Phrase #1**.
-- **Display Text** action, **Trigger on phrase** 1: `Vexwick is winding up`.
-- **Display Text** action, **Trigger on phrase** 2: `Knockback now!`
+- **Show text** action, **Trigger on phrase** 1: `Vexwick is winding up`.
+- **Show text** action, **Trigger on phrase** 2: `Knockback now!`
 - **Screen Glow** action, **Trigger on phrase** 2.
 
 **What fires**
@@ -249,7 +249,7 @@ Fizzlethorp tells the group, 'I have 12% mana left.'
 
 **Settings**
 
-- **Display Text** action, **Trigger on phrase** 1: `{S1} is low: {N}%`.
+- **Show text** action, **Trigger on phrase** 1: `{S1} is low: {N}%`.
 - **Speak** action: `{S1} needs mana`.
 
 **What fires**

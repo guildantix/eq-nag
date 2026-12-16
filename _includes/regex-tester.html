@@ -11,7 +11,7 @@
         <tr><th scope="row">Capture phrase (RegEx ticked)</th><td><code>^{S1} tells you, '{S2}'$</code></td></tr>
         <tr><th scope="row">What Nag runs</th><td><code>^(?&lt;S1&gt;.+?) tells you, '(?&lt;S2&gt;.+?)'$</code></td></tr>
         <tr><th scope="row">Captured</th><td><code>{S1}</code> = Fizzlethorp, <code>{S2}</code> = Can I get a port to the Nexus?</td></tr>
-        <tr><th scope="row">Display Text</th><td><code>Tell from {S1}: {S2}</code></td></tr>
+        <tr><th scope="row">Show text</th><td><code>Tell from {S1}: {S2}</code></td></tr>
         <tr><th scope="row">Shown on the overlay</th><td>Tell from Fizzlethorp: Can I get a port to the Nexus?</td></tr>
       </tbody>
     </table>
@@ -31,7 +31,7 @@
     <div class="rx-block">
       <div class="rx-labrow">
         <label class="rx-lab" for="rx-phrase-{{ include.preset | default: 'tell' }}">Capture phrase (RegEx ticked)</label>
-        <label class="rx-check"><input type="checkbox" data-role="ignore-case"> Ignore case (the <b>i</b> in the Ops column)</label>
+        <label class="rx-check"><input type="checkbox" data-role="ignore-case"> Ignore case (the <b>i</b> in the Ignore case column)</label>
       </div>
       <input class="rx-input" id="rx-phrase-{{ include.preset | default: 'tell' }}" data-role="phrase" type="text" spellcheck="false" autocomplete="off">
       <div class="phrase-view rx" data-role="phrase-view"></div>
@@ -48,7 +48,7 @@
       </div>
       <div class="rx-block">
         <label class="rx-field">
-          <span class="rx-lab">Text (Display Text, timer name or Speak)</span>
+          <span class="rx-lab">Text (Show text, timer name or Speak)</span>
           <input class="rx-input" data-role="text" type="text" spellcheck="false" autocomplete="off">
         </label>
         <div class="rx-lab">Rendered text</div>
@@ -70,7 +70,7 @@
           <span class="rx-lab">Text goes to</span>
           <select class="rx-input" data-role="mode">
             <option value="timer">Timer name or Speak ({TS} is the captured duration)</option>
-            <option value="display">Display Text ({TS} is the action's own Duration)</option>
+            <option value="display">Show text ({TS} is the action's own Duration)</option>
           </select>
         </label>
         <label class="rx-field">

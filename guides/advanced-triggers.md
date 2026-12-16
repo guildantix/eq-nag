@@ -32,9 +32,9 @@ This page has been split into smaller pages, one for each topic. Pick the topic 
 
 All sixteen action types, with every property: [Actions reference]({{ '/triggers/actions' | relative_url }})
 
-- [Display Text]({{ '/triggers/actions#display-text' | relative_url }})
+- [Show text]({{ '/triggers/actions#show-text' | relative_url }})
 - [Speak]({{ '/triggers/actions#speak' | relative_url }})
-- [Play Audio]({{ '/triggers/actions#play-audio' | relative_url }})
+- [Play sound]({{ '/triggers/actions#play-sound' | relative_url }})
 - [Clipboard]({{ '/triggers/actions#clipboard' | relative_url }})
 - [Counter]({{ '/triggers/actions#counter' | relative_url }})
 - [Store Variable]({{ '/triggers/actions#store-variable' | relative_url }}) and [Clear Variable]({{ '/triggers/actions#clear-variable' | relative_url }})
@@ -72,8 +72,8 @@ All sixteen action types, with every property: [Actions reference]({{ '/triggers
       [ /^dot-timer/, pages.timers + '#dot-timer' ],
       [ /^beneficial-timer/, pages.timers + '#beneficial-timer' ],
       [ /^(timer|countdown)/, pages.timers + '#the-timer-tab' ],
-      [ /^display-text-action/, pages.actions + '#display-text' ],
-      [ /^play-audio/, pages.actions + '#play-audio' ],
+      [ /^display-text-action/, pages.actions + '#show-text' ],
+      [ /^play-audio/, pages.actions + '#play-sound' ],
       [ /^speak-action/, pages.actions + '#speak' ],
       [ /^store-variable-action/, pages.actions + '#store-variable' ],
       [ /^counter-action/, pages.actions + '#counter' ],
