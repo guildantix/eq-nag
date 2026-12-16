@@ -193,6 +193,6 @@
   page: null
   status: missing
 - id: update-notes
-  feature: "Update Notes window"
+  feature: "Update notes window"
   page: whats-new/index.md
   status: documented

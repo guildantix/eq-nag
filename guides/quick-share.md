@@ -2,8 +2,8 @@
 title: Quick Share
 parent: How-to guides
 nav_order: 8
-applies_to: "0.2.30"
-last_verified: 2026-11-26
+applies_to: "0.2.31"
+last_verified: 2026-12-07
 ---
 
 # Quick Share
@@ -50,7 +50,7 @@ You can receive triggers in three ways.
 1. Copy the code you were sent.
 2. Click the **Triggers** tab.
 3. Click the three-dot button at the top right of the list.
-4. Click **Install Quick Share Code**.
+4. Click **Enter a share code**.
 5. Paste the code into the **Package code** box and confirm.
 
 Nag also accepts the code of a Trigger Library package here.
@@ -85,12 +85,23 @@ A window called **Receive trigger(s) and folder(s)** opens.
    - An orange warning triangle on a folder: "This folder contains triggers with possible duplicates."
 2. Read the two boxes at the bottom:
    - **Overwrite existing triggers.** replaces triggers you already have with the new versions.
-   - **Stage new triggers.** puts new triggers in a folder called **Quick Share Staged** at the top of your list, so you can look at them before you use them. Click the **?** button next to it for details.
+   - **Put new triggers in a separate folder** puts new triggers in a folder called **Quick Share Staged**. This folder is at the top of your list, so you can examine the triggers before you use them. For details, click the **?** button next to it.
 3. Click **Import**.
+
+A trigger that would replace one of your triggers can start unticked. This occurs when both of these conditions are true:
+
+- The share server does not verify the author. Nag always treats files as unverified.
+- The author is not on your whitelist (your list of trusted players). Your whitelist applies only when **Who can send you triggers** is set to **Only these players**. See [Who can send you triggers](#who-can-send-you-triggers).
+
+The row then shows **would replace your trigger** and **unticked because the author isn't verified or on your whitelist**. If you want the new version, tick the row.
 
 If the sender sent the same trigger before, for example after fixing a sound, Nag updates your copy. It does not make a second one. This needs **Overwrite existing triggers.** to be ticked, which it is at first. If you untick it, Nag adds the trigger again, and the red cloud shows it.
 
 A file shows **Shared by Soandso (unverified, from a file)** at the top. Nag cannot prove who made a file, so only open files from people you trust.
+
+### Share links you send
+
+When you send a code in a game channel, Nag ignores the code on the character that sent it. Thus your own import window does not open. Other players still get their import window.
 
 ## What Nag checks
 
@@ -99,6 +110,7 @@ A share comes from another person, so Nag checks every trigger before it install
 - A trigger with a wrong or missing part is repaired when it can be.
 - A trigger that cannot work, for example one with no name or no phrase to look for, is skipped.
 - Very long text is shortened.
+- Nag cleans text that tries to show a link, a web address or page layout. Only simple formatting stays. See [Show text]({{ '/triggers/actions' | relative_url }}#text-formatting).
 
 After the install, Nag tells you what it did. For example: **1 trigger was skipped because it was damaged (Soandso's Timer).** or **2 triggers had fields corrected.** If a share is damaged completely, you see **This quick share can not be imported because its data is damaged.**
 
@@ -112,6 +124,16 @@ Nag may also show one of these messages when you open a file:
 | "doesn't contain Nag triggers." | The file is not from Nag's share window. | Ask the sender to save it again from Nag. |
 | "is damaged and can't be read." | The file is broken. | Ask the sender to save it again. |
 | "This file was made with a newer version of Nag" | The sender has a newer Nag. Some settings may not work in yours. | Click **Review import** to go on, or **Cancel**, then update Nag. |
+
+## Sounds in shares
+
+A share or package can contain sounds. Nag checks each sound before it saves it:
+
+- It must be real audio: MP3, OGG, M4A, Opus, WebM, AAC or WAV. Nag refuses a file that has only the name of an audio file.
+- One sound can be up to 5 MB. All the sounds of one share together can be up to 25 MB. You also cannot send a share that is over these limits.
+- A sound never replaces a different sound that you already have. If the names are the same, Nag saves the new sound with a new name. If you already have the same sound, Nag uses your copy.
+
+If a sound fails a check, Nag skips it and installs the rest. After the install, a message gives the name of each skipped sound and the reason. For example: **Skipped a sound: "alert.mp3" (The sound is larger than 5 MB.)**. Sounds that you add yourself, or import from GINA, have no such limits.
 
 ## Timer icons in shares
 

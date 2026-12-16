@@ -3,8 +3,8 @@ title: Settings reference
 parent: Reference
 grand_parent: Documentation
 nav_order: 1
-applies_to: "0.2.30"
-last_verified: 2026-11-26
+applies_to: "0.2.31"
+last_verified: 2026-12-16
 ---
 
 # Settings reference
@@ -27,7 +27,7 @@ A quick check that Nag is working.
 
 If the headline says **Not reading a log right now**, turn logging on in EverQuest with `/log on`. See the [FAQ]({{ '/help/faq' | relative_url }}#logging).
 
-The **Notes** link in the title bar of the tab opens the Update Notes window.
+The **Notes** link in the title bar of the tab opens the Update notes window.
 
 ## Characters & log
 

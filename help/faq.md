@@ -69,7 +69,7 @@ Before 0.2.27, Nag sometimes misread times written in words. "10 minutes" became
 <details id="allakhazam" markdown="1">
 <summary>The Allakhazam option is gone</summary>
 
-It was removed in 0.2.27 because Allakhazam does not allow automated access. Use **Auto Generation**, then **EQ Spell Resources**. For an old timer, see [Re-import a timer from EQ Spell Resources]({{ '/guides/reimport-allakhazam' | relative_url }}).
+Nag 0.2.27 removed it, because Allakhazam does not allow automated access. Instead, use **EQ Spell Resources** under **Timer from spell**. For an old timer, see [Re-import a timer from EQ Spell Resources]({{ '/guides/reimport-allakhazam' | relative_url }}).
 </details>
 
 <details id="package-loose-folders" markdown="1">

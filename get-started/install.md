@@ -38,6 +38,14 @@ The portable file is not code-signed either, so Windows may show the same box wh
 
 The first time Nag opens, a window called **Setup** appears. Go on to [Add your character]({{ '/get-started/first-character' | relative_url }}).
 
+## What you see when Nag starts
+
+A small start window, the splash window, shows while Nag loads. It has the Nag logo and the text **Starting Nag…**. It tells you that Nag is starting. This is useful when the start is slow, for example with large logs. It stays on the screen for at least a few seconds. Then the main window opens in its place.
+
+![The startup splash window, with the purple Nag logo, the text Starting Nag… and a progress bar]({{ '/assets/images/install/startup-splash.png' | relative_url }})
+
+The splash window does not show if **Open minimized to tray** is on. In this case, Nag starts without a window.
+
 ## How Nag updates
 
 **The installed version** updates itself. Nag checks GitHub for a new version when it starts, and again every 10 minutes while it runs.
@@ -49,7 +57,7 @@ When an update has been downloaded, Nag asks **Install Update?**
 
 **The portable version** does not update itself. To update it, download the newest `eq_nag_portable.exe` from the [releases page](https://github.com/guildantix/eq-nag/releases/latest) and replace the old file with it.
 
-A window called **Update Notes** opens the first time you run Nag, and once after each update. You can open it again from the **Settings** tab by clicking **Notes** at the top.
+A window called **Update notes** opens the first time that you start Nag. It also opens one time after each update. To open it again, click **Notes** at the top of the **Settings** tab.
 
 Nag only offers test versions if you turn them on.
 

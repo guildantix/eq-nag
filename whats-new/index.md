@@ -6,9 +6,62 @@ hide_meta: true
 
 # What's new
 
-What changed in each Nag release. You can also open the **Update Notes** window from the **Settings** tab, by clicking **Notes** at the top.
+What changed in each Nag release. To see these notes in Nag, open the **Update notes** window. Click **Notes** at the top of the **Settings** tab.
 
-Pages marked **Applies to v0.2.30** describe the 0.2.30 pre-release. On 0.2.28, some settings are in different places.
+Pages marked **Applies to v0.2.30** or **Applies to v0.2.31** describe pre-release versions. The latest stable release is 0.2.28. On 0.2.28, some settings are in different places.
+
+## v0.2.31 (pre-release)
+
+Like 0.2.30, this version is a pre-release. To get it, tick **Get pre-release updates** under **Settings** › **Advanced** › **Updates**.
+
+**If one of your triggers uses links, SVG or page-layout styles in its text**, it now shows as plain text. See Security.
+
+### New
+
+- **Overlays tab map.** A map of your monitors shows all your overlays. You can drag an overlay to a new position, or move it with the arrow keys. **Send test** shows a sample on it. See [Arrange your overlays]({{ '/guides/arrange-overlays' | relative_url }}).
+- **Snap.** When **Snap** is on, an overlay that you drag aligns with the other overlays and with monitor edges and centers. Guide lines show the alignment. Hold Alt to place an overlay without snap.
+- **Overlay editors** have live previews, a **Center on monitor** button and a prompt for unsaved changes. If you close an editor with Alt+F4, the overlay goes back to how it was.
+- **Exact position and size.** Type an overlay's X, Y, width and height in its editor.
+- **Live timer preview.** The Timer overlay editor shows moving sample bars that look like the real ones.
+- **Docked console.** The Console (F12) is now a panel under the tabs, so it does not cover them. You can resize it or hide it. Nag keeps its size. See [The Console]({{ '/help/console' | relative_url }}).
+- **Resizable trigger divider.** On the Triggers tab, you can drag the line between the folders and the triggers. A double-click puts it back. Nag keeps its position.
+- **Startup splash.** A small start window (splash window) shows while Nag starts. It does not show when **Open minimized to tray** is on. See [Install Nag]({{ '/get-started/install' | relative_url }}#what-you-see-when-nag-starts).
+- **Plain-English labels.** "Show text" and "Play sound" instead of "Display Text" and "Play Audio", plus "Timer from spell" in the menus. Your triggers do not change. See the [Actions reference]({{ '/triggers/actions' | relative_url }}).
+
+### Fixes
+
+- **Faster startup with large logs.** To restore stored variables, Nag now reads a maximum of about 64 MB of a log, not up to 384 MB.
+- **Nag remembers its window position** on every monitor, including monitors left of or above the main one, and when maximized.
+- **Stored variables in trigger phrases match.** Phrases such as `${Target} hits you` often did not match, even when the variable had the correct value. Regex phrases that started or ended with a stored variable captured the wrong text. See [Capture phrases]({{ '/triggers/capture-phrases' | relative_url }}).
+- **Less CPU use in raids.** Nag skips more of the triggers that cannot match a log line.
+- **Faster Trigger Library.** Install downloads the package only one time. While the window is open, Nag keeps the packages that you opened. **Back to List** does not load the list again.
+- **"Press Start 2P" works everywhere.** The font had no effect in editor previews, List overlays and floating combat text.
+- **Installing a package asks about a missing overlay once**, not again for each package that you opened before.
+- **Combat statistics ignore chat.** Chat and emotes that quote combat text no longer count as damage or healing.
+- **"Soandso was slain by ..."** Nag now reads this line for other players and NPCs. Nag also reads raid `/who` lines.
+- **Imported timers keep their "ending soon" and "ended" text** on the overlay that you mapped, not on your default text overlay.
+- **Overlays on a missing monitor** now go to an available monitor, so you can see them.
+- **Share links you send** no longer open your own import window. See [Quick Share]({{ '/guides/quick-share' | relative_url }}).
+- **Same scrollbars** on every tab and dialog, and dialogs fit the window.
+- **Conditions picker** lists each name once, grouped into Variables and Counters.
+- **GINA import** tells you the problem with a missing or broken GINA configuration. Before, it did not stop loading.
+- **Update checks stop once an update has downloaded.** Nag no longer downloads the installer again every 10 minutes.
+- **Portable builds** cannot install updates, so they no longer check for them.
+- **"You cannot save your ... equipment set"** Nag now recognizes this message, not only the load message.
+- Smaller fixes to folder paths, the folder picker and the new-character dialog. Also fixes to empty tabs, Console Clear, Trigger Library sorting, Find Missing Overlays and floating combat text labels.
+
+### Security
+
+- **Safer trigger text.** Trigger text, overlay names and log text keep only simple formatting. Nag removes links, SVG, positioning and all items that load a file or a web address. Overlay windows no longer load images, sounds or fonts from the internet. See [Show text]({{ '/triggers/actions' | relative_url }}#text-formatting).
+- **Shared sounds are checked.** Sounds in packages and quick shares must be real audio. Each sound can be up to 5 MB, and one share up to 25 MB. They can never replace one of your own sounds. Sounds that you add yourself or import from GINA have no limits. See [Quick Share]({{ '/guides/quick-share' | relative_url }}#sounds-in-shares).
+- **Safer trigger replacement in quick shares.** If the author is not verified and not on your whitelist, triggers that would replace yours start unticked.
+- **Dependency security updates.** Nag uses new versions of its libraries, including the zip library for .nag files. Nag also checks share files more strictly when it unzips them.
+
+### Heads-up
+
+- After a restart, a stored variable now starts empty if its last matching line is more than about 50 MB back in your log.
+- At this time, Nag does not show SVG in trigger text. We plan to bring it back, in a safe form, in a later version.
+- The zone capture removes instance numbers from zone names. If the real name of a zone ends in a number, `${CurrentZone}` does not include that number.
 
 ## v0.2.30 (pre-release)
 
