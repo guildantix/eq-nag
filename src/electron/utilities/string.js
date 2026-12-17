@@ -953,6 +953,26 @@ function parseStoredVariablesToLiteralArray( value, storedVariables, onLiteralCa
 
 
 /**
+ * Gets the current local time as HH:mm:ss, for a log line that has no time stamp.
+ * 
+ * @returns {string} The time, like 21:04:37.
+ */
+function getCurrentClockTime() {
+    const now = new Date();
+    return [ now.getHours(), now.getMinutes(), now.getSeconds() ]
+        .map( part => String( part ).padStart( 2, '0' ) ).join( ':' );
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Transforms the given string so that the matched short code values are rendered into the string.
  * 
  * @param {string} value The string literal.
@@ -961,11 +981,15 @@ function parseStoredVariablesToLiteralArray( value, storedVariables, onLiteralCa
  * @param {Record<string, string>} groups The named groups dictionary.
  * @param {string} logEntry The whole log line without its timestamp, for the {L} short code. Not
  *        just the part the pattern matched; that part is ${0}.
+ * @param {string | undefined} logTime The HH:mm:ss time of the log line, for the {LOGTIME} short
+ *        code. Without it, the current local time is used.
  */
-function parseShortCodeValuesToLiteral( value, characterName, duration, groups, logEntry ) {
+function parseShortCodeValuesToLiteral( value, characterName, duration, groups, logEntry, logTime ) {
     if ( value ) {
         value = value.replace( /{TS}/gi, getDurationLabel( duration ) );
         value = value.replace( /{C}/gi, characterName );
+        // Before {L}, so a "{LOGTIME}" typed inside the log line stays as typed.
+        value = value.replace( /{LOGTIME}/gi, () => logTime ?? getCurrentClockTime() );
         // A function replacer keeps "$&", "$1" and "$$" in the line as typed.
         value = value.replace( /{L}/gi, () => logEntry );
         // value = value.replace( /{COUNTER}/gi, counterValue ); // These will have to be converted if pulled from gina.  A single trigger could have multiple counters which necessitates that the counter name be used in nag format: +{CounterName}

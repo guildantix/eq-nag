@@ -204,6 +204,14 @@ let onTriggerGenCompleteHandlers = [];
 let triggerGenComplete = false;
     
 let rgxTimestamp = /^\[(.*?)\]\s*/i;
+
+/**
+ * The HH:mm:ss of the log line being parsed, for the {LOGTIME} short code. The phrase parsers
+ * copy it onto a match result, so a timer that renders text later keeps the time of its start line.
+ *
+ * @type {string | null}
+ */
+let currentLogTime = null;
 const rgxRandomRoll = /^\*\*A Magic Die is rolled by (?<player>.+?)\. It could have been any number from (?<min>\d+) to (?<max>\d+), but this time it turned up a (?<roll>\d+)\./;
 
 /** @type {LogList[]} */
@@ -940,7 +948,8 @@ function executeSubAction( v, options ) {
                     if ( name ) {
                         value = StringUtilities.parseShortCodeValuesToLiteral(
                             value, characterName, expectedDuration,
-                            instanceData.res.result?.groups, getFullLogLine( instanceData.res.result ) );
+                            instanceData.res.result?.groups, getFullLogLine( instanceData.res.result ),
+                            getLogTime( instanceData.res.result ) );
                         value = StringUtilities.parseStoredVariablesToLiteral( value, storedVariables );
                         value = StringUtilities.parseConditionResultsToLiteral( value, instanceData.trigger._conditionResults );
                         value = StringUtilities.parseMatchesToLiteral( value, instanceData.res.result, deltaTime );
@@ -1847,6 +1856,10 @@ function generateTriggerFns() {
                                     }
                                 }
 
+                                if ( _res?.length > 0 ) {
+                                    _res.logTime = currentLogTime;
+                                }
+
                                 return {
                                     phraseId: phrase.phraseId,
                                     match: _res?.length > 0,
@@ -1919,10 +1932,14 @@ function generateTriggerFns() {
                                     }
     
                                     _renderedPhrases[ phrase.phraseId ] = _phrs;
+                                    const plainTextResult = [ value ];
+                                    if ( matched ) {
+                                        plainTextResult.logTime = currentLogTime;
+                                    }
                                     return {
                                         phraseId: phrase.phraseId,
                                         match: matched,
-                                        result: [ value ],
+                                        result: plainTextResult,
                                         renderedPhrase: _phrs,
                                     };
                                 } else {
@@ -2363,6 +2380,27 @@ function getFullLogLine( matchResult ) {
 
 
 /**
+ * Gets the HH:mm:ss time of the log line that a phrase matched, for the {LOGTIME} short code. The
+ * phrase parsers store it on the match result, which also reaches the renderer and back by IPC.
+ * 
+ * @param {RegExpExecArray | string[] | undefined} matchResult The result of the phrase match.
+ * @returns {string | undefined} The time, or undefined when the result has none, so the short
+ *          code falls back to the current time.
+ */
+function getLogTime( matchResult ) {
+    return matchResult?.logTime ?? undefined;
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Parses the given log entry.
  * 
  * @param {string} raw The raw log entry.
@@ -2409,6 +2447,14 @@ function parseLogEntries( raw, simulating, padTime ) {
             timestamp = new Date( timestamp.getTime() + ( padTime * 1000 ) );
     
         let log = raw.replace( rgxTimestamp, '' );
+
+        // Taken from the stamp text, not from the Date, so a wrong time zone cannot change it.
+        // Stamp: "Wed Dec 16 21:04:37 2026" gives "21:04:37".
+        const stampText = tsRgx[ 1 ];
+        const firstColonIndex = stampText.indexOf( ':' );
+        currentLogTime = firstColonIndex >= 2 && stampText.charAt( firstColonIndex + 3 ) === ':'
+            ? stampText.substring( firstColonIndex - 2, firstColonIndex + 6 )
+            : null;
 
         if ( !simulating && log.startsWith( '**A Magic Die' ) ) {
             const randomRoll = rgxRandomRoll.exec( log );
@@ -2819,6 +2865,8 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
         let subRes = _.cloneDeep( res );
         subRes.result.groups = _.cloneDeep( res.result.groups );
+        // cloneDeep drops the time that a match result carries as an extra property.
+        subRes.result.logTime = res.result.logTime;
 
         actionInstances[ instanceId ] = {
             trigger: trigger,
@@ -2832,6 +2880,8 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
         let subRes = _.cloneDeep( res );
         subRes.result.groups = _.cloneDeep( res.result.groups );
+        // cloneDeep drops the time that a match result carries as an extra property.
+        subRes.result.logTime = res.result.logTime;
 
         actionInstances[ instanceId ] = {
             trigger: trigger,
@@ -2865,6 +2915,8 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
             let subRes = _.cloneDeep( res );
             subRes.result.groups = _.cloneDeep( res.result.groups );
+            // cloneDeep drops the time that a match result carries as an extra property.
+            subRes.result.logTime = res.result.logTime;
     
             actionInstances[ instanceId ] = {
                 trigger: trigger,
@@ -3014,6 +3066,8 @@ function displayListAction( res, action, trigger ) {
 
         let subRes = _.cloneDeep( res );
         subRes.result.groups = _.cloneDeep( res.result.groups );
+        // cloneDeep drops the time that a match result carries as an extra property.
+        subRes.result.logTime = res.result.logTime;
 
         actionInstances[ list.component.instanceId ] = {
             trigger: trigger,
@@ -3748,7 +3802,7 @@ function displayBeneficialTimerComponent( res, timestamp, action, trigger, spell
     if ( comp.action.endingSoonDisplayText ) {
         comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endingSoonText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonText, storedVariables );
         comp.action.endingSoonText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonText, trigger._conditionResults );
         comp.action.endingSoonText = StringUtilities.parseCountersToLiteral( comp.action.endingSoonText, counters );
@@ -3757,7 +3811,7 @@ function displayBeneficialTimerComponent( res, timestamp, action, trigger, spell
     if ( comp.action.endingSoonSpeak ) {
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
             action.endingSoonSpeakPhrase, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonSpeakPhrase, storedVariables );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonSpeakPhrase, trigger._conditionResults );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseCountersToLiteral( comp.action.endingSoonSpeakPhrase, counters );
@@ -3766,7 +3820,7 @@ function displayBeneficialTimerComponent( res, timestamp, action, trigger, spell
     if ( comp.action.endedDisplayText ) {
         comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedText, storedVariables );
         comp.action.endedText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedText, trigger._conditionResults );
         comp.action.endedText = StringUtilities.parseCountersToLiteral( comp.action.endedText, counters );
@@ -3775,7 +3829,7 @@ function displayBeneficialTimerComponent( res, timestamp, action, trigger, spell
     if ( comp.action.endedSpeak ) {
         comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedSpeakPhrase, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedSpeakPhrase, storedVariables );
         comp.action.endedSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endedSpeakPhrase, trigger._conditionResults );
         comp.action.endedSpeakPhrase = StringUtilities.parseCountersToLiteral( comp.action.endedSpeakPhrase, counters );
@@ -3895,7 +3949,7 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     if ( comp.action.endingSoonDisplayText ) {
         comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endingSoonText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonText, storedVariables );
         comp.action.endingSoonText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonText, trigger._conditionResults );
         comp.action.endingSoonText = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonText, res.result, deltaTime );
@@ -3905,7 +3959,7 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     if ( comp.action.endingSoonSpeak ) {
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
             action.endingSoonSpeakPhrase, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonSpeakPhrase, storedVariables );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonSpeakPhrase, trigger._conditionResults );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonSpeakPhrase, res.result, deltaTime );
@@ -3915,7 +3969,7 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     if ( comp.action.endingClipboard ) {
         comp.action.endingClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endingClipboardText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingClipboardText, storedVariables );
         comp.action.endingClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingClipboardText, trigger._conditionResults );
         comp.action.endingClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endingClipboardText, res.result, deltaTime );
@@ -3925,7 +3979,7 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     if ( comp.action.endedDisplayText ) {
         comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedText, storedVariables );
         comp.action.endedText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedText, trigger._conditionResults );
         comp.action.endedText = StringUtilities.parseMatchesToLiteral( comp.action.endedText, res.result, deltaTime );
@@ -3935,7 +3989,7 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     if ( comp.action.endedSpeak ) {
         comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedSpeakPhrase, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedSpeakPhrase, storedVariables );
         comp.action.endedSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endedSpeakPhrase, trigger._conditionResults );
         comp.action.endedSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endedSpeakPhrase, res.result, deltaTime );
@@ -3945,7 +3999,7 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     if ( comp.action.endedClipboard ) {
         comp.action.endedClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedClipboardText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedClipboardText, storedVariables );
         comp.action.endedClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedClipboardText, trigger._conditionResults );
         comp.action.endedClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endedClipboardText, res.result, deltaTime );
@@ -4209,7 +4263,7 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     
     comp.action.displayText = StringUtilities.parseShortCodeValuesToLiteral(
         comp.action.displayText, characterName, comp.action.duration,
-        res.result?.groups, getFullLogLine( res.result ) );
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     comp.action.displayText = StringUtilities.parseStoredVariablesToLiteral( comp.action.displayText, storedVariables );
     comp.action.displayText = StringUtilities.parseConditionResultsToLiteral( comp.action.displayText, trigger._conditionResults );
     comp.action.displayText = StringUtilities.parseMatchesToLiteral( comp.action.displayText, res.result, deltaTime );
@@ -4224,7 +4278,7 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
         if ( comp.action.endingSoonDisplayText ) {
             comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral(
                 action.endingSoonText, characterName, comp.action.duration,
-                res.result?.groups, getFullLogLine( res.result ) );
+                res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
             comp.action.endingSoonText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonText, storedVariables );
             comp.action.endingSoonText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonText, trigger._conditionResults );
             comp.action.endingSoonText = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonText, res.result, deltaTime );
@@ -4234,7 +4288,7 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
         if ( comp.action.endingSoonSpeak ) {
             comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
                 action.endingSoonSpeakPhrase, characterName, comp.action.duration,
-                res.result?.groups, getFullLogLine( res.result ) );
+                res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
             comp.action.endingSoonSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonSpeakPhrase, storedVariables );
             comp.action.endingSoonSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonSpeakPhrase, trigger._conditionResults );
             comp.action.endingSoonSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonSpeakPhrase, res.result, deltaTime );
@@ -4244,7 +4298,7 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
         if ( comp.action.endingClipboard ) {
             comp.action.endingClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
                 action.endingClipboardText, characterName, comp.action.duration,
-                res.result?.groups, getFullLogLine( res.result ) );
+                res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
             comp.action.endingClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingClipboardText, storedVariables );
             comp.action.endingClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingClipboardText, trigger._conditionResults );
             comp.action.endingClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endingClipboardText, res.result, deltaTime );
@@ -4255,7 +4309,7 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     if ( comp.action.endedDisplayText ) {
         comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedText, storedVariables );
         comp.action.endedText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedText, trigger._conditionResults );
         comp.action.endedText = StringUtilities.parseMatchesToLiteral( comp.action.endedText, res.result, deltaTime );
@@ -4265,7 +4319,7 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     if ( comp.action.endedSpeak ) {
         comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedSpeakPhrase, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedSpeakPhrase, storedVariables );
         comp.action.endedSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endedSpeakPhrase, trigger._conditionResults );
         comp.action.endedSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endedSpeakPhrase, res.result, deltaTime );
@@ -4275,7 +4329,7 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     if ( comp.action.endedClipboard ) {
         comp.action.endedClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
             action.endedClipboardText, characterName, comp.action.duration,
-            res.result?.groups, getFullLogLine( res.result ) );
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedClipboardText, storedVariables );
         comp.action.endedClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedClipboardText, trigger._conditionResults );
         comp.action.endedClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endedClipboardText, res.result, deltaTime );
@@ -4369,7 +4423,7 @@ function sendToClipboard( res, action, conditionResults, deltaTime ) {
 
     clipboardText = StringUtilities.parseShortCodeValuesToLiteral(
         clipboardText, characterName, action.duration,
-        res.result?.groups, getFullLogLine( res.result ) );
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     clipboardText = StringUtilities.parseStoredVariablesToLiteral( clipboardText, storedVariables );
     clipboardText = StringUtilities.parseConditionResultsToLiteral( clipboardText, conditionResults );
     clipboardText = StringUtilities.parseMatchesToLiteral( clipboardText, res.result, deltaTime );
@@ -4412,7 +4466,7 @@ function displayTextComponent( res, timestamp, action, deltaTime, simulating, tr
     
     comp.action.displayText = StringUtilities.parseShortCodeValuesToLiteral(
         comp.action.displayText, characterName, comp.action.duration,
-        res.result?.groups, getFullLogLine( res.result ) );
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     comp.action.displayText = StringUtilities.parseStoredVariablesToLiteral( comp.action.displayText, storedVariables );
     comp.action.displayText = StringUtilities.parseCountersToLiteral( comp.action.displayText, counters );
     comp.action.displayText = StringUtilities.parseMatchesToLiteral( comp.action.displayText, res.result, deltaTime );
@@ -4794,7 +4848,7 @@ function renderPhrases( phrases, conditionResults, parseResult, deltaTime, parse
             : fullLogLine;
         renderedPhrase = StringUtilities.parseShortCodeValuesToLiteral(
             renderedPhrase, characterName, 0,
-            parseResult?.groups, logLinePlaceholder );
+            parseResult?.groups, logLinePlaceholder, getLogTime( parseResult ) );
         renderedPhrase = StringUtilities.parseStoredVariablesToLiteral( renderedPhrase, storedVariables );
         renderedPhrase = conditionResults?.length > 0 ? StringUtilities.parseConditionResultsToLiteral( renderedPhrase, conditionResults ) : renderedPhrase;
         renderedPhrase = parseSequentialMatches === true && parseResult?.groups ? StringUtilities.parseSequentialGroups( renderedPhrase, parseResult.groups ) : renderedPhrase;
@@ -4843,7 +4897,7 @@ function speakPhrase( phrase, interrupt, speakNext, conditionResults, simulating
     
         utter.text = StringUtilities.parseShortCodeValuesToLiteral(
             phrase, characterName, timerDuration,
-            parseResult?.groups, getFullLogLine( parseResult ) );
+            parseResult?.groups, getFullLogLine( parseResult ), getLogTime( parseResult ) );
         utter.text = StringUtilities.parseStoredVariablesToLiteral( utter.text, storedVariables );
         if ( conditionResults ) {
             utter.text = StringUtilities.parseConditionResultsToLiteral( utter.text, conditionResults );
@@ -5236,7 +5290,7 @@ function savePersistentDictionary( key, res, timestamp, action, deltaTime, trigg
     
     renderedKeys = StringUtilities.parseShortCodeValuesToLiteral(
         renderedKeys, characterName, 0,
-        res.result?.groups, getFullLogLine( res.result ) );
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     renderedKeys = StringUtilities.parseStoredVariablesToLiteral( renderedKeys, storedVariables );
     renderedKeys = StringUtilities.parseConditionResultsToLiteral( renderedKeys, trigger._conditionResults );
     renderedKeys = StringUtilities.parseMatchesToLiteral( renderedKeys, res.result, deltaTime );
@@ -5246,7 +5300,7 @@ function savePersistentDictionary( key, res, timestamp, action, deltaTime, trigg
     
     renderedValue = StringUtilities.parseShortCodeValuesToLiteral(
         renderedValue, characterName, 0,
-        res.result?.groups, getFullLogLine( res.result ) );
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     renderedValue = StringUtilities.parseStoredVariablesToLiteral( renderedValue, storedVariables );
     renderedValue = StringUtilities.parseConditionResultsToLiteral( renderedValue, trigger._conditionResults );
     renderedValue = StringUtilities.parseMatchesToLiteral( renderedValue, res.result, deltaTime );
@@ -5285,7 +5339,7 @@ function getPersistentDictionaryValue( key, res, timestamp, action, deltaTime, t
     
     renderedKeys = StringUtilities.parseShortCodeValuesToLiteral(
         renderedKeys, characterName, 0,
-        res.result?.groups, getFullLogLine( res.result ) );
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     renderedKeys = StringUtilities.parseStoredVariablesToLiteral( renderedKeys, storedVariables );
     renderedKeys = StringUtilities.parseConditionResultsToLiteral( renderedKeys, trigger._conditionResults );
     renderedKeys = StringUtilities.parseMatchesToLiteral( renderedKeys, res.result, deltaTime );
