@@ -128,7 +128,7 @@ function usesWebGl( background: PreviewBackground ): background is WebGlKind {
     templateUrl: 'preview-background.html',
     styleUrls: [ 'preview-background.scss' ],
 } )
-export class GamePreviewComponent implements AfterViewInit, OnDestroy {
+export class PreviewBackgroundComponent implements AfterViewInit, OnDestroy {
 
     @ViewChild( 'container', { static: true } ) private containerRef!: ElementRef<HTMLElement>;
     @Output( 'colorChange' ) public colorChange: EventEmitter<PreviewBackground> = new EventEmitter<PreviewBackground>();
