@@ -3,6 +3,7 @@ import { ActionTypeIcons, ActionTypeLabels, ActionTypes, CapturePhrase, OverlayW
 import { DialogService } from 'src/app/dialogs/dialog.service';
 import { IpcService } from 'src/app/ipc.service';
 import { MatMenuTrigger } from '@angular/material/menu';
+import { applyNewActionDefaults, DefaultOverlayIds } from './new-action-defaults';
 
 @Component( {
     selector: 'app-trigger-actions',
@@ -29,6 +30,7 @@ export class TriggerActionsComponent implements OnInit {
     public actionTypeLabels = ActionTypeLabels;
     public actionTypeIcons = ActionTypeIcons;
     public overlays: OverlayWindowModel[] = [];
+    private defaultOverlayIds: DefaultOverlayIds = {};
     
     public get alertOverlays(): OverlayWindowModel[] {
         return this.overlays.filter( f => f.overlayType === 'Alert' );
@@ -68,6 +70,9 @@ export class TriggerActionsComponent implements OnInit {
     ngOnInit() {
         
         this.ipcService.getOverlayWindows().subscribe( overlays => this.overlays = overlays );
+        this.ipcService.getAlertOverlayId().subscribe( id => this.defaultOverlayIds.alertOverlayId = id );
+        this.ipcService.getDetrimentalOverlayId().subscribe( id => this.defaultOverlayIds.detrimentalOverlayId = id );
+        this.ipcService.getBeneficialOverlayId().subscribe( id => this.defaultOverlayIds.beneficialOverlayId = id );
 
     }
 
@@ -246,6 +251,9 @@ export class TriggerActionsComponent implements OnInit {
      */
     public selectActionType( action: TriggerAction, selectedType: ActionTypes, menuTrigger: MatMenuTrigger ): void {
         action.actionType = selectedType;
+        // A new action has no type until it is picked here, so this is also where its defaults go.
+        // Only empty fields change, so an overlay or duration that is already set stays.
+        applyNewActionDefaults( action, this.overlays, this.defaultOverlayIds );
         // A feature key only means something on a Features action. Drop it so it is not
         // exported with another action type and does not return when Features is picked again.
         if ( selectedType !== ActionTypes.Features ) {
