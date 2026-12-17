@@ -9,6 +9,11 @@
         }
     }
 }
+.copyable {
+    cursor: pointer;
+    text-decoration: underline;
+}
+
 .links {
     min-width: 20px;
     padding-left: 32px;

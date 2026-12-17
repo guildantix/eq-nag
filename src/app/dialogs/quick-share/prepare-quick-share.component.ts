@@ -638,6 +638,8 @@ export class PrepareQuickShareDialogComponent implements OnInit {
                         this._uploadedQuickShareId = quickShareId;
                         const code = `{NAG:quick-share/${quickShareId}}`;
                         this.ipcService.sendTextToClipboard( code );
+                        this.ipcService.writeConsoleSuccess( 'Quick Share created:', '', code );
+                        this.ipcService.logInfo( `Quick Share created: ${code}` );
                         const repairText = outgoingRepairNote ? `  ${outgoingRepairNote}` : '';
                         this.snackBar.open( `Quickshare copied to clipboard.${repairText}${serverIconWarning}`, 'Dismiss', { duration: serverIconWarning ? 15000 : repairText ? 8000 : 5000 } );
                     }

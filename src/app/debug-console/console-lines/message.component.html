@@ -5,6 +5,7 @@
     </span>
     <span class="log-text label" [ngClass]="{'error': item.logType === logTypes.error, 'success': item.logType !== logTypes.error}">{{item.label}}</span>
     <span class="log-text">{{item.message}}</span>
+    <span class="log-text copyable" *ngIf="item.copyableText" title="Click to copy" (click)="copyText()">{{item.copyableText}}</span>
 </p>
 <p class="log-details" [ngClass]="{'error': item.logType === logTypes.error}" *ngIf="renderPayload && expanded">
     <span class="log-details-line" [innerHTML]="payloadHtml"></span>

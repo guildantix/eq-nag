@@ -1027,6 +1027,36 @@ export class IpcService {
         window.api.ipc.send( 'app:log:info', info );
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Adds a success line to the Nag console from the app side, so it shows live like the lines
+     * the other windows send. The text is shown by the console as plain text, never as HTML.
+     *
+     * @param label The green lead-in of the line.
+     * @param message The text after the label.
+     * @param copyableText Text shown after the message as a link that copies it, or undefined.
+     */
+    public writeConsoleSuccess( label: string, message: string, copyableText: string | undefined ): void {
+        const consoleMessage = new ConsoleMessageModel();
+        consoleMessage.timestamp = new Date();
+        consoleMessage.label = label;
+        consoleMessage.message = message;
+        consoleMessage.copyableText = copyableText;
+        consoleMessage.logType = LogTypes.success;
+        consoleMessage.logId = nagId();
+        this._consoleSuccessObservers.forEach( observer => {
+            observer.next( consoleMessage );
+        } );
+    }
+
     public downloadLogZip(): void {
         window.api.ipc.send( 'settings:download-log' );
     }
