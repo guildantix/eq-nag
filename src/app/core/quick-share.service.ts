@@ -301,8 +301,12 @@ export class QuickShareService {
      */
      private handleError( error: HttpErrorResponse ) {
 
+        // The server sends no details for some failures (for example a dropped connection), so
+        // error.error can be null or plain text.
+        const errorDetails: string = error.error?.Message ?? 'No details were given. Please try again later.';
+
         // Log the error to the user log file.
-        this.ipcService.logException( error.error );
+        this.ipcService.logException( error.error ?? error.message );
 
         if ( error.status === 0 ) {
             // A client-side or network error occurred. Handle it accordingly.
@@ -312,7 +316,7 @@ export class QuickShareService {
                 width: '450px',
                 data: {
                     title: 'Unknown Error',
-                    message: [ 'An error occurred:', error.error.Message ],
+                    message: [ 'An error occurred:', errorDetails ],
                     notificationType: NotificationTypes.Error,
                 },
                 panelClass: 'app-dialog',
@@ -329,7 +333,7 @@ export class QuickShareService {
                     width: '450px',
                     data: {
                         title: `[${error.status}] Error`,
-                        message: [ 'An error was thrown while attempting the request.', error.error.Message ],
+                        message: [ 'An error was thrown while attempting the request.', errorDetails ],
                         notificationType: NotificationTypes.Error,
                     },
                     panelClass: 'app-dialog',

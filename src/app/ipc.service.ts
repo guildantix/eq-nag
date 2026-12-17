@@ -2654,6 +2654,9 @@ export class IpcService {
                         observer.next( spell );
                         observer.complete();
                     } );
+                } )
+                .catch( error => {
+                    this.ngZone.run( () => observer.error( error ) );
                 } );
 
         } );
@@ -2670,6 +2673,9 @@ export class IpcService {
                         observer.next( spell );
                         observer.complete();
                     } );
+                } )
+                .catch( error => {
+                    this.ngZone.run( () => observer.error( error ) );
                 } );
 
         } );

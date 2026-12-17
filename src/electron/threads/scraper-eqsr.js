@@ -110,9 +110,15 @@ const classTransformer = {
 function scrapeItemClickInfo( url ) {
     let request = new XMLHttpRequest();
     request.addEventListener( 'error', function ( e ) {
-        window.api.ipc.sendError( e );
+        // A network event cannot be sent over IPC, so send plain text instead.
+        window.api.ipc.sendError( 'The request to EQ Spell Resources failed.' );
     } );
     request.addEventListener( 'load', function () {
+        // An error page (404, 500) would otherwise be parsed as if it were the spell page.
+        if ( this.status < 200 || this.status > 299 ) {
+            window.api.ipc.sendError( 'The request to EQ Spell Resources failed.' );
+            return;
+        }
 
         try {
             
@@ -179,9 +185,15 @@ function scrapeItemClickInfo( url ) {
 function scrapeSpell( url ) {
     let request = new XMLHttpRequest();
     request.addEventListener( 'error', function ( e ) {
-        window.api.ipc.sendError( e );
+        // A network event cannot be sent over IPC, so send plain text instead.
+        window.api.ipc.sendError( 'The request to EQ Spell Resources failed.' );
     } );
     request.addEventListener( 'load', function () {
+        // An error page (404, 500) would otherwise be parsed as if it were the spell page.
+        if ( this.status < 200 || this.status > 299 ) {
+            window.api.ipc.sendError( 'The request to EQ Spell Resources failed.' );
+            return;
+        }
         
         try {
             
