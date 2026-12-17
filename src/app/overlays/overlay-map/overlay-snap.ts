@@ -58,7 +58,7 @@ export interface SnapResult {
 /**
  * The best line match on one axis.
  */
-interface AxisMatch {
+export interface AxisMatch {
     adjustment: number;
     position: number;
     target: SnapRectangle;
@@ -108,6 +108,52 @@ function findAxisMatch(
                     bestDistance = distance;
                     best = { adjustment: targetLine - draggedLine, position: targetLine, target: target };
                 }
+            }
+        }
+    }
+
+    return best;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Finds the target line closest to one edge that is being resized. Unlike a moved box, a resized
+ * box only has the edge under the pointer to align, and that edge can meet any start, middle or
+ * end line of a target.
+ *
+ * @param edgePosition Where the resized edge is on this axis, in screen units.
+ * @param targets The rectangles to snap to.
+ * @param targetsStartKey Which property of a target holds its start on this axis.
+ * @param targetsSizeKey Which property of a target holds its length on this axis.
+ * @param threshold The farthest distance, in screen units, that still snaps.
+ * @returns The closest match, or null when nothing is within the threshold.
+ */
+export function findEdgeMatch(
+    edgePosition: number,
+    targets: SnapRectangle[],
+    targetsStartKey: 'x' | 'y',
+    targetsSizeKey: 'width' | 'height',
+    threshold: number,
+): AxisMatch | null {
+    let best: AxisMatch | null = null;
+    let bestDistance = Infinity;
+
+    for ( const target of targets ) {
+        const targetStart = target[ targetsStartKey ];
+        const targetSize = target[ targetsSizeKey ];
+        for ( const targetLine of [ targetStart, targetStart + targetSize / 2, targetStart + targetSize ] ) {
+            const distance = Math.abs( targetLine - edgePosition );
+            if ( distance <= threshold && distance < bestDistance ) {
+                bestDistance = distance;
+                best = { adjustment: targetLine - edgePosition, position: targetLine, target: target };
             }
         }
     }

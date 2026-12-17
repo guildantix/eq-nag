@@ -3,6 +3,8 @@ import { Subscription } from 'rxjs';
 import { DialogEventArgs, OverlayWindowModel } from '../../core.model';
 import { IpcService } from '../../ipc.service';
 import { getOverlayTypeClass } from '../overlay-types';
+import { buildMonitorName, buildMonitorResolution } from './monitor-label';
+import { isResizeHandleAvailable, parseResizeHandle, ResizeHandle, resizeHandles, resizeRectangle } from './overlay-resize';
 import { findSnap, SnapGuide, SnapRectangle } from './overlay-snap';
 
 /**
@@ -48,13 +50,15 @@ interface MapBox {
 
 
 /**
- * Where an overlay was dropped after a drag.
+ * Where an overlay was dropped after a drag. The size is only set after a resize.
  */
 interface OverlayMove {
     overlayId: string;
     displayId: number;
     x: number;
     y: number;
+    width?: number;
+    height?: number;
 }
 
 
@@ -97,6 +101,21 @@ const dragThreshold = 3;
 
 
 /**
+ * The smallest width and height, in screen units, a box can be resized to, so an overlay can't be
+ * dragged down to nothing and lost.
+ */
+const minimumResizeSize = 50;
+
+
+
+
+
+
+
+
+
+
+/**
  * Pixels a box moves per arrow key press; Shift moves it ten times as far.
  */
 const keyboardStep = 10;
@@ -126,10 +145,11 @@ const displayReloadMilliseconds = 5000;
 
 
 /**
- * The share of the tab's visible height the map may take, so the overlay table below stays
- * reachable without much scrolling.
+ * The most the map's height may be, as a multiple of the tab's visible height. The map fills the
+ * width of the tab and the tab scrolls to the overlay table; this only keeps monitors stacked on
+ * top of each other from making a map many screens tall.
  */
-const mapHeightShare = 0.55;
+const mapHeightShare = 1.5;
 
 
 
@@ -251,6 +271,8 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
     public space: Electron.Rectangle = { x: 0, y: 0, width: 1920, height: 1080 };
     public boxes: MapBox[] = [];
     public dragId: string = null;
+    /** Every edge and corner handle a box offers. */
+    public readonly resizeHandles: ResizeHandle[] = resizeHandles;
     /** Whether a dragged box snaps to other overlays and to monitor edges and centers. */
     public snapEnabled: boolean = true;
     /** The guide lines drawn while the dragged box is snapped; null when not snapped. */
@@ -262,7 +284,13 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
         pointerX: number, pointerY: number, boxX: number, boxY: number, boxWidth: number, boxHeight: number,
         /** The other overlays and the monitors, collected once when the drag starts. */
         snapTargets: SnapRectangle[], moved: boolean,
+        /** The edge or corner being dragged; null when the whole box is moved. */
+        handle: ResizeHandle | null,
+        /** The monitor the box is on, which a resize keeps it inside. */
+        monitor: SnapRectangle,
     } = null;
+    /** Where the box being resized currently is, in screen units; null when none is resized. */
+    private resizePreview: SnapRectangle = null;
     private dragOffset: { x: number, y: number } = { x: 0, y: 0 };
     /** True when the overlay list changed during a drag, so the boxes are rebuilt once it ends. */
     private rebuildPending: boolean = false;
@@ -374,6 +402,10 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
      * @param box The box to measure.
      */
     public leftPercent( box: MapBox ): number {
+        if ( this.isResizing( box ) ) {
+            return ( this.resizePreview.x - this.space.x ) / this.space.width * 100;
+        }
+
         return ( box.display.bounds.x + box.x + this.dragOffsetFor( box ).x - this.space.x ) / this.space.width * 100;
     }
 
@@ -392,6 +424,10 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
      * @param box The box to measure.
      */
     public topPercent( box: MapBox ): number {
+        if ( this.isResizing( box ) ) {
+            return ( this.resizePreview.y - this.space.y ) / this.space.height * 100;
+        }
+
         return ( box.display.bounds.y + box.y + this.dragOffsetFor( box ).y - this.space.y ) / this.space.height * 100;
     }
 
@@ -410,6 +446,10 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
      * @param box The box to measure.
      */
     public widthPercent( box: MapBox ): number {
+        if ( this.isResizing( box ) ) {
+            return this.resizePreview.width / this.space.width * 100;
+        }
+
         return box.width / this.space.width * 100;
     }
 
@@ -428,6 +468,10 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
      * @param box The box to measure.
      */
     public heightPercent( box: MapBox ): number {
+        if ( this.isResizing( box ) ) {
+            return this.resizePreview.height / this.space.height * 100;
+        }
+
         return box.height / this.space.height * 100;
     }
 
@@ -441,7 +485,7 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
 
     /**
-     * Selects a box and starts dragging it.
+     * Selects a box and starts dragging it, or resizing it when an edge or corner was pressed.
      *
      * @param event The pointer event. The box captures the pointer, so the drag keeps
      *     going outside it.
@@ -455,6 +499,7 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
         ( event.currentTarget as HTMLElement ).setPointerCapture( event.pointerId );
         this.dragId = box.overlay.overlayId;
         this.dragOffset = { x: 0, y: 0 };
+        this.resizePreview = null;
         this.dragStart = {
             pointerX: event.clientX,
             pointerY: event.clientY,
@@ -464,6 +509,15 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
             boxHeight: box.height,
             snapTargets: this.snapEnabled ? this.collectSnapTargets( box ) : [],
             moved: false,
+            // The handles are children of the box, so the press reaches this handler with the
+            // handle as its target.
+            handle: parseResizeHandle( ( event.target as HTMLElement ).dataset?.handle ),
+            monitor: {
+                x: box.display.bounds.x,
+                y: box.display.bounds.y,
+                width: box.display.size.width,
+                height: box.display.size.height,
+            },
         };
         this.overlaySelected.emit( box.overlay.overlayId );
         event.preventDefault();
@@ -479,7 +533,8 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
 
     /**
-     * Moves the dragged box with the pointer once it has travelled past the drag threshold.
+     * Moves the dragged box, or resizes it when a handle is dragged, once the pointer has
+     * travelled past the drag threshold.
      *
      * @param event The pointer event.
      */
@@ -498,6 +553,11 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
         this.dragStart.moved = true;
         this.dragOffset = { x: pointerDeltaX / renderedScale, y: pointerDeltaY / renderedScale };
+
+        if ( this.dragStart.handle !== null ) {
+            this.resizeWithPointer( event, renderedScale );
+            return;
+        }
 
         // Alt places the box freely, for the rare case a snap line is in the way.
         if ( !this.snapEnabled || event.altKey || this.dragStart.snapTargets.length === 0 ) {
@@ -529,7 +589,8 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
 
     /**
-     * Drops the dragged box on the monitor under its center and reports the new position.
+     * Drops the dragged box on the monitor under its center and reports the new position, or
+     * reports the new size after a resize.
      *
      * @param event The pointer event.
      * @param box The box that was released.
@@ -539,7 +600,9 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
         this.dragStart = null;
         this.dragId = null;
         const offset = this.dragOffset;
+        const resizedTo = this.resizePreview;
         this.dragOffset = { x: 0, y: 0 };
+        this.resizePreview = null;
         this.clearSnapGuides();
 
         if ( start === null || !start.moved ) {
@@ -549,6 +612,11 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
         // The next update brings the saved position, so the list that arrived mid-drag is stale.
         this.rebuildPending = false;
+
+        if ( start.handle !== null ) {
+            this.finishResize( box, resizedTo );
+            return;
+        }
 
         const absoluteX = start.boxX + offset.x;
         const absoluteY = start.boxY + offset.y;
@@ -589,6 +657,7 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
         this.dragStart = null;
         this.dragId = null;
         this.dragOffset = { x: 0, y: 0 };
+        this.resizePreview = null;
         this.clearSnapGuides();
         this.applyPendingRebuild();
     }
@@ -665,9 +734,75 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
 
     /**
+     * The size of the box being resized as text such as "460 × 560", shown in place of its name
+     * while a handle is dragged.
+     *
+     * @param box The box to describe.
+     * @returns The size, or an empty text when the box isn't being resized.
+     */
+    public resizeReadout( box: MapBox ): string {
+        if ( !this.isResizing( box ) ) {
+            return '';
+        }
+
+        return `${Math.round( this.resizePreview.width )} \u00d7 ${Math.round( this.resizePreview.height )}`;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Whether a handle is drawn for a box. A box that is tiny on the map gets no handles in the
+     * directions where they would cover all of it, so it can still be grabbed and moved. The
+     * stored size is used, not the one while dragging, so handles don't vanish mid-resize.
+     *
+     * @param box The box to check.
+     * @param handle The handle to check.
+     */
+    public hasResizeHandle( box: MapBox, handle: ResizeHandle ): boolean {
+        const renderedScale = this.renderedPixelsPerScreenPixel();
+
+        return isResizeHandleAvailable( handle, box.width * renderedScale, box.height * renderedScale );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The css class that gives the pointer the right resize shape while a handle is dragged, since
+     * the box holds the pointer and its own cursor applies.
+     *
+     * @param box The box to check.
+     */
+    public resizeCursorClass( box: MapBox ): string {
+        return this.isResizing( box ) ? `resizing-${this.dragStart.handle}` : '';
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Sizes the map to the width of its tab, keeping the monitors' real proportions, but no
-     * taller than a share of the tab's visible height. A map held back by the height is centered.
-     * The box labels get a size that follows the map.
+     * taller than a multiple of the tab's visible height. A map held back by the height is
+     * centered. The box labels get a size that follows the map.
      */
     private updateLayout(): void {
         const wrap = this.mapWrapElement;
@@ -687,6 +822,98 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
                 this.labelFontSize = labelSize;
             } );
         }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Whether this box is the one being resized right now.
+     *
+     * @param box The box to check.
+     */
+    private isResizing( box: MapBox ): boolean {
+        return this.resizePreview !== null && this.dragId === box.overlay.overlayId;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Resizes the dragged box to follow the pointer. The pointer movement is turned into screen
+     * units the same way a move does, which is what keeps this right on a monitor with 125%
+     * scaling: with a map drawn at 0.2 rendered pixels per screen unit, a 20 pixel drag changes
+     * the box by 100 screen units, whatever the monitor's own scaling. Alt turns snapping off.
+     *
+     * @param event The pointer event.
+     * @param renderedScale Rendered pixels per screen unit.
+     */
+    private resizeWithPointer( event: PointerEvent, renderedScale: number ): void {
+        const start = this.dragStart;
+        const snapActive = this.snapEnabled && !event.altKey;
+        const result = resizeRectangle(
+            { x: start.boxX, y: start.boxY, width: start.boxWidth, height: start.boxHeight },
+            start.handle,
+            this.dragOffset.x,
+            this.dragOffset.y,
+            start.monitor,
+            minimumResizeSize,
+            snapActive ? start.snapTargets : [],
+            snapThresholdPixels / renderedScale );
+        this.resizePreview = result.rectangle;
+        this.verticalGuide = result.verticalGuide;
+        this.horizontalGuide = result.horizontalGuide;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Keeps the new size of a resized box and reports it. The box stays on its monitor.
+     *
+     * @param box The box that was resized.
+     * @param rectangle The final rectangle in screen units, or null when nothing was drawn yet.
+     */
+    private finishResize( box: MapBox, rectangle: SnapRectangle | null ): void {
+        if ( rectangle === null ) {
+            return;
+        }
+
+        // Show the box as it landed until the next update arrives.
+        box.x = rectangle.x - box.display.bounds.x;
+        box.y = rectangle.y - box.display.bounds.y;
+        box.width = rectangle.width;
+        box.height = rectangle.height;
+        box.overlay.x = Math.round( box.x );
+        box.overlay.y = Math.round( box.y );
+        box.overlay.windowWidth = rectangle.width;
+        box.overlay.windowHeight = rectangle.height;
+        this.overlayMoved.emit( {
+            overlayId: box.overlay.overlayId,
+            displayId: box.display.id,
+            x: box.x,
+            y: box.y,
+            width: rectangle.width,
+            height: rectangle.height,
+        } );
     }
 
 
@@ -814,11 +1041,7 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
      * @param display The monitor to describe.
      */
     public resolutionLabel( display: MapDisplay ): string {
-        const width = Math.round( display.bounds.width * display.scaleFactor );
-        const height = Math.round( display.bounds.height * display.scaleFactor );
-        const scaling = display.scaleFactor !== 1 ? ` · ${Math.round( display.scaleFactor * 100 )}%` : '';
-
-        return `${width} × ${height}${scaling}`;
+        return buildMonitorResolution( display.bounds.width, display.bounds.height, display.scaleFactor );
     }
 
 
@@ -870,7 +1093,7 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
             const primary = displays.find( display => display.bounds.x === 0 && display.bounds.y === 0 );
             this.displays = displays.map( ( display, index ) => ( {
                 id: display.id,
-                label: `Monitor ${index + 1}${display === primary ? ' (main)' : ''}`,
+                label: buildMonitorName( display, index, display === primary ),
                 bounds: display.bounds,
                 size: display.size,
                 scaleFactor: display.scaleFactor ?? 1,
