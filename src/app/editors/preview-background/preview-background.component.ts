@@ -81,14 +81,14 @@ const PBR_THEMES: Record<PbrTheme, { maps: PbrMaps; options: Omit<PbrOptions, 'a
 
 
 /**
- * Turns any value into a valid background, so old or missing saved data falls back to dark.
+ * Turns any value into a valid background, so old or missing saved data falls back to black.
  *
  * @param value The value to check.
- * @returns The value if it is a known background, otherwise 'dark'.
+ * @returns The value if it is a known background, otherwise 'black'.
  */
 function normalizeBackground( value: unknown ): PreviewBackground {
     const isKnownBackground = PREVIEW_BACKGROUNDS.some( background => background.value === value );
-    return isKnownBackground ? value as PreviewBackground : 'dark';
+    return isKnownBackground ? value as PreviewBackground : 'black';
 }
 
 
@@ -125,8 +125,8 @@ function usesWebGl( background: PreviewBackground ): background is WebGlKind {
  */
 @Component( {
     selector: 'preview-background',
-    templateUrl: 'preview-background.html',
-    styleUrls: [ 'preview-background.scss' ],
+    templateUrl: 'preview-background.component.html',
+    styleUrls: [ 'preview-background.component.scss' ],
 } )
 export class PreviewBackgroundComponent implements AfterViewInit, OnDestroy {
 
@@ -147,7 +147,7 @@ export class PreviewBackgroundComponent implements AfterViewInit, OnDestroy {
     // Pointer position in CSS pixels relative to the container, or null when the pointer is away.
     private pointerPosition: { x: number; y: number } | null = null;
 
-    private currentBackground: PreviewBackground = 'dark';
+    private currentBackground: PreviewBackground = 'black';
 
     /** Moves the lights when the pointer moves over the preview.
      *

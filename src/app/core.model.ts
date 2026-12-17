@@ -2217,7 +2217,7 @@ export class FctCombatGroup {
 
     public displayValue: number = 255;
     public displayType: string = 'hit';
-    public displayBackground: 'light' | 'dark' | 'white' | 'black' | 'colors' | 'cycle' | 'chaos' = 'cycle';
+    public displayBackground: 'light' | 'dark' | 'white' | 'black' | 'colors' | 'cycle' | 'chaos' = 'black';
     public editStylesType: 'value' | 'source' | 'animations' = 'value';
 
     public _animationCompletePercent: number = 0;

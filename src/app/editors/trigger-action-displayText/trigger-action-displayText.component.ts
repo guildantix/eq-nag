@@ -4,7 +4,7 @@ import { ContextService } from 'src/app/context-menu/context.service';
 import { getFontWeights, OverlayWindowModel, TriggerAction } from 'src/app/core.model';
 import { IpcService } from 'src/app/ipc.service';
 import { toCssFontFamily } from 'src/app/overlays/overlay-types';
-import { PreviewBackground } from '../preview-background/preview-background';
+import { PreviewBackground } from '../preview-background/preview-background.component';
 
 /**
  * Returns a hex number for the given value.
@@ -25,7 +25,7 @@ export class TriggerActionDisplayTextComponent implements OnInit {
 
     public selectedOverlay: OverlayWindowModel = null;
     public fontWeightIndex: number = 0;
-    public previewBackground: PreviewBackground = 'cycle';
+    public previewBackground: PreviewBackground = 'black';
 
     public get fontSize(): string {
         if ( this.action.textUseCustomSize && this.action.textSize ) {
