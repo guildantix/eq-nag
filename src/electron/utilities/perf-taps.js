@@ -4,7 +4,11 @@
 // Every process keeps running totals per tap name and sends them to the main
 // process every 5 seconds.  The main process writes perf-report.json to the
 // user data folder every 10 seconds, with those totals and each process's CPU
-// time.  Totals are cumulative, so compare two reports to see a rate.
+// time.  Totals are cumulative, so compare two reports to see a rate, or divide
+// by uptimeSeconds for the average since start.
+//
+// Besides timings, a process can register counts to read (perf.sample).  They are
+// read every 5 seconds, never per frame, and reported as last, average and highest.
 
 const { performance } = require( 'perf_hooks' );
 
@@ -32,6 +36,91 @@ function record( name, start, sampling = 1 ) {
     }
 }
 
+
+
+
+
+
+
+
+
+
+/** @type {Record<string, {last: number, sum: number, samples: number, max: number}>} */
+const gauges = {};
+
+/** @type {Array<{name: string, read: () => number}>} */
+const samplers = [];
+
+/**
+ * Registers a count to read every 5 seconds, e.g. the number of DOM nodes.
+ *
+ * @param {string} name The gauge name.
+ * @param {() => number} read Returns the current count.
+ */
+function sample( name, read ) {
+    samplers.push( { name, read } );
+}
+
+
+
+
+
+
+
+
+
+
+/** @type {Record<string, any>} */
+const notes = {};
+
+/**
+ * Keeps a value for the report as it is, e.g. the size of a lookup table.  A later note with the
+ * same name replaces the earlier one.
+ *
+ * @param {string} name The note name.
+ * @param {number|Record<string, number>} value A count, or an object of counts.
+ */
+function note( name, value ) {
+    notes[ name ] = value;
+}
+
+
+
+
+
+
+
+
+
+
+/** Reads every registered count and folds it into the gauges. */
+function readGauges() {
+    samplers.forEach( sampler => {
+        let value = 0;
+        try {
+            value = sampler.read();
+        } catch {
+            // A count that can't be read right now is skipped, not fatal to the report.
+            return;
+        }
+        const gauge = gauges[ sampler.name ] ?? ( gauges[ sampler.name ] = { last: 0, sum: 0, samples: 0, max: 0 } );
+        gauge.last = value;
+        gauge.sum += value;
+        gauge.samples++;
+        if ( value > gauge.max ) {
+            gauge.max = value;
+        }
+    } );
+}
+
+
+
+
+
+
+
+
+
 function wrap( name, fn ) {
     return function ( ...args ) {
         const t = performance.now();
@@ -51,23 +140,44 @@ function wrap( name, fn ) {
 
 
 
+
+/** @type {Record<number, number>} The number each window got among the windows of its page. */
+const ordinals = {};
+
+/** @type {Record<string, number>} How many windows of each page have been numbered. */
+const pageCounts = {};
+
+
+
+
+
+
+
+
+
+
 /**
- * Names a window by its page, e.g. "log-watcher (Maxxer)" or "main window".
+ * Names a window by its page and its number, e.g. "log-watcher #1" or "main window".
+ * Never uses the character's name or the url, so the report can be shared.
  *
  * @param {string} url The window's url.
+ * @param {number} windowId The window's web contents id, so its number stays the same.
  */
-function labelOf( url ) {
+function labelOf( url, windowId ) {
     try {
         const u = new URL( url );
         if ( u.hash.startsWith( '#/' ) ) {
-            return `main window ${u.hash}`;
+            return 'main window';
         }
         const page = u.pathname.split( '/' ).pop().replace( /\.html$/, '' );
-        const character = u.searchParams.get( 'character' );
-        const name = character ? JSON.parse( character )?.name : null;
-        return name ? `${page} (${name})` : page;
+        if ( ordinals[ windowId ] === undefined ) {
+            pageCounts[ page ] = ( pageCounts[ page ] ?? 0 ) + 1;
+            ordinals[ windowId ] = pageCounts[ page ];
+        }
+        return `${page} #${ordinals[ windowId ]}`;
     } catch {
-        return url;
+        // The url can hold a path or a character name, so it is never copied into the report.
+        return 'window';
     }
 }
 
@@ -88,17 +198,26 @@ function startCollector() {
     const reports = {};
 
     ipcMain.on( 'perf:report', ( event, data ) => {
-        reports[ event.sender.id ] = { label: labelOf( event.sender.getURL() ), pid: event.sender.getOSProcessId(), stats: data.stats };
+        reports[ event.sender.id ] = {
+            label: labelOf( event.sender.getURL(), event.sender.id ),
+            pid: event.sender.getOSProcessId(),
+            stats: data.stats,
+            gauges: data.gauges ?? {},
+            notes: data.notes ?? {},
+        };
     } );
 
     const write = () => {
         const labels = {};
         webContents.getAllWebContents().forEach( wc => {
-            labels[ wc.getOSProcessId() ] = labelOf( wc.getURL() );
+            labels[ wc.getOSProcessId() ] = labelOf( wc.getURL(), wc.id );
         } );
+
+        readGauges();
 
         const report = {
             generatedAt: new Date().toISOString(),
+            uptimeSeconds: Math.round( process.uptime() ),
             version: app.getVersion(),
             processes: app.getAppMetrics().map( m => ( {
                 pid: m.pid,
@@ -106,7 +225,7 @@ function startCollector() {
                 label: m.type === 'Browser' ? 'main process' : labels[ m.pid ] ?? m.type,
                 cpuSeconds: m.cpu.cumulativeCPUUsage,
             } ) ),
-            taps: [ { label: 'main process', pid: process.pid, stats }, ...Object.values( reports ) ],
+            taps: [ { label: 'main process', pid: process.pid, stats, gauges, notes }, ...Object.values( reports ) ],
         };
 
         fs.writeFile( path.join( app.getPath( 'userData' ), 'perf-report.json' ), JSON.stringify( report, null, 2 ), () => { } );
@@ -125,7 +244,10 @@ function startCollector() {
 
 function startReporter() {
     const { ipcRenderer } = require( 'electron' );
-    setInterval( () => ipcRenderer.send( 'perf:report', { stats } ), 5000 );
+    setInterval( () => {
+        readGauges();
+        ipcRenderer.send( 'perf:report', { stats, gauges, notes } );
+    }, 5000 );
 }
 
 if ( process.type === 'browser' ) {
@@ -134,4 +256,4 @@ if ( process.type === 'browser' ) {
     startReporter();
 }
 
-module.exports = { enabled: true, now, record, wrap };
+module.exports = { enabled: true, now, record, wrap, sample, note };
