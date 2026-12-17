@@ -408,7 +408,6 @@ export class GamePreviewComponent implements AfterViewInit, OnDestroy {
             renderer.setPointer( this.pointerPosition );
             renderer.start();
         } catch ( error ) {
-            console.warn( `WebGL background (${kind}) unavailable, using CSS fallback`, error );
             canvas.remove();
         }
     }
