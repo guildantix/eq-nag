@@ -19,7 +19,7 @@ import { NotificationTypes } from '../notification-dialog/notification-dialog.mo
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { getPackageImportProperties } from 'src/app/core.decorators';
-import { getFileTimestamp } from 'src/electron/utilities/file-system';
+import { getFileTimestamp } from '../../../electron/utilities/file-system';
 
 interface QuickShareTreeNode {
     expandable: boolean;
