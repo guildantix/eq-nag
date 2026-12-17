@@ -139,8 +139,9 @@ function parseStoredVariablesToRegex(value, storedVariables) {
  * @returns {VConditionalModel} Returns an VConditionalModel object.
  * 
  * @param {string} value The string value to parse.
+ * @param {boolean} ignoreCase Whether the phrase ignores case, so stored values match any case.
  */
-function parseStoredVariablesToRegexConditional( value ) {
+function parseStoredVariablesToRegexConditional( value, ignoreCase ) {
     const output = {
         value: value,
         operations: [],
@@ -185,11 +186,33 @@ function parseStoredVariablesToRegexConditional( value ) {
             if ( match?.groups[ vConditional.name ] ) {
                 const values = getStoredValueList( storedVariables, vConditional.key );
                 if ( values.length > 0 ) {
+                    // The game capitalises the first word of a line ("A frog hits YOU"), so a
+                    // value stored from it must still match the same text mid-line when the
+                    // phrase ignores case. The stored spelling is what the group is set to, and
+                    // an exact spelling wins over a case variant stored before it.
+                    // This runs per matched line, so the exact pass uses plain comparisons and
+                    // the case pass lower-cases the captured text once and skips other lengths.
+                    const capturedText = match.groups[ vConditional.name ];
+                    const isCapturedTextBlank = isNullOrWhitespace( capturedText );
                     for ( let valueIndex = 0; valueIndex < values.length; valueIndex++ ) {
-                        if ( compare( match.groups[ vConditional.name ], values[ valueIndex ] ) ) {
+                        const isExactMatch = isCapturedTextBlank
+                            ? compare( capturedText, values[ valueIndex ] )
+                            : capturedText === values[ valueIndex ];
+                        if ( isExactMatch ) {
                             // Update the match group, adding a value for the key.
                             match.groups[ vConditional.key ] = values[ valueIndex ];
                             return true;
+                        }
+                    }
+                    if ( ignoreCase === true && !isCapturedTextBlank ) {
+                        const lowerCapturedText = capturedText.toLowerCase();
+                        for ( let valueIndex = 0; valueIndex < values.length; valueIndex++ ) {
+                            const storedValue = values[ valueIndex ];
+                            if ( typeof storedValue === 'string' && storedValue.length === capturedText.length
+                                && storedValue.toLowerCase() === lowerCapturedText ) {
+                                match.groups[ vConditional.key ] = storedValue;
+                                return true;
+                            }
                         }
                     }
                 }
@@ -210,7 +233,7 @@ function parseStoredVariablesToRegexConditional( value ) {
             }
             if ( match?.groups[ vConditional.name ] ) {
                 const value = sequentialMatch?.groups[ vConditional.key ];
-                if ( compare( match.groups[ vConditional.name ], value ) ) {
+                if ( compare( match.groups[ vConditional.name ], value, ignoreCase !== true ) ) {
                     // Update the match group, adding a value for the key.
                     match.groups[ vConditional.key ] = value;
                     return true;
@@ -322,24 +345,31 @@ function getStoredVariableCandidates( operation, storedVariables, sequentialGrou
  *
  * @example
  *      storedVariables['Mob'] = ['Mob', 'Big Mob']
- *      ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?-i:Big Mob|Mob)) is slain$
+ *      exact:       ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?-i:Big Mob|Mob)) is slain$
+ *      Ignore Case: ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?:Big Mob|Mob)) is slain$
  *
  * @param {string} renderedPhrase The phrase after parseStoredVariablesToRegexConditional.
  * @param {VConditionalOperationModel[]} operations The variable operations of the phrase.
  * @param {Record<string, string[]>} storedVariables The dictionary of stored variables.
  * @param {Record<string, string>} sequentialGroups Groups an earlier sequential phrase matched.
+ * @param {boolean} ignoreCase Whether the phrase ignores case, so values match any letter case.
  * @returns {string} The phrase with the current values in place.
  */
-function insertStoredVariableValues( renderedPhrase, operations, storedVariables, sequentialGroups ) {
+function insertStoredVariableValues( renderedPhrase, operations, storedVariables, sequentialGroups, ignoreCase ) {
     let output = renderedPhrase;
     operations.forEach( operation => {
         const candidates = getStoredVariableCandidates( operation, storedVariables, sequentialGroups );
-        // (?-i: ) keeps the values exact under Ignore Case, so the exact validator never sees a
-        // case variant and a later exact match on the line is still found.
+        const escapedAlternation = candidates.map( candidate => getEscapedString( candidate ) ).join( '|' );
+        // Without Ignore Case, (?-i: ) is only a guard: the values stay exact even if the
+        // regex gets an 'i' flag elsewhere. With Ignore Case the phrase's own 'i' flag applies,
+        // so a value stored from a capitalised line still matches the same text mid-line, and
+        // the validators accept the case variant.
         // With nothing to match, the group must fail, as an unset variable never matches.
-        const alternation = candidates.length > 0
-            ? '(?-i:' + candidates.map( candidate => getEscapedString( candidate ) ).join( '|' ) + ')'
-            : '(?!)';
+        let alternation = '(?!)';
+        if ( candidates.length > 0 ) {
+            const caseFlagGroup = ignoreCase === true ? '(?:' : '(?-i:';
+            alternation = caseFlagGroup + escapedAlternation + ')';
+        }
         output = output.split( `(?<${operation.name}>.+?)` ).join( `(?<${operation.name}>${alternation})` );
     } );
     return output;
@@ -388,20 +418,24 @@ function getSequentialGroupsVersionKey( operations, sequentialGroups ) {
  *
  * @example
  *      sequentialGroups.target = 'Big Mob'
- *      ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?-i:Big Mob)) is slain$
+ *      exact:       ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?-i:Big Mob)) is slain$
+ *      Ignore Case: ^(?<nag_x>.+?) is slain$ => ^(?<nag_x>(?:Big Mob)) is slain$
  *
  * @param {string} renderedPhrase The phrase after parseSequentialGroupsToRegexConditionals.
  * @param {SConditionalOperationModel[]} operations The sequential operations of the phrase.
  * @param {Record<string, string>} sequentialGroups Groups an earlier sequential phrase matched.
+ * @param {boolean} ignoreCase Whether the phrase ignores case, so known values match any case.
  * @returns {string} The phrase with the known values in place.
  */
-function insertSequentialGroupValues( renderedPhrase, operations, sequentialGroups ) {
+function insertSequentialGroupValues( renderedPhrase, operations, sequentialGroups, ignoreCase ) {
     let output = renderedPhrase;
     operations.forEach( operation => {
         const knownValue = sequentialGroups?.[ operation.key ];
         if ( typeof knownValue === 'string' && knownValue.length > 0 ) {
+            // Same reason as insertStoredVariableValues: exact unless the phrase ignores case.
+            const caseFlagGroup = ignoreCase === true ? '(?:' : '(?-i:';
             output = output.split( `(?<${operation.name}>.+?)` )
-                .join( `(?<${operation.name}>(?-i:${getEscapedString( knownValue )}))` );
+                .join( `(?<${operation.name}>${caseFlagGroup}${getEscapedString( knownValue )}))` );
         }
     } );
     return output;
@@ -631,8 +665,9 @@ function parseSequentialGroups( value, groups ) {
  * @returns {SConditionalModel} Returns an SConditionalModel object.
  * 
  * @param {string} value The value that may contain references to regex named groups.
+ * @param {boolean} ignoreCase Whether the phrase ignores case, so known values match any case.
  */
-function parseSequentialGroupsToRegexConditionals( value ) {
+function parseSequentialGroupsToRegexConditionals( value, ignoreCase ) {
     /** @type {SConditionalModel} */
     const output = {
         value: value,
@@ -674,7 +709,7 @@ function parseSequentialGroupsToRegexConditionals( value ) {
             if ( match?.groups[ sConditional.name ] ) {
                 // The first phrase of a sequence has no captured groups yet, so it can't match.
                 const value = sequentialMatch?.groups?.[ sConditional.key ];
-                if ( compare( match.groups[ sConditional.name ], value ) ) {
+                if ( compare( match.groups[ sConditional.name ], value, ignoreCase !== true ) ) {
                     // Update the match group, adding a value for the key.
                     match.groups[ sConditional.key ] = value;
                     return true;

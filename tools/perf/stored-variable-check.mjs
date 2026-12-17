@@ -70,13 +70,45 @@ function same( first, second ) {
  * @returns {boolean}
  */
 function regexPhraseMatches( phrase, storedVariables, line, flags ) {
-    const conditional = StringUtilities.parseStoredVariablesToRegexConditional( phrase, storedVariables );
-    const pattern = StringUtilities.insertStoredVariableValues( conditional.value, conditional.operations, storedVariables, undefined );
+    const ignoreCase = flags?.includes( 'i' ) === true;
+    const conditional = StringUtilities.parseStoredVariablesToRegexConditional( phrase, ignoreCase );
+    const pattern = StringUtilities.insertStoredVariableValues(
+        conditional.value, conditional.operations, storedVariables, undefined, ignoreCase );
     const result = new RegExp( pattern, flags ).exec( line );
     if ( !result ) {
         return false;
     }
     return conditional.operations.every( operation => operation.validatorFn( result, storedVariables ) );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns the stored spelling a validator sets for a variable once a regex phrase matches.
+ *
+ * @param {string} phrase The regex phrase, with ${Name} variables.
+ * @param {Record<string, any>} storedVariables The stored variables.
+ * @param {string} line The log line, without its timestamp.
+ * @param {string} key The variable name.
+ * @param {boolean} ignoreCase Whether the phrase ignores case.
+ * @returns {string | undefined} The stored spelling, or undefined when the phrase does not match.
+ */
+function storedSpellingOf( phrase, storedVariables, line, key, ignoreCase ) {
+    const conditional = StringUtilities.parseStoredVariablesToRegexConditional( phrase, ignoreCase );
+    const pattern = StringUtilities.insertStoredVariableValues(
+        conditional.value, conditional.operations, storedVariables, undefined, ignoreCase );
+    const result = new RegExp( pattern, ignoreCase ? 'i' : undefined ).exec( line );
+    if ( !result || !conditional.operations.every( operation => operation.validatorFn( result, storedVariables ) ) ) {
+        return undefined;
+    }
+    return result.groups[ key ];
 }
 
 
@@ -95,12 +127,14 @@ function regexPhraseMatches( phrase, storedVariables, line, flags ) {
  * @param {string} phrase The regex phrase, with ?{key} values.
  * @param {Record<string, string>} sequentialGroups The values captured so far, by key.
  * @param {string} line The log line, without its timestamp.
+ * @param {boolean} [ignoreCase] Whether the phrase ignores case.
  * @returns {boolean}
  */
-function sequentialPhraseMatches( phrase, sequentialGroups, line ) {
-    const conditional = StringUtilities.parseSequentialGroupsToRegexConditionals( phrase );
-    const pattern = StringUtilities.insertSequentialGroupValues( conditional.value, conditional.operations, sequentialGroups );
-    const result = new RegExp( pattern ).exec( line );
+function sequentialPhraseMatches( phrase, sequentialGroups, line, ignoreCase ) {
+    const conditional = StringUtilities.parseSequentialGroupsToRegexConditionals( phrase, ignoreCase );
+    const pattern = StringUtilities.insertSequentialGroupValues(
+        conditional.value, conditional.operations, sequentialGroups, ignoreCase );
+    const result = new RegExp( pattern, ignoreCase ? 'i' : undefined ).exec( line );
     if ( !result ) {
         return false;
     }
@@ -197,7 +231,18 @@ check( !regexPhraseMatches( 'x ${Pet}$', captureVariables, 'x aXb' ), 'capture: 
 check( !regexPhraseMatches( '^${Empty} x', captureVariables, ' x' ), 'capture: an empty value does not match' );
 check( !regexPhraseMatches( '^${Nothing} x', captureVariables, 'q x' ), 'capture: no values does not match' );
 check( !regexPhraseMatches( '^${Missing} x', captureVariables, 'q x' ), 'capture: unknown variable does not match' );
-check( !regexPhraseMatches( '${Mob} hits', captureVariables, 'big mob hits you', 'i' ), 'capture: values stay exact under Ignore Case' );
+check( !regexPhraseMatches( '${Mob} hits', captureVariables, 'big mob hits you' ), 'capture: Ignore Case off, values stay exact' );
+check( regexPhraseMatches( '${Mob} hits', captureVariables, 'big mob hits you', 'i' ), 'capture: Ignore Case on, a case variant matches' );
+check( storedSpellingOf( '^${Mob} hits', { Mob: [ 'A frog' ] }, 'a frog hits you', 'Mob', true ) === 'A frog',
+    'capture: Ignore Case on, returns the stored spelling' );
+check( storedSpellingOf( '^${Mob} hits', { Mob: [ 'A frog', 'a frog' ] }, 'a frog hits you', 'Mob', true ) === 'a frog',
+    'capture: Ignore Case on, the exact spelling wins over an earlier variant' );
+check( storedSpellingOf( '^${Mob} hits', { Mob: [ 'A FROG', 'A frog' ] }, 'a frog hits you', 'Mob', true ) === 'A FROG',
+    'capture: Ignore Case on, no exact spelling gives the first variant in list order' );
+check( storedSpellingOf( '^${Mob} hits', { Mob: [ 'A frog' ] }, 'a frog hits you', 'Mob', false ) === undefined,
+    'capture: Ignore Case off, exact only' );
+check( storedSpellingOf( '^${Mob} hits', { Mob: [ 'A frog' ] }, 'A frog hits you', 'Mob', false ) === 'A frog',
+    'capture: Ignore Case off, the exact spelling matches' );
 check( regexPhraseMatches( '${Mob} hits', captureVariables, 'BIG big Mob hits you', 'i' ), 'capture: an exact value later in the line is found' );
 
 const longList = { Name: Array.from( { length: 5000 }, ( _, valueIndex ) => `Some Name ${valueIndex}` ) };
@@ -219,6 +264,7 @@ check( sequentialPhraseMatches( 'x ?{target}$', { target: 'a.b|c (pet)' }, 'x a.
 check( !sequentialPhraseMatches( 'x ?{target}$', { target: 'a.b' }, 'x aXb' ), 'sequential: a dot in a value is not a wildcard' );
 check( !sequentialPhraseMatches( '^?{target} dies', {}, 'Big Mob dies' ), 'sequential: no value captured yet does not match' );
 check( !sequentialPhraseMatches( '^?{target} dies', { target: 'Big Mob' }, 'big mob dies' ), 'sequential: values stay exact' );
+check( sequentialPhraseMatches( '^?{target} dies', { target: 'Big Mob' }, 'big mob dies', true ), 'sequential: Ignore Case on, a case variant matches' );
 
 check( sequentialPhraseMatches( '^(?:?{first}|?{second}) dies', { first: 'ab', second: 'cd' }, 'cd dies' ), 'sequential: keys in different branches, second' );
 check( sequentialPhraseMatches( '^(?:?{first}|?{second}) dies', { first: 'ab', second: 'cd' }, 'ab dies' ), 'sequential: keys in different branches, first' );
