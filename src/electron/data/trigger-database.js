@@ -33,6 +33,7 @@ const nanoid = customAlphabet( alphabet, 16 );
 const ArrayUtilities = require( '../utilities/arrays' );
 const { normalizeSharedModel, normalizeSharedOverlayInput, serverShareLimits } = require( '../utilities/share-trigger-fields' );
 const { getShareLimits } = require( '../utilities/file-share-origin' );
+const { buildReportConsoleLines, buildReportLogLines, readReport } = require( '../utilities/share-report' );
 const log = require( 'electron-log' );
 const StringUtilities = require( "../utilities/string" );
 const Fuse = require( 'fuse.js' );
@@ -636,6 +637,12 @@ class TriggerDatabaseStore extends Store {
             } );
 
             event.sender.send( 'quickShare:sanitize', sanitizedShares );
+        } );
+
+        // The app window sends the finished report of an install, with the skipped sounds added, so
+        // it is written to the app log and the Nag console once, whatever way the install came in.
+        ipcMain.on( 'share:install-report', ( event, installReport ) => {
+            this.logShareInstallReport( readReport( installReport ), mainWindowRef );
         } );
 
         ipcMain.on( 'quickShare:install', async ( event, quickShare ) => {
@@ -1691,18 +1698,57 @@ class TriggerDatabaseStore extends Store {
 
     
     /**
-     * Writes a line to the log when a share was rejected or had triggers corrected or skipped.
-     * Only counts and the reason are logged, never what the triggers contain.
+     * Writes a line to the log when a share was rejected. What was skipped or corrected in a share
+     * that was accepted is logged with the finished install report, see logShareInstallReport.
      *
      * @param {string} source The name of the step that cleaned the share.
-     * @param {object} repairReport The result of cleaning the share, with isUsable, failureReason,
-     * fixedCount and skippedCount.
+     * @param {object} repairReport The result of cleaning the share, with isUsable, failureReason
+     * and skippedCount.
      */
     logShareRepairs( source, repairReport ) {
         if ( !repairReport.isUsable ) {
             log.warn( `[trigger-database:${source}] Share rejected (${repairReport.failureReason}); ${repairReport.skippedCount} trigger(s) skipped.` );
-        } else if ( repairReport.fixedCount > 0 || repairReport.skippedCount > 0 ) {
-            log.warn( `[trigger-database:${source}] Share cleaned: ${repairReport.fixedCount} trigger(s) corrected, ${repairReport.skippedCount} skipped.` );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Writes the report of an install to the app log, one line for the install and one warning for
+     * each trigger or sound that was skipped or corrected, and sends the same report to the Nag
+     * console, as a success line and, when something was skipped or corrected, an expandable line
+     * that lists every item.
+     *
+     * @param {object | null} installReport The report, as read by readReport. Nothing is written
+     * for a report that could not be read.
+     * @param {ForwardRef} mainWindowRef The main window, which shows the console.
+     */
+    logShareInstallReport( installReport, mainWindowRef ) {
+        if ( installReport === null ) {
+            return;
+        }
+
+        buildReportLogLines( installReport ).forEach( line => {
+            if ( line.level === 'warn' ) {
+                log.warn( line.text );
+            } else {
+                log.info( line.text );
+            }
+        } );
+
+        const consoleLines = buildReportConsoleLines( installReport );
+
+        mainWindowRef.reference?.webContents.send( 'console:success', Object.assign( { timestamp: new Date() }, consoleLines.success ) );
+
+        if ( consoleLines.problem !== null ) {
+            mainWindowRef.reference?.webContents.send( 'console:error', Object.assign( { timestamp: new Date() }, consoleLines.problem ) );
         }
     }
 

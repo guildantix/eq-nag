@@ -1,4 +1,6 @@
 import { soundShareLimits } from '../../electron/utilities/share-limits';
+import { limitReportText, maxSoundUsers } from '../../electron/utilities/share-report';
+import { ShareReportItem } from '../core.model';
 
 /** The largest sound, in bytes, that a share may hold. */
 const maxSoundBytes = soundShareLimits.maxSoundBytes;
@@ -130,12 +132,45 @@ export function getSkippedSounds( results: any[] ): SkippedSound[] {
 
 
 /**
- * Returns a sentence that names the given sounds and why they were skipped.
+ * Returns the report item of each sound that was not installed, with the names of the triggers
+ * that use it. It has to run before the audio file ids are remapped, because remapping clears the
+ * id of a skipped sound and with it the way to find its triggers.
  *
- * @param skipped The skipped sounds.
+ * @param skippedSounds The sounds that were not installed.
+ * @param triggers The triggers that were about to be installed.
  */
-export function describeSkippedSounds( skipped: SkippedSound[] ): string {
-    return `Skipped ${skipped.length === 1 ? 'a sound' : `${skipped.length} sounds`}: ${skipped.map( f => `"${f.fileName.slice( 0, 60 )}" (${f.reason})` ).join( ', ' )}`;
+export function buildSkippedSoundItems(
+    skippedSounds: SkippedSound[],
+    triggers: { name?: string, actions?: { audioFileId?: string, endingPlayAudioFileId?: string, endedPlayAudioFileId?: string }[] }[],
+): ShareReportItem[] {
+    return ( skippedSounds ?? [] ).map( skippedSound => {
+        const userNames: string[] = [];
+
+        ( triggers ?? [] ).forEach( trigger => {
+            const isUsingSound = trigger.actions?.some( action => [
+                action.audioFileId, action.endingPlayAudioFileId, action.endedPlayAudioFileId,
+            ].includes( skippedSound.fileId ) );
+
+            const userName = limitReportText( trigger.name );
+
+            if ( isUsingSound && !userNames.includes( userName ) ) {
+                userNames.push( userName );
+            }
+        } );
+
+        const usedBy = userNames.slice( 0, maxSoundUsers );
+
+        if ( userNames.length > maxSoundUsers ) {
+            usedBy.push( `and ${userNames.length - maxSoundUsers} more` );
+        }
+
+        return Object.assign( new ShareReportItem(), {
+            kind: 'soundSkipped',
+            soundFileName: limitReportText( skippedSound.fileName ),
+            reason: limitReportText( skippedSound.reason ),
+            usedBy: usedBy,
+        } );
+    } );
 }
 
 

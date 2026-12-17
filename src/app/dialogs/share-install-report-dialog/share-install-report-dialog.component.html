@@ -1,0 +1,56 @@
+<h2 mat-dialog-title>Install report: {{report.shareName}}</h2>
+
+<mat-dialog-content class="nag-scrollbar">
+
+    <div class="summary">
+        <span class="summary-chip color-green">{{report.installedCount}} of {{report.receivedCount}} triggers installed</span>
+        <span class="summary-chip color-orange-dark" *ngIf="report.skippedCount > 0">{{report.skippedCount}} skipped</span>
+        <span class="summary-chip color-yellow" *ngIf="report.correctedCount > 0">{{report.correctedCount}} corrected</span>
+        <span class="summary-chip color-red" *ngIf="report.soundSkippedCount > 0">{{report.soundSkippedCount}} sounds skipped</span>
+    </div>
+
+    <ng-container *ngIf="skippedItems.length > 0">
+        <h3 class="section-title">Skipped triggers (not installed)</h3>
+        <div class="report-row" *ngFor="let item of skippedItems">
+            <div class="row-heading">
+                <span class="row-name">{{item.triggerName}}</span>
+                <span class="row-tag tag-skipped">Skipped</span>
+            </div>
+            <div class="row-path" *ngIf="item.folderPath">{{item.folderPath}}</div>
+            <div class="row-reason">{{item.reason}}</div>
+        </div>
+    </ng-container>
+
+    <ng-container *ngIf="correctedItems.length > 0">
+        <h3 class="section-title">Corrected triggers (installed with a change)</h3>
+        <div class="report-row" *ngFor="let item of correctedItems">
+            <div class="row-heading">
+                <span class="row-name">{{item.triggerName}}</span>
+                <span class="row-tag tag-corrected">{{item.field}}</span>
+            </div>
+            <div class="row-path" *ngIf="item.folderPath">{{item.folderPath}}</div>
+            <div class="row-reason">{{item.reason}}</div>
+        </div>
+    </ng-container>
+
+    <ng-container *ngIf="soundItems.length > 0">
+        <h3 class="section-title">Skipped sounds</h3>
+        <div class="report-row" *ngFor="let item of soundItems">
+            <div class="row-heading">
+                <span class="row-name">{{item.soundFileName}}</span>
+                <span class="row-tag tag-skipped">Skipped</span>
+            </div>
+            <div class="row-reason">{{item.reason}}</div>
+            <div class="row-path" *ngIf="item.usedBy?.length > 0">Used by: {{item.usedBy.join( ', ' )}}</div>
+        </div>
+    </ng-container>
+
+    <p class="omitted-note" *ngIf="report.omittedItemCount > 0">{{report.omittedItemCount}} more items are not listed.</p>
+
+</mat-dialog-content>
+
+<mat-dialog-actions>
+    <button mat-button (click)="copyReport()"><mat-icon>content_copy</mat-icon> Copy report</button>
+    <span class="actions-spacer"></span>
+    <button mat-button (click)="close()">Close</button>
+</mat-dialog-actions>

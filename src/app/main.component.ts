@@ -17,7 +17,8 @@ import { QuickShareService } from './core/quick-share.service';
 import { ShareFileService } from './core/share-file.service';
 import { TriggersComponent } from './triggers/triggers.component';
 import { JoinChatRoomDialogResult } from './dialogs/join-chat-room-dialog/join-chat-room-dialog.component';
-import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, SkippedSound, toSkippedSound } from './utilities/package-file-ids';
+import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from './utilities/package-file-ids';
+import { ShareInstallReportService } from './dialogs/share-install-report-dialog/share-install-report.service';
 
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
@@ -93,6 +94,7 @@ export class MainComponent implements OnInit {
         private readonly libraryService: TriggerLibraryService,
         private readonly quickShareService: QuickShareService,
         private readonly shareFileService: ShareFileService,
+        private readonly shareInstallReportService: ShareInstallReportService,
     ) {
     }
 
@@ -562,11 +564,13 @@ export class MainComponent implements OnInit {
                                 let installedCount = 0;
                                 const updateResults: ShareInstallResult[] = [];
                                 let failedCount = 0;
-                                const skippedSounds: SkippedSound[] = [];
 
-                                const installNext = ( installResult?: ShareInstallResult ) => {
+                                const installNext = ( installResult?: ShareInstallResult, packageName?: string ) => {
                                     installedCount += 1;
                                     if ( installResult ) {
+                                        // Several packages are reported together, so each item
+                                        // names its package.
+                                        installResult.items.forEach( item => item.folderPath = [ packageName, item.folderPath ].filter( part => part ).join( ' / ' ) );
                                         updateResults.push( installResult );
                                     }
                                     if ( installedCount < packages?.length ) {
@@ -574,20 +578,10 @@ export class MainComponent implements OnInit {
                                     } else {
                                         sb?.dismiss();
                                         if ( failedCount === 0 ) {
-                                            const successMessage = 'All updates installed successfully!';
                                             const total = ShareInstallResult.combine( updateResults );
-                                            const outcomeMessage = ShareInstallResult.describeOutcome( total, successMessage );
+                                            const reportName = packages.length === 1 ? packages[ 0 ].name : `${packages.length} package updates`;
 
-                                            // Sounds that were skipped are named too, so the user
-                                            // knows why a sound is missing.
-                                            let message = outcomeMessage;
-                                            if ( skippedSounds.length > 0 ) {
-                                                const outcomeText = outcomeMessage === successMessage ? 'Updates installed.' : outcomeMessage;
-                                                message = `${outcomeText}  ${describeSkippedSounds( skippedSounds )}`;
-                                            }
-
-                                            const duration = message === successMessage ? 5000 : 10000;
-                                            this.snackBar.open( message, 'dismiss', { duration: duration } );
+                                            this.shareInstallReportService.showOutcome( reportName, total, 'All updates installed successfully!', 5000 );
                                         }
                                         this.ipcService.requestTick();
                                         window.setTimeout( () => this.checkForTriggerUpdates(), updateIntervalDuration );
@@ -630,13 +624,19 @@ export class MainComponent implements OnInit {
                                                 // file were stored under new ids.  Skipped files
                                                 // are removed from the actions that use them.
                                                 const fileIdMap = buildFileIdMap( packageFiles, results.slice( 1 ) );
+
+                                                // The users of a skipped sound are found before the
+                                                // remap clears its id from them.
+                                                const soundItems = buildSkippedSoundItems(
+                                                    getSkippedSounds( results.slice( 1 ) ), pkg.model?.triggers
+                                                );
                                                 remapAudioFileIds( pkg.model?.triggers, fileIdMap );
-                                                skippedSounds.push( ...getSkippedSounds( results.slice( 1 ) ) );
 
                                                 // Missing package overlays are caught in the
                                                 // main component's ngInit event.
                                                 this.ipcService.installTriggerPackage( pkg ).subscribe( installResult => {
-                                                    installNext( installResult );
+                                                    ShareInstallResult.addSoundItems( installResult, soundItems );
+                                                    installNext( installResult, pkg.name );
                                                 } );
                                             }, error => {
                                                 // Move on to the next package, so the checks

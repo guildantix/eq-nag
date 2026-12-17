@@ -93,6 +93,12 @@ export class ConsoleMessageComponent implements OnInit {
             html += '</ul>';
 
             return html;
+        } else if ( json === this._item.payload && Array.isArray( json.reportLines ) ) {
+
+            // Only a payload shaped { reportLines: string[] }, as the install report sends, is a
+            // plain list: one line each. The lines come from a shared file, so each is escaped.
+            return `<ul>${json.reportLines.map( line => `<li><span class="color-brown">${escapeHtml( String( line ) )}</span></li>` ).join( '' )}</ul>`;
+
         } else if ( typeof json === 'string' && ( this._item.logType === LogTypes.error || this._item.logType === LogTypes.warning ) ) {
             let html = '<ul>';
 

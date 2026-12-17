@@ -13,7 +13,8 @@ import { NotificationDialogModel, NotificationTypes } from '../notification-dial
 import { NotificationDialogComponent } from '../notification-dialog/notification-dialog.component';
 import { ColoredString } from '../dialog.model';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from '../../utilities/package-file-ids';
+import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from '../../utilities/package-file-ids';
+import { ShareInstallReportService } from '../share-install-report-dialog/share-install-report.service';
 
 interface QuickShareTreeNode {
     expandable: boolean;
@@ -160,6 +161,7 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
         public dialog: MatDialog,
         private ipcService: IpcService,
         private snackBar: MatSnackBar,
+        private shareInstallReportService: ShareInstallReportService,
     ) { }
 
     ngOnInit(): void {
@@ -687,8 +689,10 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
         let importFolderIds = this.treeControl.dataNodes.filter( f => f.selected && f.isFolder ).map( f => f.id );
         let fileIds = [];
 
+        const selectedTriggers = this.allTriggers.filter( f => importTriggerIds.indexOf( f.triggerId ) > -1 );
+
         // For all selected triggers, create a list of used file ids.
-        this.allTriggers.filter( f => importTriggerIds.indexOf( f.triggerId ) > -1 )?.forEach( trigger => {
+        selectedTriggers.forEach( trigger => {
             trigger.actions?.forEach( action => {
                 if ( action.audioFileId ) {
                     fileIds.push( action.audioFileId );
@@ -733,7 +737,9 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             // Files that collided with a different local file were stored under new ids.
             // Skipped files are removed from the actions that use them.
             const fileIdMap = buildFileIdMap( importedFiles, results.slice( 1 ) );
-            const skippedSounds = getSkippedSounds( results.slice( 1 ) );
+
+            // The users of a skipped sound are found before the remap clears its id from them.
+            const soundItems = buildSkippedSoundItems( getSkippedSounds( results.slice( 1 ) ), selectedTriggers );
             
             this.data.quickShares?.forEach( quickShare => {
 
@@ -788,18 +794,12 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
 
             forkJoin( installTasks ).subscribe( results => {
                 // The first result belongs to the timer that keeps the list from being empty.
-                const installResult = ShareInstallResult.combine( this.sanitizeReports.concat( results.slice( 1 ) ) );
-                const successMessage = 'Quick Share(s) installed!';
-                const outcomeMessage = ShareInstallResult.describeOutcome( installResult, successMessage );
+                const installResults: ShareInstallResult[] = results.slice( 1 );
+                const installResult = this.buildInstallResult( installResults, importTriggerIds );
 
-                // Sounds that were skipped are named too, so the user knows why a sound is missing.
-                let message = outcomeMessage;
-                if ( skippedSounds.length > 0 ) {
-                    const outcomeText = outcomeMessage === successMessage ? 'Quick Share(s) installed.' : outcomeMessage;
-                    message = `${outcomeText}  ${describeSkippedSounds( skippedSounds )}`;
-                }
+                ShareInstallResult.addSoundItems( installResult, soundItems );
 
-                this.snackBar.open( message, 'dismiss', { duration: skippedSounds.length > 0 ? 15000 : ( outcomeMessage === successMessage ? 2500 : 8000 ) } );
+                this.shareInstallReportService.showOutcome( this.describeShares(), installResult, 'Quick Share(s) installed!' );
                 this.ipcService.requestTick();
                 
                 this.dialogRef.close( true );
@@ -810,6 +810,78 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             this.snackBar.open( 'A sound from this quick share could not be saved, so it was not installed.', 'dismiss', { duration: 5000 } );
         } );
 
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Builds the result the report is made from. The report covers what the user chose: the
+     * triggers that were ticked, and the triggers the share held that could not be ticked
+     * because they were skipped, so installed plus skipped is always the received count.
+     * Corrections come from the cleaning step, and only those of ticked triggers are kept. The
+     * install step cleans the same triggers again and finds nothing more, so only its skipped
+     * triggers and its installed count are used, and no trigger is counted twice.
+     *
+     * @param installResults The result of each install.
+     * @param selectedTriggerIds The ids of the triggers the user ticked.
+     */
+    private buildInstallResult( installResults: ShareInstallResult[], selectedTriggerIds: string[] ): ShareInstallResult {
+
+        const cleaned = ShareInstallResult.combine( this.sanitizeReports );
+        const selectedIds = new Set( selectedTriggerIds );
+
+        // The triggers of corrections that were never installed are left out of the report.
+        const leftOutIds = new Set<string>();
+        cleaned.items.forEach( item => {
+            if ( item.kind === 'corrected' && !selectedIds.has( item.triggerId ) ) {
+                leftOutIds.add( item.triggerId );
+            }
+        } );
+
+        const result = new ShareInstallResult();
+
+        result.installComplete = installResults.every( installResult => installResult.installComplete );
+        result.installedCount = installResults.reduce( ( total, installResult ) => total + installResult.installedCount, 0 );
+        result.skippedCount = cleaned.skippedCount
+            + installResults.reduce( ( total, installResult ) => total + installResult.skippedCount, 0 );
+        result.receivedCount = result.installedCount + result.skippedCount;
+        result.correctedCount = Math.max( 0, cleaned.correctedCount - leftOutIds.size );
+        result.omittedItemCount = cleaned.omittedItemCount;
+        result.items = cleaned.items
+            .filter( item => item.kind !== 'corrected' || selectedIds.has( item.triggerId ) )
+            .concat( installResults.flatMap( installResult => installResult.items.filter( item => item.kind === 'skipped' ) ) );
+
+        return result;
+
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the name the install report gives to the shares that are being installed.
+     */
+    private describeShares(): string {
+        if ( this.data.quickShares.length !== 1 ) {
+            return `${this.data.quickShares.length} quick shares`;
+        }
+
+        const author = this.data.quickShares[ 0 ].author;
+
+        return author ? `Quick Share from ${author}` : 'Quick Share';
     }
 
 
