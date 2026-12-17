@@ -13,6 +13,7 @@ export class ActionOverlayReassignmentDialogComponent implements OnInit {
 
     private allOverlays: OverlayWindowModel[] = [];
     public fullReassignmentOverlayId: string;
+    public combatGroupOverlayId: string;
     public folders: TriggerFolder[] = [];
 
     constructor(
@@ -29,6 +30,52 @@ export class ActionOverlayReassignmentDialogComponent implements OnInit {
     public getOverlays( actionType: ActionTypes ): OverlayWindowModel[] {
         return this.allOverlays.filter( f => f.overlayId !== this.data.overlay?.overlayId && actionOverlayMap[ actionType ] === f.overlayType );
     }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells why the overlay cannot be deleted as it is, naming what still uses it.
+     */
+    public getUseDescription(): string {
+        const hasActionUses = this.data.actionUses.length > 0;
+        const hasCombatGroups = this.data.combatGroups?.length > 0;
+        if ( hasActionUses && hasCombatGroups ) {
+            return 'trigger actions and Floating Combat Text groups';
+        }
+        return hasCombatGroups ? 'Floating Combat Text groups' : 'trigger actions';
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns true when the user must still pick an overlay for the Floating Combat Text groups.
+     */
+    public isCombatGroupOverlayMissing(): boolean {
+        return this.data.combatGroups?.length > 0 && !this.combatGroupOverlayId;
+    }
+
+
+
+
+
+
+
+
+
 
     public getOverlaysOfType( overlayType: 'Log' | 'Alert' | 'Timer' | 'FCT' | 'Chart' | '' ): OverlayWindowModel[] {
         return this.allOverlays.filter( f => f.overlayId !== this.data.overlay?.overlayId && f.overlayType === overlayType );
@@ -147,6 +194,7 @@ export class ActionOverlayReassignmentDialogComponent implements OnInit {
      */
     accept() {
         let model = new OverlayReassignments();
+        model.combatGroupOverlayId = this.combatGroupOverlayId;
         this.data.actionUses.forEach( au => {
             model.actionUses.push( {
                 triggerId: au.trigger.triggerId,

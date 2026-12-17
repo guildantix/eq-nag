@@ -423,6 +423,47 @@ class OverlayDatabaseStore extends Store {
 
 
     /**
+     * Points every combat group that uses one overlay at another overlay. Used when the first
+     * overlay is deleted, so its floating combat text keeps showing. Nothing moves unless the
+     * target is an existing overlay of the Floating Combat Text type.
+     *
+     * @param {string} fromOverlayId The overlay that is about to be deleted.
+     * @param {string | undefined | null} toOverlayId The overlay that takes over its combat groups.
+     * @returns {number} The number of combat groups that moved.
+     */
+    moveCombatGroupsToOverlay( fromOverlayId, toOverlayId ) {
+        const targetOverlay = toOverlayId ? this.find( toOverlayId ) : undefined;
+        if ( !targetOverlay || targetOverlay.overlayType !== 'FCT' || toOverlayId === fromOverlayId ) {
+            return 0;
+        }
+
+        let movedCount = 0;
+        const combatGroups = this.#data?.fctCombatGroups ?? [];
+        for ( let i = 0; i < combatGroups.length; i++ ) {
+            if ( combatGroups[ i ].overlayId === fromOverlayId ) {
+                combatGroups[ i ].overlayId = toOverlayId;
+                movedCount++;
+            }
+        }
+
+        if ( movedCount > 0 ) {
+            this.storeDataFile( this.#data );
+            this.emitCombatGroupChanges();
+        }
+
+        return movedCount;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Initializes and creates the default combat groups.
      * 
      * @param {string | undefined} fctOutId The overlay id for outgoing FCT combat groups.
@@ -841,15 +882,26 @@ class OverlayDatabaseStore extends Store {
         //     sendTick();
         // } );
 
-        ipcMain.on( 'overlay:delete', ( event, overlayId ) => {
-            let deleted = this.remove( overlayId );
-            if ( deleted ) {
-                triggerDb.removeOverlayMapping( overlayId );
-            }
-            this.#overlayDeleteHandlers.forEach( fn => fn( overlayId ) );
-            event.sender.send( 'overlay:delete', deleted );
-            sendTick();
-        } );
+        ipcMain.on( 'overlay:delete',
+            /**
+             * Deletes the given overlay, after moving its combat groups to the replacement overlay.
+             *
+             * @param {Electron.IpcMainEvent} event The event args.
+             * @param {{ overlayId: string, replacementOverlayId?: string }} deleteRequest The id of
+             *        the overlay to delete, and the Floating Combat Text overlay that takes over
+             *        its combat groups.
+             */
+            ( event, deleteRequest ) => {
+                const { overlayId, replacementOverlayId } = deleteRequest;
+                this.moveCombatGroupsToOverlay( overlayId, replacementOverlayId );
+                const deleted = this.remove( overlayId );
+                if ( deleted ) {
+                    triggerDb.removeOverlayMapping( overlayId );
+                }
+                this.#overlayDeleteHandlers.forEach( fn => fn( overlayId ) );
+                event.sender.send( 'overlay:delete', deleted );
+                sendTick();
+            } );
 
         ipcMain.on( 'overlay:get:combatGroups', ( event ) => {
             event.sender.send( 'overlay:get:combatGroups', this.getCombatGroups() );
