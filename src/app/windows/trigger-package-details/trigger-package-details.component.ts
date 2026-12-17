@@ -12,6 +12,24 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { ColoredString } from 'src/app/dialogs/dialog.model';
 import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from 'src/app/utilities/package-file-ids';
 import { ShareInstallReportService } from 'src/app/dialogs/share-install-report-dialog/share-install-report.service';
+import { formatLibraryTimestamp, sortHistoryNewestFirst } from 'src/app/utilities/package-history';
+
+/**
+ * One line of a package's edit history, ready to show.
+ */
+interface HistoryLine {
+    timestampText: string;
+    notes: string;
+}
+
+
+
+
+
+
+
+
+
 
 /**
  * Shows one library package with its triggers and lets the user install or uninstall it.
@@ -28,6 +46,8 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges {
     @Input() public packageId: string;
     @Input() public versionId: string;
     public notes: string;
+    public historyLines: HistoryLine[] = [];
+    public titleDetails: string = '';
     public isAuthor: boolean = false;
     public isInstalled: boolean = false;
     public get showHistory(): boolean {
@@ -37,6 +57,7 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges {
     public authorId: string;
     public trustedAuthor: boolean = false;
     @Output() public editPackageId: EventEmitter<string> = new EventEmitter<string>();
+    @Output() public backRequested: EventEmitter<void> = new EventEmitter<void>();
     @Output() public onPackageDeleted: EventEmitter<void> = new EventEmitter<void>();
     @ViewChild( 'newTriggersTable', { static: true } ) newTriggersTable: MatTable<PackageTrigger>;
 
@@ -92,6 +113,8 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges {
             if ( loadedPackage !== null && loadedPackage !== undefined ) {
                 this.package = loadedPackage;
                 this.triggerFamilies = this.buildTriggerFamilies( loadedPackage );
+                this.historyLines = this.buildHistoryLines( loadedPackage );
+                this.titleDetails = this.buildTitleDetails( loadedPackage );
 
                 // A cached package can load before the author is known; ngOnInit checks later.
                 if ( this.authorId ) {
@@ -106,6 +129,55 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges {
                 this.notes = version.notes;
             }
         } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Lists the edit notes of a package, newest first, with their dates. Each line break in a note
+     * becomes a Markdown line break, so notes written as plain lines keep their lines as before.
+     *
+     * @param loadedPackage The package whose history is listed.
+     */
+    private buildHistoryLines( loadedPackage: TriggerPackageMetaModel ): HistoryLine[] {
+        return sortHistoryNewestFirst( loadedPackage.versionHistory )
+            .filter( version => version.notes !== null && version.notes !== undefined )
+            .map( version => ( {
+                timestampText: formatLibraryTimestamp( version.timestamp ),
+                notes: version.notes.replace( /\r?\n/g, '  \n' ),
+            } ) );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Builds the line under the package name, for example "Updated 2026-12-04 18:30 · 64 triggers".
+     *
+     * @param loadedPackage The package to describe.
+     */
+    private buildTitleDetails( loadedPackage: TriggerPackageMetaModel ): string {
+        const parts: string[] = [];
+        const updatedText = formatLibraryTimestamp( loadedPackage.timestamp );
+        if ( updatedText !== '' ) {
+            parts.push( `Updated ${updatedText}` );
+        }
+        const triggerCount = loadedPackage.model?.triggers?.length ?? 0;
+        parts.push( `${triggerCount} ${triggerCount === 1 ? 'trigger' : 'triggers'}` );
+        return parts.join( ' \u00b7 ' );
     }
 
 

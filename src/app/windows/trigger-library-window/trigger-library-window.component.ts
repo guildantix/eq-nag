@@ -14,6 +14,7 @@ import { SettingsService } from 'src/app/settings/settings-http.service';
 import * as _ from 'lodash-es';
 import { MatTable } from '@angular/material/table';
 import { ArrayUtility } from 'src/app/utilities';
+import { formatLibraryTimestamp } from 'src/app/utilities/package-history';
 
 enum LibraryPanels {
     browse = 0,
@@ -104,6 +105,24 @@ export class TriggerLibraryWindowComponent implements OnInit {
         } );
 
         this.listenForMissingPackageOverlay();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Formats a package's last update for the list, as YYYY-MM-DD HH:mm.
+     *
+     * @param timestamp The time the package was last updated.
+     */
+    public formatTimestamp( timestamp: Date | string ): string {
+        return formatLibraryTimestamp( timestamp );
     }
 
 
