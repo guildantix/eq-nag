@@ -27,6 +27,7 @@
     "start:electron": "tsc && ng build --configuration=production && electron .",
     "build:local": "npm run set-localhost-env && npm run copy-source-maps && electron-builder build --win --publish never",
     "perf": "node tools/perf/perf-test.mjs",
+    "check:electron-bridge": "node tools/electron-bridge-check.mjs",
     "build": "npm run set-production-env && npm run copy-source-maps && electron-builder build --win --publish never",
     "deploy": "npm run set-production-env && npm run copy-source-maps && electron-builder build --win --publish always"
   },
