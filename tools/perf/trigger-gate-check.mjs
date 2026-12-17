@@ -613,6 +613,26 @@ const counterAction = ( name, resetSeconds, resetPhrases ) => ( {
     check( watcher.matched( 'Fine' ) === 1, 'no parse function: later triggers still run' );
 }
 
+// A trigger with no capture phrase (a divider) is never run and never condition-checked, also
+// after the gate opens it, while the triggers around it still match.
+{
+    const divider = makeTrigger( 'Divider', [], { conditions: [ variableIs( 'Mode', 'a' ) ] } );
+    const watcher = createWatcher( { triggers: [ divider, makeTrigger( 'Setter', [ '^Set mode (\\w+)$' ], { actions: [ storeAction( 'Mode' ) ] } ), makeTrigger( 'Fine', [ '^Hello there$' ] ) ] } );
+    watcher.tick();
+    const dividerTrigger = watcher.internals.activeTriggers.find( t => t.name === 'Divider' );
+    let conditionChecks = 0;
+    const originalCheck = dividerTrigger._checkConditions;
+    dividerTrigger._checkConditions = () => {
+        conditionChecks++;
+        return originalCheck();
+    };
+    watcher.batch( [ 'Hello there', 'Set mode a', 'Hello there', 'Something else' ] );
+    const dividerIndex = watcher.internals.activeTriggers.indexOf( dividerTrigger );
+    check( watcher.internals.triggerPrefilter.alwaysRun[ dividerIndex ] === 0, 'no phrases: not marked always run, also after the gate opened it' );
+    check( conditionChecks === 0 && watcher.matched( 'Divider' ) === 0, 'no phrases: never condition-checked, never matched' );
+    check( watcher.matched( 'Fine' ) === 2, 'no phrases: the triggers around it still match' );
+}
+
 // An own condition and an inherited folder condition on the same variable
 // both count, and values are trimmed.
 {
