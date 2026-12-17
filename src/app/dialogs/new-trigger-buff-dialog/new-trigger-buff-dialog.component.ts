@@ -41,7 +41,7 @@ export class NewTriggerBuffDialogComponent implements OnInit {
     public hideTimer: boolean = true;
 
     public get serviceName(): string {
-        return this.data.dataSource === ExternalDataSources.Allakhazam ? 'Allakhazam' : 'EQ Spell Resources';
+        return this.data.dataSource === ExternalDataSources.Allakhazam ? 'Allakhazam' : 'EQResource';
     }
 
     public get cannotTrack(): boolean {

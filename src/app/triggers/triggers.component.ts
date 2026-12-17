@@ -274,7 +274,7 @@ export class TriggersComponent implements OnInit {
 
 
     /**
-     * Displays the eq dot timer import for eq spell resources.
+     * Displays the EQ dot timer import for EQResource Spell.
      */
     public showNewDotTimerEqsrDialog(): void {
         this.requireFolderSelect( 'Select a Folder', 'What folder would you like to put this trigger in?' ).subscribe( () => {

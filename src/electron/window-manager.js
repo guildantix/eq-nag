@@ -2075,11 +2075,11 @@ class WindowManager {
 
 
     /**
-     * Opens a thread that parses the given url for the eq spell resources resource.
+     * Opens a thread that parses the given url for the EQResource Spell.
      * 
      * @returns {Promise<string>} Returns the scraped spell.
      * 
-     * @param {string} url The EQ Spell Resources url.
+     * @param {string} url The EQResource Spell url.
      * @param {'spell'|'clickEffect'|undefined} scrapeAction The type of scrape action to execute.
      */
     scrapeEqsrResource( url, scrapeAction ) {

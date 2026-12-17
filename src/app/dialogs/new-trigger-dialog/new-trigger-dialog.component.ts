@@ -34,7 +34,7 @@ export class NewTriggerDialogComponent implements OnInit {
     }
 
     public get serviceName(): string {
-        return this.data.dataSource === ExternalDataSources.Allakhazam ? 'Allakhazam' : 'EQ Spell Resources';
+        return this.data.dataSource === ExternalDataSources.Allakhazam ? 'Allakhazam' : 'EQResource';
     }
     
     @ViewChild( 'stepper', { static: false, read: MatStepper } ) public stepper: MatStepper;
