@@ -6,13 +6,25 @@
 </ng-template>
 
 <ng-template [ngIf]="package != null">
+    <div class="package-action-bar">
+        <button mat-button class="color-green" (click)="backRequested.emit()"><mat-icon>chevron_left</mat-icon> Back</button>
+        <span class="spacer"></span>
+        <button mat-button color="accent" *ngIf="isAuthor" (click)="onUpdatePackageClick()"><mat-icon class="material-icons-outlined">edit</mat-icon> Update Package</button>
+        <button mat-button class="color-blue" (click)="copyQuickSharePackage()"><mat-icon class="material-icons-outlined">publish</mat-icon> Copy Quick Share Code</button>
+        <button mat-button color="warn" *ngIf="isAuthor" (click)="deletePackage()"><mat-icon class="material-icons-outlined">clear</mat-icon> Delete Package</button>
+        <button mat-button color="warn" (click)="uninstallPackage()" *ngIf="isInstalled"><mat-icon class="material-icons-outlined">clear</mat-icon> Remove</button>
+        <button mat-button color="accent" (click)="installPackage()" *ngIf="!isInstalled"><mat-icon class="material-icons-outlined">cloud_download</mat-icon> Install</button>
+    </div>
+
+    <div class="package-body">
     <h1>{{package.name}}</h1>
+    <div class="package-title-details">{{titleDetails}}</div>
 
     <mat-chip-list #tagList multiple>
         <mat-chip *ngFor="let tag of package.tags" [value]="tag">{{tag}}</mat-chip>
     </mat-chip-list>
     
-    <markdown [data]="package.description"></markdown>
+    <markdown class="markdown-text" [data]="package.description"></markdown>
     
     <div>
     
@@ -47,25 +59,13 @@
     
     </div>
     
-    <div class="creator-actions">
-        <button mat-button color="accent" (click)="installPackage()" *ngIf="!isInstalled"><mat-icon class="material-icons-outlined">cloud_download</mat-icon> Install Package</button>
-        <button mat-button color="warn" (click)="uninstallPackage()" *ngIf="isInstalled"><mat-icon class="material-icons-outlined">clear</mat-icon> Uninstall Package</button>
-        <button mat-button color="accent" *ngIf="isAuthor" (click)="onUpdatePackageClick()"><mat-icon class="material-icons-outlined">edit</mat-icon> Update Package</button>
-        <button mat-button class="color-blue" (click)="copyQuickSharePackage()"><mat-icon class="material-icons-outlined">publish</mat-icon> Copy Quick Share Code</button>
-        <span class="spacer"></span>
-    </div>
-    
     <div *ngIf="showHistory">
-        <div class="creator-actions" style="padding: 0; margin-top: 1em;">
-            <h4 style="margin: 0; padding-top: .5em;">History</h4>
-            <span class="spacer"></span>
-            <div><button mat-button color="warn" *ngIf="isAuthor" (click)="deletePackage()"><mat-icon class="material-icons-outlined">clear</mat-icon> Delete Package</button></div>
-        </div>
+        <h4 class="history-title">History</h4>
 
-        <div *ngFor="let version of package.versionHistory" class="update-record">
-            <div *ngIf="version.notes != null">
-                <span class="color-purple timestamp">{{version.timestamp | date:'short'}}</span>
-                <span class="update-notes">{{version.notes}}</span></div>
+        <div *ngFor="let line of historyLines" class="update-record">
+            <span class="color-purple timestamp">{{line.timestampText}}</span>
+            <markdown class="update-notes markdown-text" [data]="line.notes"></markdown>
         </div>
+    </div>
     </div>
 </ng-template>
