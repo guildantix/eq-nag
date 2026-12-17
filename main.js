@@ -1403,6 +1403,13 @@ const checkActiveWindow = async () => {
         }
     }
 
+    try {
+        winManager.updateOverlayVisibility( activeWinInfo );
+    } catch ( error ) {
+        // A failure here must not stop the active window checks that the DPS meter also relies on.
+        log.error( 'Could not update the overlay visibility.', error );
+    }
+
     setTimeout( checkActiveWindow, 100 );
 };
 

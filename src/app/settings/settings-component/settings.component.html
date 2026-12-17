@@ -162,7 +162,26 @@
             </mat-form-field>
         </div>
 
+        <h3 class="group-title">Overlay visibility</h3>
+        <div class="group">
+            <div class="formless-hint full-width">
+                <div class="formless-input"><mat-checkbox [(ngModel)]="hideOverlaysWhenUnfocused" (change)="updateSetting( settingsKeys.hideOverlaysWhenUnfocused, hideOverlaysWhenUnfocused )">Hide overlays when EverQuest is not in front</mat-checkbox></div>
+                <mat-hint>Overlays come back when EverQuest, Nag or an overlay is in front again. They always show while you arrange or edit them.</mat-hint>
+            </div>
+        </div>
+
         <div class="advanced-block" *ngIf="advancedOpen">
+            <h3 class="group-title">Programs that keep overlays on screen</h3>
+            <div class="group narrow">
+                <mat-form-field style="width: 100%;">
+                    <mat-label>Advanced: programs that also keep overlays on screen</mat-label>
+                    <input matInput type="text" [(ngModel)]="keepOverlaysVisibleProgramNames" name="keepOverlaysVisibleProgramNames" (ngModelChange)="onKeepOverlaysVisibleProgramNamesChanged()" />
+                    <mat-hint>Separate names with |. Use * for any characters, for example eqgame*.exe.</mat-hint>
+                </mat-form-field>
+                <div class="program-names-error" *ngIf="!isKeepOverlaysVisibleProgramNamesValid()">Use only letters, digits and . _ - * and separate names with |. Nag keeps using the last correct list.</div>
+                <button mat-stroked-button (click)="resetKeepOverlaysVisibleProgramNames()">Reset</button>
+            </div>
+
             <h3 class="group-title">Overlay positions</h3>
             <div class="group">
                 <div class="formless-hint full-width">

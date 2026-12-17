@@ -18,6 +18,12 @@ import { DateUtilities } from 'src/app/utilities/date.utilities';
 import { MathUtilities } from 'src/app/utilities/math.utilities';
 import { RollTrackerSettings } from 'src/app/rolls/rolls.component';
 
+/** The program names that keep the overlays on screen unless the player changes the list. */
+const defaultKeepOverlaysVisibleProgramNames = 'eqgame.exe|Nag.exe';
+
+/** Same rule as overlay-visibility.js (main): letters, digits and . _ - *, split by |. */
+const keepOverlaysVisibleProgramNamesPattern = /^[A-Za-z0-9._*-]+(?:\|[A-Za-z0-9._*-]+)*$/;
+
 interface IPhoneticTransform {
     id: string;
     originalText?: string;
@@ -121,6 +127,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
     public logDays: number[] = [];
     public allowPrerelease: boolean = false;
     public enableCheckWindowPosition: boolean = true;
+    public hideOverlaysWhenUnfocused: boolean = false;
+    public keepOverlaysVisibleProgramNames: string = defaultKeepOverlaysVisibleProgramNames;
+    /** The list as saved, so a wrong entry can show red while the last valid list stays in use. */
+    private savedKeepOverlaysVisibleProgramNames: string = defaultKeepOverlaysVisibleProgramNames;
     // public enableGpuAcceleration: boolean = false;
     public exampleSpeech: string = 'Hello, my name is nag.';
     public baseSpeakingRate: number = 1;
@@ -422,6 +432,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
         this.ipcService.getSetting<FileReadDelays>( 'fileReadDelays', false ).subscribe( f => this.fileReadDelays = f );
         this.ipcService.getSetting<boolean>( SettingsKeys.allowPrerelease ).subscribe( f => this.allowPrerelease = f );
         this.ipcService.getSetting<boolean>( SettingsKeys.enableCheckWindowPosition ).subscribe( f => this.enableCheckWindowPosition = f );
+        this.ipcService.getSetting<boolean>( SettingsKeys.hideOverlaysWhenUnfocused )
+            .subscribe( f => this.hideOverlaysWhenUnfocused = f === true );
+        this.ipcService.getSetting<string>( SettingsKeys.keepOverlaysVisibleProgramNames ).subscribe( f => {
+            this.keepOverlaysVisibleProgramNames = f ?? defaultKeepOverlaysVisibleProgramNames;
+            this.savedKeepOverlaysVisibleProgramNames = this.keepOverlaysVisibleProgramNames;
+        } );
 
         // this.ipcService.getSetting<boolean>( SettingsKeys.enableGpuAcceleration ).subscribe( f => this.enableGpuAcceleration = f );
         this.ipcService.getSetting<LogMaintenanceRules>( SettingsKeys.logMaintenanceRules ).subscribe( f => {
@@ -524,6 +540,61 @@ export class SettingsComponent implements OnInit, OnDestroy {
 
 
     
+    /**
+     * Tells whether the list of programs that keep the overlays on screen can be saved.
+     */
+    isKeepOverlaysVisibleProgramNamesValid(): boolean {
+        return keepOverlaysVisibleProgramNamesPattern.test( this.keepOverlaysVisibleProgramNames.trim() );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the list of programs that keep the overlays on screen. A wrong list is not saved, so
+     * the last valid list stays in use.
+     */
+    onKeepOverlaysVisibleProgramNamesChanged(): void {
+        if ( !this.isKeepOverlaysVisibleProgramNamesValid() ) {
+            return;
+        }
+        this.keepOverlaysVisibleProgramNames = this.keepOverlaysVisibleProgramNames.trim();
+        this.savedKeepOverlaysVisibleProgramNames = this.keepOverlaysVisibleProgramNames;
+        this.updateSetting( this.settingsKeys.keepOverlaysVisibleProgramNames, this.keepOverlaysVisibleProgramNames, 500 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Puts the list of programs that keep the overlays on screen back to its default.
+     */
+    resetKeepOverlaysVisibleProgramNames(): void {
+        this.keepOverlaysVisibleProgramNames = defaultKeepOverlaysVisibleProgramNames;
+        this.onKeepOverlaysVisibleProgramNamesChanged();
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Saves changes to the user preference.
      */
@@ -1046,7 +1117,8 @@ export class SettingsComponent implements OnInit, OnDestroy {
             return delays.readDelayMs !== 200 || delays.readErrorDelayMs !== 1000 || delays.flushDelayMs !== 1000;
         }
         if ( id === 'overlays' ) {
-            return this.enableCheckWindowPosition === false;
+            const isListChanged = this.savedKeepOverlaysVisibleProgramNames !== defaultKeepOverlaysVisibleProgramNames;
+            return this.enableCheckWindowPosition === false || isListChanged;
         }
         if ( id === 'sound' ) {
             const volumesChanged = this.speechVolume !== 100 || this.audioVolume !== 100;
