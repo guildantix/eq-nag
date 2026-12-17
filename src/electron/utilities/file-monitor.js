@@ -4,6 +4,7 @@ const { ipcRenderer } = require( 'electron' );
 // const { sendMsg, sendException } = require( './thread-comms' );
 const ThreadUtilities = require( './threading' );
 const { nagLog } = require( './nag-console' );
+const perf = require( './perf' );
 const fsp = fs.promises;
 const chunkSize = 1024 * 1024 * 384; // Max chunk possible is 512MB, but we'll use 384MB to be safe.
 const backfindChunkSize = 1024 * 1024 * 16;
@@ -405,7 +406,7 @@ class FileMonitor {
             let emptyReadCount = 0;
             let readCount = 0;
 
-            const parse = async () => {
+            const readNewLines = async () => {
 
                 let exists = fs.existsSync( this.filePath );
 
@@ -550,6 +551,18 @@ class FileMonitor {
                 }
                 
 
+            };
+
+            // Times a poll from the check to the end of the read, so it includes disk waits.
+            const parse = async () => {
+                const perfStart = perf.enabled ? perf.now() : 0;
+                try {
+                    await readNewLines();
+                } finally {
+                    if ( perf.enabled ) {
+                        perf.record( 'file-monitor: log file poll', perfStart );
+                    }
+                }
             };
 
             setTimeout( () => parse(), readDelayMs );

@@ -6368,6 +6368,11 @@ function clearAll() {
 }
 
 // Performance taps (no-ops unless Nag is started with --perf; see utilities/perf.js).
+// These counts are read every 5 seconds, to see how much the overlay window has to draw.
+perf.sample( 'renderer: DOM nodes', () => document.getElementsByTagName( '*' ).length );
+perf.sample( 'renderer: running CSS animations', () => document.getAnimations().length );
+perf.sample( 'renderer: active timers', () => timerTickComponents.length );
+perf.sample( 'renderer: floating combat text elements', () => document.getElementsByClassName( 'fct-values' ).length );
 render = perf.wrap( 'renderer: render', render );
 renderFct = perf.wrap( 'renderer: render FCT', renderFct );
 renderFct2 = perf.wrap( 'renderer: render FCT2', renderFct2 );

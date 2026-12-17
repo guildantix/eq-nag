@@ -1390,6 +1390,7 @@ let hasLoggedActiveWindowFailure = false;
 let hasLoggedOverlayVisibilityFailure = false;
 
 const checkActiveWindow = async () => {
+    const perfStart = perf.enabled ? perf.now() : 0;
     let data = undefined;
     try {
         data = await activeWindow();
@@ -1431,6 +1432,9 @@ const checkActiveWindow = async () => {
         }
     }
 
+    if ( perf.enabled ) {
+        perf.record( 'main: active window poll', perfStart );
+    }
     setTimeout( checkActiveWindow, 100 );
 };
 
