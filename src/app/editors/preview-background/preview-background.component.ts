@@ -40,8 +40,8 @@ interface WebGlRenderer {
  * The backgrounds the user can pick, in the order of the buttons.
  */
 export const PREVIEW_BACKGROUNDS: { value: PreviewBackground; label: string }[] = [
-    { value: 'light', label: 'Light' },
-    { value: 'dark', label: 'Dark' },
+    { value: 'light', label: 'Light texture' },
+    { value: 'dark', label: 'Dark texture' },
     { value: 'white', label: 'White' },
     { value: 'black', label: 'Black' },
     { value: 'colors', label: 'Colors' },
