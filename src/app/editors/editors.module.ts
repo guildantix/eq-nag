@@ -27,7 +27,7 @@ import { WebComponentsModule } from '../web-components/web-components.module';
 import { CoreModule } from '../core/core.module';
 import { TriggerActionScreenGlowComponent } from './trigger-action-screen-glow/trigger-action-screen-glow.component';
 import { TriggerActionStopwatchComponent } from './trigger-action-stopwatch/trigger-action-stopwatch.component';
-import { GamePreviewComponent } from './game-preview/game-preview.component';
+import { PreviewBackgroundComponent } from './preview-background/preview-background.component';
 import { TimerOverlayPreviewComponent } from './timer-overlay-preview/timer-overlay-preview.component';
 import { TriggerActionListComponent } from './trigger-action-list/trigger-action-list.component';
 import { TriggerHotkeysComponent } from './trigger-hotkeys/trigger-hotkeys.component';
@@ -65,7 +65,7 @@ import { PipesModule } from '../pipes/pipes.module';
         TriggerActionDeathRecapComponent,
         TriggerActionScreenGlowComponent,
         TriggerActionStopwatchComponent,
-        GamePreviewComponent,
+        PreviewBackgroundComponent,
         TimerOverlayPreviewComponent,
         TriggerHotkeysComponent,
     ],
@@ -88,7 +88,7 @@ import { PipesModule } from '../pipes/pipes.module';
         TriggerActionDeathRecapComponent,
         TriggerActionScreenGlowComponent,
         TriggerActionStopwatchComponent,
-        GamePreviewComponent,
+        PreviewBackgroundComponent,
         TriggerActionListComponent,
         TimerOverlayPreviewComponent,
         TriggerHotkeysComponent,

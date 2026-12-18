@@ -1,0 +1,18 @@
+<div class="preview-background-container-container">
+    <div #container class="preview-background-container" [ngClass]="background">
+        <div class="preview-background-options">
+            <span *ngFor="let option of options"
+                  [class.active]="option.value === background"
+                  (click)="background = option.value">{{ option.label }}</span>
+        </div>
+        <div *ngIf="background === 'chaos'" class="chaos-sprites">
+            <img class="chaos-sprite chaos-kitten" src="/assets/images/bg/bg_c01.webp" alt=""
+                 (error)="$any($event.target).style.display = 'none'">
+            <img class="chaos-sprite chaos-pizza" src="/assets/images/bg/bg_c02.webp" alt=""
+                 (error)="$any($event.target).style.display = 'none'">
+            <img class="chaos-sprite chaos-unicorn" src="/assets/images/bg/bg_c03.webp" alt=""
+                 (error)="$any($event.target).style.display = 'none'">
+        </div>
+        <ng-content></ng-content>
+    </div>
+</div>

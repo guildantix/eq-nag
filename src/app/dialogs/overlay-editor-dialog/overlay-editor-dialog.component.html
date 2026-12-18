@@ -15,7 +15,7 @@
     </div>
 
     <div class="preview-panel" *ngIf="model.overlayType === 'Alert' || model.overlayType === 'Timer'">
-        <game-preview>
+        <preview-background>
             <div class="text-preview" *ngIf="model.overlayType === 'Alert'"
                 [style.color]="previewFontColor"
                 [style.font-family]="previewFontFamily"
@@ -38,7 +38,7 @@
                 [border]="border"
                 [lineHeight]="lineHeight"
                 [groupHeaderSize]="previewGroupHeaderSize"></app-timer-overlay-preview>
-        </game-preview>
+        </preview-background>
     </div>
 
     <section class="editor-section">
