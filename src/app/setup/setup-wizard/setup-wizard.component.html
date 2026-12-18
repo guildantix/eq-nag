@@ -1,4 +1,4 @@
-<h2 mat-dialog-title>Setup</h2>
+as<h2 mat-dialog-title>Setup</h2>
 
 <mat-dialog-content class="setup-wizard">
     <mat-stepper [linear]="true" #stepper>
@@ -9,7 +9,7 @@
         </mat-step>
 
         <mat-step label="FCT" ariaLabel="FCT">
-            <div class="img-float-left"><img src="/assets/images/fct-example.png" /></div>
+            <div class="img-float-left"><img src="/assets/images/wizard/fct-example.webp" /></div>
             <p>Floating combat text will display the damage amounts from your hits or hits to you on your screen.</p>
             <p>Would you like to enable floating combat text?</p>
             <mat-slide-toggle [(ngModel)]="enableFct" name="enableFct" style="margin-bottom: 14px;">Enable FCT</mat-slide-toggle>
@@ -20,7 +20,7 @@
 
         <mat-step label="DPS Meter" ariaLabel="DPS Meter">
             
-            <div class="img-float-left"><img src="/assets/images/dps-meter.png" /></div>
+            <div class="img-float-left"><img src="/assets/images/wizard/dps-meter.webp" /></div>
             <p>DPS Meter will display the DPS and total damage for you and your group/raid members. To add people to the list, be sure to type in /who.</p>
             <p>Would you like to enable damage meters?</p>
 
@@ -41,12 +41,12 @@
                 <mat-radio-group [(ngModel)]="groupedTimers" name="groupedTimers">
                     <mat-radio-button [value]="true" class="picture-radio">
                         <div>Grouped</div>
-                        <img src="/assets/images/grouped-timer-example.png" [ngClass]="{'selected-grouping': groupedTimers === true}" />
+                        <img src="/assets/images/wizard/grouped-timer-example.webp" [ngClass]="{'selected-grouping': groupedTimers === true}" />
                     </mat-radio-button>
         
                     <mat-radio-button [value]="false" class="picture-radio">
                         <div>Linear</div>
-                        <img src="/assets/images/inline-timer-example-2.png" [ngClass]="{'selected-grouping': groupedTimers === false}" />
+                        <img src="/assets/images/wizard/inline-timer-example-2.webp" [ngClass]="{'selected-grouping': groupedTimers === false}" />
                     </mat-radio-button>
                 </mat-radio-group>
             </div>
