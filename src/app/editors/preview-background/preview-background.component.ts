@@ -245,14 +245,21 @@ export class PreviewBackgroundComponent implements AfterViewInit, OnDestroy {
 
 
     /**
-     * Watches whether the preview is on screen, so hidden previews don't hold a WebGL context.
+     * Watches whether the preview is on screen. Off screen, it frees the WebGL context and
+     * pauses the CSS animations, so hidden previews cost nothing.
      */
     private startVisibilityObserver(): void {
+        const container = this.containerRef.nativeElement;
+
+        // Paused until the observer reports that the preview is on screen.
+        container.classList.add( 'is-paused' );
+
         this.visibilityObserver = new IntersectionObserver( entries => {
             this.isVisible = entries[ entries.length - 1 ].isIntersecting;
+            container.classList.toggle( 'is-paused', !this.isVisible );
             this.updateWebGlRenderer();
         } );
-        this.visibilityObserver.observe( this.containerRef.nativeElement );
+        this.visibilityObserver.observe( container );
     }
 
 
