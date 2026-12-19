@@ -158,7 +158,7 @@ let fileMonitor = null;
 /** @type {LogHistoryManager} */
 let logHistoryMgr = new LogHistoryManager( '', '', () => { }, () => { }, () => [] );
 
-/** @type {Record<string, {trigger: LogTrigger, res: PhraseParse}>} */
+/** @type {Record<string, {trigger: LogTrigger, res: PhraseParse, isSimulated?: boolean}>} */
 let actionInstances = {};
 
 /** @type {QuickShareAuthorListTypes} */
@@ -190,6 +190,31 @@ let stopSimulation = false;
 
 /** @type {Record<string, any>} */
 let simulationCache = {};
+
+/**
+ * True while parseLogEntries runs a simulated line.  Simulated lines come with a time shift and
+ * real ones do not.
+ *
+ * @type {boolean}
+ */
+let isParsingSimulatedLine = false;
+
+/**
+ * The latest live value of each stored variable a real log line (or its delayed action) changed
+ * while a simulation ran, as a copy.  A removed variable maps to undefined.  These values come
+ * back when the simulation ends, even if a later simulated line changed the same variable.
+ *
+ * @type {Map<string, string[]|undefined>}
+ */
+const storedVariablesChangedLive = new Map();
+
+/**
+ * The latest live value of each counter a real log line (or its delayed action) changed while a
+ * simulation ran, as a copy.  A removed counter maps to undefined.
+ *
+ * @type {Map<string, any>}
+ */
+const countersChangedLive = new Map();
 
 /** @type {string[]} */
 let disabledTriggerIds = [];
@@ -503,6 +528,8 @@ function LogWatcher(character, logPosition) {
             
             simulationMaxIndex = simulationLines.length - 1;
             simulationLineIndex = -1;
+            storedVariablesChangedLive.clear();
+            countersChangedLive.clear();
             simulationId = model.simulationId;
             let simTimerId = null;
 
@@ -513,8 +540,10 @@ function LogWatcher(character, logPosition) {
 
                 const simulationStoppedChannel = `log:simulation:${simulationId}:stopped`;
 
-                storedVariables = simulationCache[ 'storedVariables' ];
-                counters = simulationCache[ 'counters' ];
+                storedVariables = keepLiveChanges( simulationCache[ 'storedVariables' ], storedVariablesChangedLive );
+                counters = keepLiveChanges( simulationCache[ 'counters' ], countersChangedLive );
+                storedVariablesChangedLive.clear();
+                countersChangedLive.clear();
                 usedConditionValues = simulationCache[ 'usedConditionValues' ];
                 cacheStoredVariables();
                 allVariablesChanged();
@@ -924,10 +953,14 @@ function LogWatcher(character, logPosition) {
  * @param {{duration?: number, instanceId?: string} | undefined} options The options.
  */
 function executeSubAction( v, options ) {
+    // A delayed action runs outside parseLogEntries, so it takes the origin of the line that
+    // started its instance: a simulated line's timer end changes variables as the simulation.
+    const wasParsingSimulatedLine = isParsingSimulatedLine;
     try {
 
         let instanceData = actionInstances[ v.instanceId ];
         if ( instanceData ) {
+            isParsingSimulatedLine = instanceData.isSimulated === true;
             let action = instanceData.trigger.actions.find( f => f.actionId === v.subAction.actionId );
             let deltaTime = 0;
 
@@ -1012,6 +1045,8 @@ function executeSubAction( v, options ) {
                 _conditionResults: instanceData?.trigger?._conditionResults,
                 _deltaTime: instanceData?.trigger?._deltaTime,
             } );
+    } finally {
+        isParsingSimulatedLine = wasParsingSimulatedLine;
     }
 }
 
@@ -1649,6 +1684,10 @@ function getStoredVariablesVersionKey( variableNames ) {
  * @param {string} key The name of the stored variable that changed.
  */
 function variableChanged( key ) {
+    if ( simulationId !== null && !isParsingSimulatedLine ) {
+        const liveValue = storedVariables[ key ];
+        storedVariablesChangedLive.set( key, Array.isArray( liveValue ) ? liveValue.slice() : liveValue );
+    }
     storedVariableVersions.set( key, ( storedVariableVersions.get( key ) ?? 0 ) + 1 );
     if ( triggerGate ) {
         triggerGate.variableChanged( key );
@@ -1675,10 +1714,43 @@ function variableChanged( key ) {
  * @param {string} key The name of the counter that changed.
  */
 function counterChanged( key ) {
+    if ( simulationId !== null && !isParsingSimulatedLine ) {
+        countersChangedLive.set( key, counters[ key ] === undefined ? undefined : copyCounters( { [ key ]: counters[ key ] } )[ key ] );
+    }
     if ( triggerGate ) {
         triggerGate.counterChanged( key );
         triggerGateChanged();
     }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Puts the latest live value of every key a real log line changed during a simulation into the
+ * backup, so restoring the backup undoes only what the simulation changed.  For example, zoning
+ * during a long simulation keeps the new CurrentZone.
+ *
+ * @param {Record<string, any>} backup The values saved before the simulation.  Changed in place.
+ * @param {Map<string, any>} liveValues The latest live value of each key a real line changed.
+ * An undefined value means the key was removed.
+ * @returns {Record<string, any>} The backup, with the live values added.
+ */
+function keepLiveChanges( backup, liveValues ) {
+    for ( const [ key, value ] of liveValues ) {
+        if ( value === undefined ) {
+            delete backup[ key ];
+        } else {
+            backup[ key ] = value;
+        }
+    }
+    return backup;
 }
 
 
@@ -2474,6 +2546,8 @@ function saveDetectedClass( detectedClassCode ) {
  */
 function parseLogEntries( raw, simulating, padTime ) {
 
+    isParsingSimulatedLine = padTime !== undefined;
+
     try {
         // let startp = performance.now(); //p
         
@@ -2846,6 +2920,8 @@ function parseLogEntries( raw, simulating, padTime ) {
 
     } catch ( error ) {
         logHistoryMgr.logError( error, raw, simulating, padTime, ErrorMessages.generalParsingError(), null );
+    } finally {
+        isParsingSimulatedLine = false;
     }
 
 }
@@ -2926,6 +3002,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         actionInstances[ instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
     } else if ( action.actionType === ActionTypes.DotTimer ) {
@@ -2939,6 +3016,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         actionInstances[ instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
     } else if ( action.actionType === ActionTypes.BeneficialTimer ) {
@@ -2972,6 +3050,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
             actionInstances[ instanceId ] = {
                 trigger: trigger,
                 res: subRes,
+                isSimulated: isParsingSimulatedLine,
             };
         }
 
@@ -3121,6 +3200,7 @@ function displayListAction( res, action, trigger ) {
         actionInstances[ list.component.instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
         list.updateListFn = ( opts ) => {
