@@ -18,7 +18,8 @@ import { QuickShareService } from '../core/quick-share.service';
 import { ShareFileService } from '../core/share-file.service';
 import { FolderConditionsDialogComponent } from './folder-conditions-dialog/folder-conditions-dialog.component';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
-import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from '../utilities/package-file-ids';
+import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from '../utilities/package-file-ids';
+import { ShareInstallReportService } from '../dialogs/share-install-report-dialog/share-install-report.service';
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
@@ -108,6 +109,7 @@ export class TriggersComponent implements OnInit {
         private readonly quickShareService: QuickShareService,
         private readonly shareFileService: ShareFileService,
         private readonly dialog: MatDialog,
+        private readonly shareInstallReportService: ShareInstallReportService,
     ) {
         
         this.dataSource.data = [];
@@ -2249,23 +2251,15 @@ export class TriggersComponent implements OnInit {
                                 // Files that collided with a different local file were stored
                                 // under new ids.  Skipped files are removed from the actions
                                 // that use them.
+                                // The users of a skipped sound are found before the remap clears
+                                // its id from them.
+                                const soundItems = buildSkippedSoundItems( getSkippedSounds( results.slice( 1 ) ), pkg.model?.triggers );
                                 remapAudioFileIds( pkg.model?.triggers, buildFileIdMap( packageFiles, results.slice( 1 ) ) );
-                                const skippedSounds = getSkippedSounds( results.slice( 1 ) );
 
                                 // Missing package overlays are caught in the main component's ngInit event.
                                 this.ipcService.installTriggerPackage( pkg ).subscribe( installResult => {
-                                    const successMessage = 'Package install complete!';
-                                    const outcomeMessage = ShareInstallResult.describeOutcome( installResult, successMessage );
-
-                                    // Sounds that were skipped are named too, so the user knows
-                                    // why a sound is missing.
-                                    let message = outcomeMessage;
-                                    if ( skippedSounds.length > 0 ) {
-                                        const outcomeText = outcomeMessage === successMessage ? 'Package install complete.' : outcomeMessage;
-                                        message = `${outcomeText}  ${describeSkippedSounds( skippedSounds )}`;
-                                    }
-
-                                    this.snackBar.open( message, 'dismiss', { duration: skippedSounds.length > 0 ? 15000 : ( outcomeMessage === successMessage ? 2500 : 8000 ) } );
+                                    ShareInstallResult.addSoundItems( installResult, soundItems );
+                                    this.shareInstallReportService.showOutcome( pkg.name, installResult, 'Package install complete!' );
                                     this.ipcService.requestTick();
                                 } );
                             }, error => {

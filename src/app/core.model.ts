@@ -2,6 +2,7 @@ import { Color, StringUtility } from './utilities';
 import * as _ from 'lodash-es';
 import { nagId } from './core/nag-id.util';
 import { TriggerPackageExportTypes, TriggerPackageProperty } from './core.decorators';
+import { describeCount, describeReportCounts, maxReportItems } from '../electron/utilities/share-report';
 
 
 export const availableFonts = {
@@ -1582,16 +1583,56 @@ export class QuickShareMetaModel {
 
 
 /**
+ * One thing an install skipped or changed, as the install report lists it. For a skipped sound the
+ * trigger fields are empty and soundFileName says which sound it was.
+ */
+export class ShareReportItem {
+
+    public kind: 'skipped' | 'corrected' | 'soundSkipped' = 'skipped';
+    /** The id of the trigger a correction was made to, so a report can cover only some triggers. */
+    public triggerId?: string;
+    public triggerName: string = '';
+    /** The folders the trigger is in, such as 'Raid / Stage 2'. */
+    public folderPath: string = '';
+    /** The field that was corrected, in words the user knows. */
+    public field?: string;
+    /** Why the trigger or sound was skipped, or what was wrong with the field. */
+    public reason: string = '';
+    /** The names of the triggers that use a skipped sound. */
+    public usedBy?: string[];
+    public soundFileName?: string;
+
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * What the app reports after installing a package or quick share: whether it was installed, how
- * many of its triggers had a field corrected, and how many were skipped because they were damaged.
+ * many triggers it held and how many were installed, and what was skipped or changed on the way,
+ * item by item.
  */
 export class ShareInstallResult {
 
     public installComplete: boolean = false;
-    public fixedCount: number = 0;
+    /** How many triggers the share held. */
+    public receivedCount: number = 0;
+    /** How many triggers were installed. */
+    public installedCount: number = 0;
+    /** How many triggers had a change that is worth reporting. */
+    public correctedCount: number = 0;
     public skippedCount: number = 0;
-    /** The names of the first few skipped triggers. */
-    public skippedNames: string[] = [];
+    public soundSkippedCount: number = 0;
+    /** What was skipped or changed. The list is cut when it is very long, see omittedItemCount. */
+    public items: ShareReportItem[] = [];
+    /** How many items were counted but left out of the list, because the list was full. */
+    public omittedItemCount: number = 0;
 
 
 
@@ -1603,27 +1644,12 @@ export class ShareInstallResult {
 
 
     /**
-     * Returns a sentence about corrected or skipped triggers, or an empty text when every trigger
-     * was fine.
+     * Returns true when something was skipped or changed, so the user has a report to read.
      *
      * @param result The result of the install.
      */
-    public static describeRepairs( result: ShareInstallResult ): string {
-
-        const sentences: string[] = [];
-
-        if ( result.skippedCount > 0 ) {
-            const isSingle = result.skippedCount === 1;
-            const names = result.skippedNames?.length > 0 ? ' (' + result.skippedNames.join( ', ' ) + ')' : '';
-
-            sentences.push( result.skippedCount + ( isSingle ? ' trigger was' : ' triggers were' ) + ' skipped because ' + ( isSingle ? 'it was' : 'they were' ) + ' damaged' + names + '.' );
-        }
-
-        if ( result.fixedCount > 0 ) {
-            sentences.push( result.fixedCount + ( result.fixedCount === 1 ? ' trigger had' : ' triggers had' ) + ' fields corrected.' );
-        }
-
-        return sentences.join( ' ' );
+    public static hasFindings( result: ShareInstallResult ): boolean {
+        return result.skippedCount > 0 || result.correctedCount > 0 || result.soundSkippedCount > 0;
     }
 
 
@@ -1648,13 +1674,14 @@ export class ShareInstallResult {
 
         if ( result.skippedCount > 0 ) {
             const isSingle = result.skippedCount === 1;
-            const names = result.skippedNames?.length > 0 ? ' (' + result.skippedNames.join( ', ' ) + ')' : '';
+            const skippedNames = ( result.items ?? [] ).filter( item => item.kind === 'skipped' ).slice( 0, 3 ).map( item => item.triggerName );
+            const names = skippedNames.length > 0 ? ' (' + skippedNames.join( ', ' ) + ')' : '';
 
             sentences.push( result.skippedCount + ( isSingle ? ' trigger was' : ' triggers were' ) + ' left out because ' + ( isSingle ? 'it can\'t' : 'they can\'t' ) + ' be shared' + names + '.' );
         }
 
-        if ( result.fixedCount > 0 ) {
-            sentences.push( result.fixedCount + ( result.fixedCount === 1 ? ' trigger was' : ' triggers were' ) + ' trimmed to fit the share limits.' );
+        if ( result.correctedCount > 0 ) {
+            sentences.push( result.correctedCount + ( result.correctedCount === 1 ? ' trigger was' : ' triggers were' ) + ' trimmed to fit the share limits.' );
         }
 
         return sentences.join( ' ' );
@@ -1681,10 +1708,20 @@ export class ShareInstallResult {
         total.installComplete = results.every( result => result.installComplete );
 
         results.forEach( result => {
-            total.fixedCount += result.fixedCount;
-            total.skippedCount += result.skippedCount;
-            total.skippedNames = total.skippedNames.concat( result.skippedNames ?? [] ).slice( 0, 3 );
+            total.receivedCount += result.receivedCount ?? 0;
+            total.installedCount += result.installedCount ?? 0;
+            total.correctedCount += result.correctedCount ?? 0;
+            total.skippedCount += result.skippedCount ?? 0;
+            total.soundSkippedCount += result.soundSkippedCount ?? 0;
+            total.omittedItemCount += result.omittedItemCount ?? 0;
+            total.items = total.items.concat( result.items ?? [] );
         } );
+
+        // The list stays as short as the one the cleaning builds, and what does not fit is counted.
+        if ( total.items.length > maxReportItems ) {
+            total.omittedItemCount += total.items.length - maxReportItems;
+            total.items = total.items.slice( 0, maxReportItems );
+        }
 
         return total;
     }
@@ -1699,21 +1736,108 @@ export class ShareInstallResult {
 
 
     /**
-     * Returns the text to show the user after an install: the success message with any repair
-     * sentence added, or a failure message when nothing could be installed.
+     * Adds the sounds that could not be installed to the result, so they are reported with the
+     * triggers.
+     *
+     * @param result The result to add the sounds to.
+     * @param soundItems The report items of the skipped sounds.
+     */
+    public static addSoundItems( result: ShareInstallResult, soundItems: ShareReportItem[] ): void {
+        result.items = result.items.concat( soundItems );
+        result.soundSkippedCount += soundItems.length;
+
+        if ( result.items.length > maxReportItems ) {
+            result.omittedItemCount += result.items.length - maxReportItems;
+            result.items = result.items.slice( 0, maxReportItems );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the text to show the user after an install. This is the success message when all
+     * went well. It is a sentence about what was skipped or corrected when something was. It is a
+     * failure message when nothing could be installed.
      *
      * @param result The result of the install.
-     * @param successMessage The message to show when the install worked.
+     * @param successMessage The message to show when the install worked and nothing was left out.
+     * @param shareName The name of what was installed.
      */
-    public static describeOutcome( result: ShareInstallResult, successMessage: string ): string {
+    public static describeOutcome( result: ShareInstallResult, successMessage: string, shareName: string ): string {
 
         if ( !result.installComplete ) {
             return 'The install failed because the shared data is damaged.';
         }
 
-        const repairs = ShareInstallResult.describeRepairs( result );
+        if ( !ShareInstallResult.hasFindings( result ) ) {
+            return successMessage;
+        }
 
-        return repairs === '' ? successMessage : successMessage + ' ' + repairs;
+        return `Installed "${shareName}": ${result.installedCount} of ${describeCount( result.receivedCount, 'trigger' )}. ${describeReportCounts( result )}.`;
+    }
+
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * The report of one install, as the report window shows it and the app log records it. It has
+ * the name of what was installed, the counts, and what was skipped or changed.
+ */
+export class ShareInstallReport {
+
+    public shareName: string = '';
+    /** False when the install failed, so the report says so instead of "0 of N". */
+    public isInstallComplete: boolean = true;
+    public receivedCount: number = 0;
+    public installedCount: number = 0;
+    public skippedCount: number = 0;
+    public correctedCount: number = 0;
+    public soundSkippedCount: number = 0;
+    public items: ShareReportItem[] = [];
+    public omittedItemCount: number = 0;
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Creates the report of an install.
+     *
+     * @param shareName The name of what was installed.
+     * @param result The result of the install, with its skipped sounds added.
+     */
+    public static fromResult( shareName: string, result: ShareInstallResult ): ShareInstallReport {
+        return Object.assign( new ShareInstallReport(), {
+            shareName: shareName,
+            isInstallComplete: result.installComplete,
+            receivedCount: result.receivedCount,
+            installedCount: result.installedCount,
+            skippedCount: result.skippedCount,
+            correctedCount: result.correctedCount,
+            soundSkippedCount: result.soundSkippedCount,
+            items: result.items,
+            omittedItemCount: result.omittedItemCount,
+        } );
     }
 
 }

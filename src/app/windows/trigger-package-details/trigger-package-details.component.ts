@@ -10,7 +10,8 @@ import { forkJoin, Observable, of, timer } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ColoredString } from 'src/app/dialogs/dialog.model';
-import { buildFileIdMap, describeSkippedSounds, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from 'src/app/utilities/package-file-ids';
+import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from 'src/app/utilities/package-file-ids';
+import { ShareInstallReportService } from 'src/app/dialogs/share-install-report-dialog/share-install-report.service';
 
 /**
  * Shows one library package with its triggers and lets the user install or uninstall it.
@@ -39,7 +40,14 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges {
     @Output() public onPackageDeleted: EventEmitter<void> = new EventEmitter<void>();
     @ViewChild( 'newTriggersTable', { static: true } ) newTriggersTable: MatTable<PackageTrigger>;
 
-    constructor( private ipcService: IpcService, private dialogService: DialogService, private libraryService: TriggerLibraryService, private settingsService: SettingsService, private snackBar: MatSnackBar ) { }
+    constructor(
+        private ipcService: IpcService,
+        private dialogService: DialogService,
+        private libraryService: TriggerLibraryService,
+        private settingsService: SettingsService,
+        private snackBar: MatSnackBar,
+        private shareInstallReportService: ShareInstallReportService,
+    ) { }
 
     ngOnInit() {
         this.ipcService.getAuthor().subscribe( author => {
@@ -305,24 +313,17 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges {
         } );
         
         forkJoin( importTasks ).subscribe( results => {
+            // The users of a skipped sound are found before the remap clears its id from them.
+            const soundItems = buildSkippedSoundItems( getSkippedSounds( results.slice( 1 ) ), triggerPackage.model?.triggers );
+
             // Files that collided with a different local file were stored under new ids.
             // Skipped files are removed from the actions that use them.
             remapAudioFileIds( triggerPackage.model?.triggers, buildFileIdMap( packageFiles, results.slice( 1 ) ) );
-            const skippedSounds = getSkippedSounds( results.slice( 1 ) );
 
             // Missing package overlays are caught in the this component's ngInit event.
             this.ipcService.installTriggerPackage( triggerPackage ).subscribe( installResult => {
-                const successMessage = 'Package install complete!';
-                const outcomeMessage = ShareInstallResult.describeOutcome( installResult, successMessage );
-
-                // Sounds that were skipped are named too, so the user knows why a sound is missing.
-                let message = outcomeMessage;
-                if ( skippedSounds.length > 0 ) {
-                    const outcomeText = outcomeMessage === successMessage ? 'Package install complete.' : outcomeMessage;
-                    message = `${outcomeText}  ${describeSkippedSounds( skippedSounds )}`;
-                }
-
-                this.snackBar.open( message, 'dismiss', { duration: skippedSounds.length > 0 ? 15000 : ( outcomeMessage === successMessage ? 2500 : 8000 ) } );
+                ShareInstallResult.addSoundItems( installResult, soundItems );
+                this.shareInstallReportService.showOutcome( triggerPackage.name, installResult, 'Package install complete!' );
                 this.ipcService.requestTick();
                 this.isInstalled = installResult.installComplete;
             } );

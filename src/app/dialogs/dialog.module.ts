@@ -37,6 +37,8 @@ import { MonitorSelectDialogComponent } from './monitor-select-dialog/monitor-se
 import { QuestionDialogComponent } from './question-dialog/question-dialog.component';
 import { JoinChatRoomDialogComponent } from './join-chat-room-dialog/join-chat-room-dialog.component';
 import { TriggerHotkeyDialogComponent } from './trigger-hotkey-dialog/trigger-hotkey-dialog.component';
+import { ShareInstallReportDialogComponent } from './share-install-report-dialog/share-install-report-dialog.component';
+import { ShareInstallSnackBarComponent } from './share-install-report-dialog/share-install-snack-bar.component';
 
 @NgModule( {
     imports: [
@@ -107,6 +109,8 @@ import { TriggerHotkeyDialogComponent } from './trigger-hotkey-dialog/trigger-ho
         MonitorSelectDialogComponent,
         JoinChatRoomDialogComponent,
         TriggerHotkeyDialogComponent,
+        ShareInstallReportDialogComponent,
+        ShareInstallSnackBarComponent,
     ],
     providers: [
         DialogService,
