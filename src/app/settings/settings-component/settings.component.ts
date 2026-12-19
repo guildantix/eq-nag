@@ -710,7 +710,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     private buildDeathRecapAction( capturePhrase: CapturePhrase ): TriggerAction {
         const action = new TriggerAction();
         action.phrases = [ capturePhrase.phraseId ];
-        action.actionType = ActionTypes.DisplayDeathRecap;
+        action.actionType = ActionTypes.Features;
         action.actionId = nagId();
         return action;
     }

@@ -29,12 +29,11 @@ var ActionTypes = {
     '8': 'Counter',
     '9': 'Clipboard',
     '10': 'BeneficialTimer',
-    '11': 'DisplayDeathRecap',
+    '11': 'Features',
     '12': 'ScreenGlow',
     '13': 'ClearAll',
     '14': 'Stopwatch',
     '15': 'List',
-    '16': 'DisplayPushRecap',
     DisplayText: 0,
     PlayAudio: 1,
     Speak: 2,
@@ -46,14 +45,42 @@ var ActionTypes = {
     Counter: 8,
     Clipboard: 9,
     BeneficialTimer: 10,
-    DisplayDeathRecap: 11,
+    Features: 11,
     ScreenGlow: 12,
     ClearAll: 13,
     Stopwatch: 14,
     List: 15,
-    DisplayPushRecap: 16,
 
 }
+
+
+
+
+
+
+
+
+
+
+/**
+ * Action type 16 was "Display Push Recap" in 0.2.30 and 0.2.31. It is gone from ActionTypes, but
+ * old stored triggers and shared triggers still carry it. The migration and the share normaliser
+ * turn it into the Features action (type 11) with the push-recap feature.
+ * Never reuse 16 for a new action type. A shared trigger with 16 is converted to Features > Push
+ * Recap on install, so a new type 16 would arrive as the wrong action. The next new type is 17.
+ */
+const legacyPushRecapActionType = 16;
+
+
+
+
+
+/**
+ * The Features action key of Push Recap. A Features action with no key runs Death Recap, the
+ * only feature that existed before the key did. Keys are readable text and are never renumbered,
+ * because shared triggers carry them.
+ */
+const pushRecapFeatureKey = 'push-recap';
 
 const LogTypes = {
     
@@ -99,10 +126,8 @@ var getActionLabel = ( actionType ) => {
             return 'Clipboard';
         case ActionTypes.BeneficialTimer:
             return 'Beneficial Timer';
-        case ActionTypes.DisplayDeathRecap:
-            return 'Display Death Recap';
-        case ActionTypes.DisplayPushRecap:
-            return 'Display Push Recap';
+        case ActionTypes.Features:
+            return 'Features';
         case ActionTypes.ScreenGlow:
             return 'Screen Glow';
         case ActionTypes.ClearAll:
@@ -285,6 +310,13 @@ class TriggerAction {
     actionId = null;
     /** @type {ActionTypes} */
     actionType = ActionTypes.DisplayText;
+    /**
+     * Which feature a Features action runs. Missing or empty runs Death Recap, 'push-recap' runs
+     * Push Recap.
+     *
+     * @type {string}
+     */
+    featureKey;
     /** @type {string} */
     overlayId;
     /** @type {string} */
@@ -1007,6 +1039,8 @@ module.exports = {
     Trigger,
     TriggerAction,
     ActionTypes,
+    legacyPushRecapActionType,
+    pushRecapFeatureKey,
     LogTypes,
     CapturePhrase,
     ExternalDataSources,

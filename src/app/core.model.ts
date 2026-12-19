@@ -91,14 +91,61 @@ export enum ActionTypes {
     Counter = 8,
     Clipboard = 9,
     BeneficialTimer = 10,
-    DisplayDeathRecap = 11,
+    Features = 11,
     ScreenGlow = 12,
     ClearAll = 13,
     Stopwatch = 14,
     List = 15,
-    DisplayPushRecap = 16,
+    // 16 was "Display Push Recap". Never reuse it: shared triggers with 16 become Features >
+    // Push Recap. The next new action type is 17.
 
 }
+
+
+
+
+
+
+
+
+
+
+/**
+ * A feature the Features action can run.
+ * The key is stored on the action as featureKey: readable text, never renumbered, because shared
+ * triggers carry it. A missing or empty key is Death Recap, which existed before the key did.
+ */
+export interface TriggerFeature {
+    key: string;
+    label: string;
+    icon: string;
+    description: string;
+}
+
+
+
+
+
+
+
+
+
+
+/** The features the Features action can run, Death Recap first. */
+export const TriggerFeatures: TriggerFeature[] = [
+    {
+        key: '',
+        label: 'Death Recap',
+        icon: 'sick',
+        description: 'Displays the Death Recap window.',
+    },
+    {
+        key: 'push-recap',
+        label: 'Push Recap',
+        icon: 'open_with',
+        description: 'Displays the Push Recap window for the last boss kill in the log.',
+    },
+];
 
 export enum QuickShareAuthorListTypes {
     
@@ -143,7 +190,6 @@ export const actionOverlayMap: Record<number, 'Log' | 'Alert' | 'Timer' | 'FCT' 
     13: '',
     14: 'Timer',
     15: '',
-    16: '',
 };
 
 export function ActionTypeLabels(actionType: ActionTypes): string {
@@ -160,8 +206,7 @@ export function ActionTypeLabels(actionType: ActionTypes): string {
         actionType === ActionTypes.Counter ? 'Counter' :
         actionType === ActionTypes.Clipboard ? 'Clipboard' :
         actionType === ActionTypes.BeneficialTimer ? 'Beneficial Timer' :
-        actionType === ActionTypes.DisplayDeathRecap ? 'Display Death Recap' :
-        actionType === ActionTypes.DisplayPushRecap ? 'Display Push Recap' :
+        actionType === ActionTypes.Features ? 'Features' :
         actionType === ActionTypes.ScreenGlow ? 'Screen Glow' :
         actionType === ActionTypes.ClearAll ? 'Clear All' :
         actionType === ActionTypes.Stopwatch ? 'Stopwatch' :
@@ -182,8 +227,7 @@ export function ActionTypeIcons( actionType: ActionTypes ): string {
         actionType === ActionTypes.Counter ? 'exposure_plus_1' :
         actionType === ActionTypes.Clipboard ? 'content_copy' :
         actionType === ActionTypes.BeneficialTimer ? 'watch_later' :
-        actionType === ActionTypes.DisplayDeathRecap ? 'sick' :
-        actionType === ActionTypes.DisplayPushRecap ? 'open_with' :
+        actionType === ActionTypes.Features ? 'extension' :
         actionType === ActionTypes.ScreenGlow ? 'brightness_5' :
         actionType === ActionTypes.ClearAll ? 'layers_clear' :
         actionType === ActionTypes.Stopwatch ? 'timer' :
@@ -944,6 +988,11 @@ export class TriggerAction extends TriggerActionProperties {
 
     public actionId: string;
     public actionType: ActionTypes;
+    /**
+     * Which feature a Features action runs. Missing or empty runs Death Recap, 'push-recap' runs
+     * Push Recap.
+     */
+    public featureKey?: string;
     public phrases: string[] = [];
     public name: string;
     public displayText: string;

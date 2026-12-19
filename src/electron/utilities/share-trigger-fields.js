@@ -12,7 +12,7 @@
  * (no id, no name, no usable capture phrase) is skipped. Nothing here ever throws.
  */
 
-const { ActionTypes } = require( '../data/models/trigger' );
+const { ActionTypes, legacyPushRecapActionType, pushRecapFeatureKey } = require( '../data/models/trigger' );
 const { nagId } = require( './nag-id' );
 const { serverShareLimits, fileShareLimits } = require( './share-limits' );
 
@@ -38,6 +38,18 @@ const maxSkippedNameLength = 60;
  * accepted by shares as soon as it is added there, with no second list to keep in step.
  */
 const highestActionType = Math.max( ...Object.values( ActionTypes ).filter( value => typeof value === 'number' ) );
+/**
+ * The shape of a feature key: lowercase words joined by hyphens, as in 'push-recap'. Unknown keys
+ * are kept, because a newer Nag may know them, but they never run here.
+ */
+const featureKeyPattern = /^[a-z0-9-]{1,40}$/;
+/**
+ * Replaces a feature key that is not a text of that shape. Examples are an object, a list, a
+ * number, a boolean, null or a badly formed text. The action stays on the Features type with a key
+ * that nothing runs. A damaged key can then never fall back to opening Death Recap. A missing or
+ * empty key is not damaged: it means Death Recap.
+ */
+const unusableFeatureKey = 'unknown';
 /** Returned by a field cleaner when the value can not be kept. */
 const dropField = Symbol( 'dropField' );
 /**
@@ -47,6 +59,7 @@ const dropField = Symbol( 'dropField' );
 const actionTextFields = [
     'phraseId',
     'actionId',
+    'featureKey',
     'overlayId',
     'name',
     'displayText',
@@ -1074,7 +1087,8 @@ function cleanVariableAssignment( assignment, tally, limits ) {
 
 /**
  * Cleans one action. An action without a known action type is dropped, because the
- * watcher can not run it.
+ * watcher can not run it. The Push Recap action (type 16, in 0.2.30 and 0.2.31) is first turned
+ * into the Features action with the push-recap feature. It is then not dropped as an unknown type.
  *
  * @param {any} action The action to clean.
  * @param {{ repairCount: number }} tally Counts each change made.
@@ -1082,6 +1096,27 @@ function cleanVariableAssignment( assignment, tally, limits ) {
  */
 function cleanAction( action, tally, limits ) {
     const cleaned = cleanKnownFields( action, actionFieldTypes, tally, limits );
+
+    if ( cleaned !== null && cleaned.actionType === legacyPushRecapActionType ) {
+        cleaned.actionType = ActionTypes.Features;
+        cleaned.featureKey = pushRecapFeatureKey;
+        tally.repairCount++;
+    } else if ( cleaned !== null && cleaned.actionType !== ActionTypes.Features ) {
+        if ( cleaned.featureKey !== undefined ) {
+            delete cleaned.featureKey;
+            tally.repairCount++;
+        }
+    } else if ( cleaned !== null ) {
+        // The key is read from the source: the field cleaner turns numbers into text and keeps
+        // null.
+        const sourceKey = action.featureKey;
+        const isWellFormedKey = typeof sourceKey === 'string' && featureKeyPattern.test( sourceKey );
+
+        if ( sourceKey !== undefined && sourceKey !== '' && !isWellFormedKey ) {
+            cleaned.featureKey = unusableFeatureKey;
+            tally.repairCount++;
+        }
+    }
 
     if ( cleaned === null || !Number.isInteger( cleaned.actionType ) || cleaned.actionType < 0 || cleaned.actionType > highestActionType ) {
         return null;

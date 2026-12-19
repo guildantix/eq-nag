@@ -16,6 +16,7 @@ const require = createRequire( import.meta.url );
 const repositoryRoot = path.resolve( path.dirname( fileURLToPath( import.meta.url ) ), '..' );
 const AdmZip = require( 'adm-zip' );
 const shareFile = require( path.join( repositoryRoot, 'src/electron/utilities/share-file.js' ) );
+const shareFields = require( path.join( repositoryRoot, 'src/electron/utilities/share-trigger-fields.js' ) );
 
 const appVersion = '0.2.31';
 const workFolder = fs.mkdtempSync( path.join( os.tmpdir(), 'share-file-check-' ) );
@@ -180,6 +181,34 @@ try {
     expectThat( readTriggers[ 0 ]?.triggerId === 'trig-aaa' && readTriggers[ 0 ]?.name === 'Soandso tell alert', 'the first trigger is intact' );
     expectThat( readTriggers[ 1 ]?.triggerId === 'trig-bbb' && readTriggers[ 1 ]?.name === 'Soandso slain alert', 'the second trigger is intact' );
     expectThat( goodResult.ok && goodResult.manifest.app === 'EQNAG', 'the manifest comes back' );
+
+    // Action types, as the installer cleans them. The pre-release Push Recap type becomes the
+    // Features action. A damaged feature key can never fall back to Death Recap. A key on any
+    // other action type is removed.
+    const sharedActions = [
+        { actionId: 'act-legacy', actionType: 16 },
+        { actionId: 'act-bad-text', actionType: 11, featureKey: 'Bad Key!' },
+        { actionId: 'act-object', actionType: 11, featureKey: { a: 1 } },
+        { actionId: 'act-null', actionType: 11, featureKey: null },
+        { actionId: 'act-number', actionType: 11, featureKey: 5 },
+        { actionId: 'act-future', actionType: 11, featureKey: 'future-thing' },
+        { actionId: 'act-death', actionType: 11 },
+        { actionId: 'act-new-type', actionType: 17 },
+        { actionId: 'act-text', actionType: 0, featureKey: 'push-recap' },
+    ];
+    const actionResult = shareFields.normalizeSharedTriggers( [ { triggerId: 'trig-act', name: 'Soandso action check', capturePhrases: [ { phraseId: 'phrase-1', phrase: 'Soandso tells you' } ], actions: sharedActions } ] );
+    const readActions = actionResult.triggers[ 0 ]?.actions ?? [];
+    const findAction = actionId => readActions.find( action => action.actionId === actionId );
+    expectThat( actionResult.triggers.length === 1, 'the trigger with the action cases is kept' );
+    expectThat( findAction( 'act-legacy' )?.actionType === 11 && findAction( 'act-legacy' )?.featureKey === 'push-recap', 'action type 16 becomes Features with the push-recap key' );
+    expectThat( findAction( 'act-bad-text' )?.featureKey === 'unknown', 'a badly formed feature key becomes unknown' );
+    expectThat( findAction( 'act-object' )?.featureKey === 'unknown', 'a feature key that is an object becomes unknown' );
+    expectThat( findAction( 'act-null' )?.featureKey === 'unknown', 'a feature key that is null becomes unknown' );
+    expectThat( findAction( 'act-number' )?.featureKey === 'unknown', 'a feature key that is a number becomes unknown' );
+    expectThat( findAction( 'act-future' )?.featureKey === 'future-thing', 'a well-formed key this version does not know is kept' );
+    expectThat( findAction( 'act-death' )?.actionType === 11 && findAction( 'act-death' )?.featureKey === undefined, 'a Features action without a key stays Death Recap' );
+    expectThat( findAction( 'act-new-type' ) === undefined, 'an action type above the highest known type is dropped' );
+    expectThat( findAction( 'act-text' )?.actionType === 0 && findAction( 'act-text' )?.featureKey === undefined, 'a feature key on an action that is not Features is removed' );
 
     // A high ratio entry whose header tells the truth is refused from the declared size alone.
     const honestBomb = buildZip( Buffer.alloc( shareFile.maxUnpackedBytes + 1024 * 1024 ) ).toBuffer();

@@ -1,5 +1,5 @@
 import { Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
-import { ActionTypeIcons, ActionTypeLabels, ActionTypes, CapturePhrase, OverlayWindowModel, TriggerAction } from 'src/app/core.model';
+import { ActionTypeIcons, ActionTypeLabels, ActionTypes, CapturePhrase, OverlayWindowModel, TriggerAction, TriggerFeatures } from 'src/app/core.model';
 import { DialogService } from 'src/app/dialogs/dialog.service';
 import { IpcService } from 'src/app/ipc.service';
 import { MatMenuTrigger } from '@angular/material/menu';
@@ -145,6 +145,28 @@ export class TriggerActionsComponent implements OnInit {
 
     
     /**
+     * Returns the name of the feature a Features action runs, for the action's summary line.
+     * A missing key is Death Recap; a key this version does not know is shown as is.
+     *
+     * @param action The Features action to describe.
+     */
+    public featureLabel( action: TriggerAction ): string {
+        const featureKey = action.featureKey ?? '';
+        const feature = TriggerFeatures.find( knownFeature => knownFeature.key === featureKey );
+
+        return feature ? feature.label : `Unknown (${featureKey})`;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Returns a list of trigger actions not matching the given id.
      * 
      * @param actionId The action id to exclude.
@@ -224,6 +246,11 @@ export class TriggerActionsComponent implements OnInit {
      */
     public selectActionType( action: TriggerAction, selectedType: ActionTypes, menuTrigger: MatMenuTrigger ): void {
         action.actionType = selectedType;
+        // A feature key only means something on a Features action. Drop it so it is not
+        // exported with another action type and does not return when Features is picked again.
+        if ( selectedType !== ActionTypes.Features ) {
+            delete action.featureKey;
+        }
         this.actionsChange.emit( this.actions ); // Let the parent component react immediately.
         menuTrigger.closeMenu();
     }
