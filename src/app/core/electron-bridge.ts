@@ -1,8 +1,9 @@
 /**
  * The only place in the Angular app that touches `window.api`, the object the preload script
  * exposes through the context bridge. The transport stays behind one class. So a move to
- * another shell (for example Tauri) replaces only this file and the main-process side, not
- * every component. Only IpcService may use it. Components go through IpcService.
+ * another shell (for example Tauri) replaces this file on the window side, not every component.
+ * The main-process side, the worker windows and the overlays still need their own work.
+ * Only IpcService may use it. Components go through IpcService.
  * Run `node tools/electron-bridge-check.mjs` to see the rule enforced.
  */
 export class ElectronBridge {
