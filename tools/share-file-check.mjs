@@ -182,10 +182,9 @@ try {
     expectThat( readTriggers[ 1 ]?.triggerId === 'trig-bbb' && readTriggers[ 1 ]?.name === 'Soandso slain alert', 'the second trigger is intact' );
     expectThat( goodResult.ok && goodResult.manifest.app === 'EQNAG', 'the manifest comes back' );
 
-    // Action types, as the installer cleans them: the pre-release Push Recap type
-    // becomes the Features
-    // action, a damaged feature key can never fall back to Death Recap, and a key on any other
-    // action type is removed.
+    // Action types, as the installer cleans them. The pre-release Push Recap type becomes the
+    // Features action. A damaged feature key can never fall back to Death Recap. A key on any
+    // other action type is removed.
     const sharedActions = [
         { actionId: 'act-legacy', actionType: 16 },
         { actionId: 'act-bad-text', actionType: 11, featureKey: 'Bad Key!' },

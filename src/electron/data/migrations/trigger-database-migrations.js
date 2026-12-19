@@ -1021,7 +1021,7 @@ function executeDataMigration( data ) {
     if ( data.version < 98 ) {
 
         // The Push Recap action (type 16, in 0.2.30 and 0.2.31) became the Features action
-        // (type 11) with the push-recap feature, so the Action menu holds general actions only.
+        // (type 11) with the push-recap feature. The Action menu then holds general actions only.
         data?.triggers?.forEach( trigger => {
             trigger?.actions?.forEach( action => {
                 if ( action?.actionType === legacyPushRecapActionType ) {

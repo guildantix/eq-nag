@@ -66,8 +66,8 @@ export class TriggerActionFeaturesComponent {
 
 
     /**
-     * Returns the chosen feature, or undefined when the key is one this version does not know
-     * (a newer Nag shared it), in which case the action runs nothing.
+     * Returns the chosen feature. Returns undefined when this version does not know the key,
+     * because a newer Nag shared it. The action then runs nothing.
      */
     public get selectedFeature(): TriggerFeature | undefined {
         return this.features.find( feature => feature.key === this.selectedFeatureKey );

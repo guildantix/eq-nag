@@ -44,10 +44,10 @@ const highestActionType = Math.max( ...Object.values( ActionTypes ).filter( valu
  */
 const featureKeyPattern = /^[a-z0-9-]{1,40}$/;
 /**
- * Replaces a feature key that is not a text of that shape (an object, a list, a number, a boolean,
- * null or a badly formed text). The action stays on the Features type with a key nothing runs, so
- * a damaged key can never fall back to opening Death Recap. A missing or empty key is not damaged:
- * it means Death Recap.
+ * Replaces a feature key that is not a text of that shape. Examples are an object, a list, a
+ * number, a boolean, null or a badly formed text. The action stays on the Features type with a key
+ * that nothing runs. A damaged key can then never fall back to opening Death Recap. A missing or
+ * empty key is not damaged: it means Death Recap.
  */
 const unusableFeatureKey = 'unknown';
 /** Returned by a field cleaner when the value can not be kept. */
@@ -1087,8 +1087,8 @@ function cleanVariableAssignment( assignment, tally, limits ) {
 
 /**
  * Cleans one action. An action without a known action type is dropped, because the
- * watcher can not run it. The Push Recap action (type 16, in 0.2.30 and 0.2.31) is turned into the
- * Features action with the push-recap feature first, so it is not dropped as an unknown type.
+ * watcher can not run it. The Push Recap action (type 16, in 0.2.30 and 0.2.31) is first turned
+ * into the Features action with the push-recap feature. It is then not dropped as an unknown type.
  *
  * @param {any} action The action to clean.
  * @param {{ repairCount: number }} tally Counts each change made.
