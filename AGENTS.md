@@ -35,6 +35,8 @@ untrusted input.
   and its DevTools windows).
 - Style check of your changes: `npm run lint`. Fix everything it reports on
   the lines you changed before you finish.
+- Electron bridge check: `npm run check:electron-bridge`. Angular code must call
+  Electron only through `IpcService`.
 - Performance test: `npm run perf -- --log <EverQuest log>`
   (`tools/perf/README.md`).
 

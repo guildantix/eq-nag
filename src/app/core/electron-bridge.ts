@@ -44,7 +44,8 @@ export class ElectronBridge {
 
     /**
      * The main-process logger of the preload script, so renderer messages land in the same log
-     * file as the main process.
+     * file as the main process. Unlike `ipc` it has no `?.`: the old code read `window.api.logger`
+     * directly and threw outside Electron, and the bridge keeps that behaviour.
      */
     public get logger(): Window[ 'api' ][ 'logger' ] {
         return window.api.logger;
