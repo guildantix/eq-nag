@@ -176,7 +176,7 @@ function buildTrigger( triggerId, name, capturePhrases ) {
 
     expectThat( result.model.triggers[ 0 ].capturePhrases.length === 1, 'the empty phrase is removed' );
     expectThat( result.correctedCount === 1 && result.items.length === 1, 'the removal is reported once' );
-    expectThat( item?.kind === 'corrected' && item.field === 'Capture phrases', 'the report names the capture phrases field' );
+    expectThat( item?.kind === 'corrected' && item.field === 'capturePhrases[1]', 'the report names the path of the removed phrase' );
     expectThat( /no text/.test( item?.reason ?? '' ), 'the report says why the phrase was removed' );
     expectThat( item?.triggerName === 'Soandso casts a spell' && item.folderPath === 'Raid / Stage 2', 'the report gives the name and the folder path' );
 }
@@ -189,13 +189,13 @@ function buildTrigger( triggerId, name, capturePhrases ) {
     const item = result.items[ 0 ];
 
     expectThat( result.model.triggers[ 0 ].comments.length === limits.maxTextLength, 'long text is cut to the limit' );
-    expectThat( item?.field === 'Comments', 'the report names the field that was cut' );
-    expectThat( /longer than 100,000 characters and was cut/.test( item?.reason ?? '' ), 'the report says why the text was cut' );
+    expectThat( item?.field === 'comments', 'the report names the field that was cut' );
+    expectThat( /longer than 100,000 characters\. Nag cut it\./.test( item?.reason ?? '' ), 'the report says why the text was cut' );
 
     const nameResult = cleanShare( [ Object.assign( buildTrigger( 'long-name', 'x', [ { phraseId: 'p', phrase: 'hello' } ] ), { name: longName } ) ] );
     const nameItem = nameResult.items[ 0 ];
 
-    expectThat( nameItem?.field === 'Name' && nameItem.triggerName.length <= 123, 'a cut name is reported as Name, with a short name in the list' );
+    expectThat( nameItem?.field === 'name' && nameItem.triggerName.length <= 123, 'a cut name is reported as name, with a short name in the list' );
 }
 
 // 4. A skipped trigger has a reason, and a deeper field names its place.
@@ -209,7 +209,7 @@ function buildTrigger( triggerId, name, capturePhrases ) {
     const removedAction = result.items.find( item => item.triggerName === 'Soandso action' );
 
     expectThat( result.skippedCount === 1 && skipped?.reason === 'It has no name.', 'a trigger with no name is skipped with its reason' );
-    expectThat( removedAction?.field === 'Actions' && removedAction.folderPath === 'Raid', 'an action of an unknown type is reported with the folder path of its trigger' );
+    expectThat( removedAction?.field === 'actions[0]' && removedAction.folderPath === 'Raid', 'an action of an unknown type is reported with the folder path of its trigger' );
 }
 
 // 5. What the app writes itself, and the tidying of older data, produce no report at all.
@@ -395,16 +395,146 @@ function buildTrigger( triggerId, name, capturePhrases ) {
 
     expectThat( cleaned.useCooldown === true && cleaned.enabled === false, 'trigger booleans written as words or numbers are converted' );
     expectThat( cleaned.capturePhrases[ 0 ].ignoreCase === true && cleaned.capturePhrases[ 0 ].useRegEx === false, 'phrase booleans are converted too' );
-    expectThat( result.items.length === 1 && result.items[ 0 ].field === 'Action: Flash', 'only the value that is not a boolean is reported' );
+    expectThat( result.items.length === 1 && result.items[ 0 ].field === 'actions[0].flash', 'only the value that is not a boolean is reported' );
 }
 
-// 7d. Field labels read well.
+// 7d. Fields are named by their JSON path.
 {
-    const result = cleanShare( [ Object.assign( buildTrigger( 'label', 'Soandso label', [ { phraseId: 'p', phrase: 'hi', useRegEx: {} } ] ), { allakhazamUrl: [] } ) ] );
+    const result = cleanShare( [ Object.assign( buildTrigger( 'label', 'Soandso label', [ { phraseId: 'p', phrase: 'hi' }, { phraseId: 'q', phrase: 'ho', useRegEx: {} } ] ), { allakhazamUrl: [] } ) ] );
     const fields = result.items.map( item => item.field );
 
-    expectThat( fields.includes( 'Capture phrase: Use regular expression' ), 'useRegEx reads as Use regular expression' );
-    expectThat( fields.includes( 'Allakhazam URL' ), 'allakhazamUrl reads as Allakhazam URL' );
+    expectThat( fields.includes( 'capturePhrases[1].useRegEx' ), 'a field of a capture phrase is named by its path' );
+    expectThat( fields.includes( 'allakhazamUrl' ), 'a field of the trigger is named by its key' );
+}
+
+// 7e. A null phrase id in an action is reported at its path, with what the value was.
+{
+    const trigger = buildTrigger( 'null-phrase', 'Soandso null phrase', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.actions = [ { actionType: 0, phrases: [ 'p', null ] } ];
+
+    const result = cleanShare( [ trigger ] );
+    const item = result.items[ 0 ];
+
+    expectThat( result.items.length === 1 && item.field === 'actions[0].phrases[1]', 'a null phrase link is reported at actions[0].phrases[1]' );
+    expectThat( item?.reason === 'The value was null, not text. Nag removed it.', 'the reason says the value was null' );
+    expectThat( result.model.triggers[ 0 ].actions[ 0 ].phrases.length === 1, 'the null phrase link is removed' );
+    expectThat( shareReport.describeReportItem( item ) === 'corrected trigger "Raid / Stage 2 / Soandso null phrase": field "actions[0].phrases[1]": The value was null, not text. Nag removed it.', 'the console line reads well' );
+}
+
+// 7f. An action with no usable actionType is reported at its place in the list.
+{
+    const trigger = buildTrigger( 'empty-action', 'Soandso empty action', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.actions = Array.from( { length: 12 }, () => ( { actionType: 0 } ) );
+    trigger.actions.push( { actionType: null } );
+    trigger.actions.push( { name: 'Soandso without type' } );
+    trigger.actions.push( { actionType: 9999 } );
+    trigger.actions.push( { actionType: null } );
+
+    const result = cleanShare( [ trigger ] );
+    const reasonByField = new Map( result.items.map( item => [ item.field, item.reason ] ) );
+
+    expectThat( result.model.triggers[ 0 ].actions.length === 12, 'the four actions without a known type are removed' );
+    expectThat( /^The action has no actionType \(it is null\)\. Nag removed it\. Also in 1 other entry\.$/.test( reasonByField.get( 'actions[12]' ) ?? '' ), 'the null actionType is reported at actions[12], with a count of the others' );
+    expectThat( result.items.length === 3, 'the three flaws are three lines, because the reasons differ' );
+    expectThat( reasonByField.get( 'actions[13]' ) === 'The action has no actionType (it is missing). Nag removed it.', 'a missing actionType is reported at its own path' );
+    expectThat( reasonByField.get( 'actions[14]' ) === 'The actionType is not a known number. Nag removed the action.', 'an unknown actionType number is reported without the number' );
+}
+
+// 7f2. Different wrong action type numbers join into one line. A text type has one line only.
+{
+    const trigger = buildTrigger( 'type-numbers', 'Soandso type numbers', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.actions = [ { actionType: 1000 }, { actionType: 2000 }, { actionType: -5 }, { actionType: 'abc' } ];
+
+    const result = cleanShare( [ trigger ] );
+    const reasonByField = new Map( result.items.map( item => [ item.field, item.reason ] ) );
+
+    expectThat( result.items.length === 2, 'three wrong numbers and one text type are two lines' );
+    expectThat( reasonByField.get( 'actions[0]' ) === 'The actionType is not a known number. Nag removed the action. Also in 2 other entries.', 'wrong numbers join into one line' );
+    expectThat( reasonByField.get( 'actions[3]' ) === 'The actionType was text, not a number. Nag removed the action.', 'a text actionType is reported once, at the action' );
+    expectThat( !reasonByField.has( 'actions[3].actionType' ), 'the actionType field has no line of its own' );
+}
+
+// 7f3. A removed entry is named after its list.
+{
+    const trigger = buildTrigger( 'entry-names', 'Soandso entry names', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.conditions = [ null ];
+    trigger.classLevels = [ 5 ];
+    trigger.hotkeys = [ [] ];
+    trigger.actions = [ { actionType: 0, hideConditions: [ null ], endedSubActions: [ true ], excludeTargets: [ null ] } ];
+
+    const reasonByField = new Map( cleanShare( [ trigger ] ).items.map( item => [ item.field, item.reason ] ) );
+
+    expectThat( reasonByField.get( 'conditions[0]' ) === 'The condition was null, not an object. Nag removed it.', 'a condition is named' );
+    expectThat( reasonByField.get( 'classLevels[0]' ) === 'The class level was a number, not an object. Nag removed it.', 'a class level is named' );
+    expectThat( reasonByField.get( 'hotkeys[0]' ) === 'The hotkey was a list, not an object. Nag removed it.', 'a hotkey is named' );
+    expectThat( reasonByField.get( 'actions[0].hideConditions[0]' ) === 'The condition was null, not an object. Nag removed it.', 'a hide condition is named' );
+    expectThat( reasonByField.get( 'actions[0].endedSubActions[0]' ) === 'The sub-action was true or false, not an object. Nag removed it.', 'a sub-action is named' );
+    expectThat( reasonByField.get( 'actions[0].excludeTargets[0]' ) === 'The phrase was null, not an object. Nag removed it.', 'an exclude target is named a phrase' );
+}
+
+// 7f4. Size and limit reasons read in the same form.
+{
+    const limits = shareFields.serverShareLimits;
+    const trigger = buildTrigger( 'limits', 'Soandso limits', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.actions = [ { actionType: 0, timerIcon: 'i'.repeat( limits.maxIconLength + 1 ), hotkeys: 1 } ];
+    trigger.hotkeys = Array.from( { length: 1001 }, () => ( { hotkeyId: 'h' } ) );
+
+    const result = cleanShare( [ trigger, Object.assign( buildTrigger( 'ids', 'Soandso ids', [ { phraseId: 'p', phrase: 'hi' } ] ), { folderId: 'constructor' } ) ] );
+    const reasons = result.items.map( item => item.reason );
+
+    expectThat( reasons.includes( 'The icon was too large to share. Nag removed it.' ), 'the icon reason reads in the new form' );
+    expectThat( reasons.includes( 'The list had more than 1,000 entries. Nag removed the rest.' ), 'the list limit reason reads in the new form' );
+    expectThat( reasons.includes( 'The id was not valid. Nag removed it.' ), 'the id reason reads in the new form' );
+}
+
+// 7g. The same flaw in many entries is one line with the first path and a count.
+{
+    const trigger = buildTrigger( 'repeat', 'Soandso repeat', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.actions = Array.from( { length: 50 }, () => ( { actionType: 0, flash: 'yes' } ) );
+
+    const result = cleanShare( [ trigger ] );
+
+    expectThat( result.items.length === 1 && result.items[ 0 ].field === 'actions[0].flash', 'fifty equal flaws are one line at the first path' );
+    expectThat( result.items[ 0 ].reason === 'The value was text, not true or false. Nag removed it. Also in 49 other entries.', 'the line counts the other entries' );
+    expectThat( shareReport.describeReportItem( result.items[ 0 ] ).endsWith( 'Also in 49 other entries.' ), 'the console line shows the count once, with one full stop' );
+
+    trigger.actions = [ { actionType: 0, flash: 'yes' }, { actionType: 0, flash: 'no' } ];
+
+    const twoResult = cleanShare( [ trigger ] );
+
+    expectThat( twoResult.items.length === 1 && twoResult.items[ 0 ].reason.endsWith( 'Also in 1 other entry.' ), 'one other entry reads in the singular' );
+}
+
+// 7h. A path uses the position the author wrote, even after earlier entries are removed.
+{
+    const trigger = buildTrigger( 'source-index', 'Soandso source index', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.actions = [ { actionType: null }, { actionType: 0, flash: {} } ];
+
+    const result = cleanShare( [ trigger ] );
+    const fields = result.items.map( item => item.field );
+
+    expectThat( result.model.triggers[ 0 ].actions.length === 1, 'the first action is removed' );
+    expectThat( fields.includes( 'actions[0]' ) && fields.includes( 'actions[1].flash' ), 'the flaw of the second action still says actions[1]' );
+}
+
+// 7i. A nested sub-action has a full path, and a whole list problem is at the list path.
+{
+    const trigger = buildTrigger( 'nested', 'Soandso nested', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    trigger.actions = [ { actionType: 0, endingSoonSubActions: [ { actionId: 'a1' }, { actionId: [] } ], endedSubActions: 'nope' } ];
+
+    const result = cleanShare( [ trigger ] );
+    const reasonByField = new Map( result.items.map( item => [ item.field, item.reason ] ) );
+
+    expectThat( reasonByField.has( 'actions[0].endingSoonSubActions[1].actionId' ), 'a field of a sub-action has the full path' );
+    expectThat( reasonByField.get( 'actions[0].endedSubActions' ) === 'The value was text, not a list. Nag cleared it.', 'a list that is not a list is reported at the list path' );
 }
 
 // 8. The app's own message code: the wording of the message, and the users of a skipped sound.
