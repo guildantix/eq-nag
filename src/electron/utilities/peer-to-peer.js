@@ -458,8 +458,8 @@ class LogSync {
 
 
     /**
-     * Handles the end of a connection (closed or failed): the peer is removed so a crashed or
-     * relogged player does not keep a slot, and the combat watcher is told in order with the
+     * Handles the end of a connection (closed or failed).  The code removes the peer, so a crashed
+     * or relogged player does not keep a slot.  The combat watcher gets the news in order with the
      * peer's other messages.  A peer that already said goodbye was removed and told then.
      *
      * @param {string} peerId The peer id.

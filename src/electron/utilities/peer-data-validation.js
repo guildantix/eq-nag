@@ -34,8 +34,8 @@ const maxStatNumber = 1e12;
 const messageTypes = [ 'message', 'combatStatistics', 'encounter', 'disconnect', 'handshake', 'character' ];
 
 /**
- * Ids are plain tokens.  The service may use a GUID with braces or base64 text, so those characters
- * are allowed; the extra rule against two dots keeps "../" tricks out.
+ * Ids are plain tokens.  The service may use a GUID with braces or base64 text, so those
+ * characters are allowed.  The extra rule against two dots keeps "../" tricks out.
  * Matches: abcd1234, {3F2504E0-4F89-11D3-9A0C-0305E82C3301}, Zm9v+YmFy/Zg==  Refused: ../x, a b
  */
 const idPattern = /^[A-Za-z0-9_.{}+/=-]+$/;
@@ -184,8 +184,8 @@ function cleanPeerDate( value ) {
 
 
 /**
- * Cleans a list of strings from a peer: not an array gives an empty list, too many entries are
- * dropped, long entries are cut, non-text entries are skipped.
+ * Cleans a list of strings from a peer.  A value that is not an array gives an empty list.
+ * Extra entries are dropped, long entries are cut, and non-text entries are skipped.
  *
  * @returns {string[]} The clean list.
  *
@@ -310,7 +310,7 @@ function cleanPlayerEncounterStats( stats, characterName ) {
 /**
  * Parses and cleans one raw message from a peer.  The message is validated once here, so the
  * per-line combat code never sees untrusted shapes.  The sender identity is always the peer id
- * of the connection; anything the message claims about who sent it is ignored.
+ * of the connection.  The code ignores anything the message claims about who sent it.
  *
  * @returns {object | undefined} The clean message, or undefined when it must be dropped.
  *
@@ -457,8 +457,8 @@ function cleanPeerMessage( parsed, senderPeerId, reportDrop ) {
 
 
 /**
- * Makes a value usable as part of a file name: only letters, digits, space, underscore and
- * hyphen stay, the length is capped and names Windows reserves get an underscore in front.
+ * Makes a value usable as part of a file name.  Only letters, digits, space, underscore and
+ * hyphen stay.  The length is capped.  Names that Windows reserves get an underscore in front.
  *
  * @returns {string} The safe file name part (never empty).
  *
