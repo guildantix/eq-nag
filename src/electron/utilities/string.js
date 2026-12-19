@@ -994,19 +994,21 @@ function parseStoredVariablesToLiteralArray( value, storedVariables, onLiteralCa
  * @param {string} characterName The name of the current character.
  * @param {number} duration The duration in seconds.
  * @param {Record<string, string>} groups The named groups dictionary.
- * @param {string} logEntry The unmodified log entry.
+ * @param {string} logEntry The whole log line without its timestamp, for the {L} short code. Not
+ *        just the part the pattern matched; that part is ${0}.
  */
 function parseShortCodeValuesToLiteral( value, characterName, duration, groups, logEntry ) {
     if ( value ) {
         value = value.replace( /{TS}/gi, getDurationLabel( duration ) );
         value = value.replace( /{C}/gi, characterName );
-        value = value.replace( /{L}/gi, logEntry );
+        // A function replacer keeps "$&", "$1" and "$$" in the line as typed.
+        value = value.replace( /{L}/gi, () => logEntry );
         // value = value.replace( /{COUNTER}/gi, counterValue ); // These will have to be converted if pulled from gina.  A single trigger could have multiple counters which necessitates that the counter name be used in nag format: +{CounterName}
         if ( groups ) {
             for ( let key of Object.keys( groups ) ) {
                 if ( key.match( /^[N|S][0-9]{0,}$/gi ) ) {
                     let rgx = new RegExp( `{${key}}`, 'gi' );
-                    value = value.replace( rgx, groups[ key ] );
+                    value = value.replace( rgx, () => groups[ key ] );
                 }
             }
         }
@@ -1637,6 +1639,7 @@ let StringUtilities = {
     parseSequentialGroups: parseSequentialGroups,
     parsePhoneticTransformsToLiteral: parsePhoneticTransformsToLiteral,
     parseShortCodeValuesToLiteral: parseShortCodeValuesToLiteral,
+    getEscapedString: getEscapedString,
     parseShortCodesToRegex: parseShortCodesToRegex,
     fillCharacterName: fillCharacterName,
     parseListCodesToLiteral: parseListCodesToLiteral,
