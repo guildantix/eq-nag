@@ -1,4 +1,8 @@
 <ng-template [ngIf]="package == null">
+    <div class="package-action-bar">
+        <button mat-button class="color-green" (click)="backRequested.emit()"><mat-icon>chevron_left</mat-icon> Back</button>
+    </div>
+
     <div class="loading-gina">
         <p>Loading ...</p>
         <mat-progress-bar mode="indeterminate"></mat-progress-bar>
