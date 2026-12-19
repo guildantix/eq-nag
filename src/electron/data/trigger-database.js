@@ -639,8 +639,9 @@ class TriggerDatabaseStore extends Store {
             event.sender.send( 'quickShare:sanitize', sanitizedShares );
         } );
 
-        // The app window sends the finished report of an install, with the skipped sounds added, so
-        // it is written to the app log and the Nag console once, whatever way the install came in.
+        // The app window sends the finished report of an install, with the skipped sounds added.
+        // The report is then written to the app log and the Nag console once, for every kind of
+        // install.
         ipcMain.on( 'pkg:install-report', ( event, installReport ) => {
             this.logShareInstallReport( readReport( installReport ), mainWindowRef );
         } );
@@ -1721,10 +1722,10 @@ class TriggerDatabaseStore extends Store {
 
 
     /**
-     * Writes the report of an install to the app log, one line for the install and one warning for
-     * each trigger or sound that was skipped or corrected, and sends the same report to the Nag
-     * console, as a success line and, when something was skipped or corrected, an expandable line
-     * that lists every item.
+     * Writes the report of an install to the app log. It has one line for the install and one
+     * warning for each trigger or sound that was skipped or corrected. It also sends the same
+     * report to the Nag console, as a success line. When something was skipped or corrected, it
+     * adds an expandable line that lists every item.
      *
      * @param {object | null} installReport The report, as read by readReport. Nothing is written
      * for a report that could not be read.

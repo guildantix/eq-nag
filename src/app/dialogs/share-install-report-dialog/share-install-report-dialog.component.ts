@@ -6,9 +6,9 @@ import { IpcService } from 'src/app/ipc.service';
 import { buildReportText } from '../../../electron/utilities/share-report';
 
 /**
- * Shows what an install skipped or changed: the triggers that were not installed, the triggers
- * that were installed with a change, and the sounds that were not installed. Everything in the
- * report was written by the author of the share, so it is only ever shown as text, never as HTML.
+ * Shows what an install skipped or changed. This is the triggers that were not installed, the
+ * triggers that were installed with a change, and the sounds that were not installed. The author
+ * of the share wrote everything in the report, so the dialog shows it only as text, never as HTML.
  */
 @Component( {
     selector: 'app-share-install-report-dialog',

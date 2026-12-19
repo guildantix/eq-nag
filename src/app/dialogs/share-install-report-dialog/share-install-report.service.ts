@@ -8,10 +8,10 @@ import { ShareInstallReportDialogComponent } from './share-install-report-dialog
 import { ShareInstallSnackBarComponent } from './share-install-snack-bar.component';
 
 /**
- * Tells the user how an install of a package or share went, whichever way it came in (a package
- * install or update, a quick share or a .nag file). When something was skipped or changed, the
- * message has a Details button that opens the report, and the report is written to the app log and
- * the Nag console.
+ * Tells the user how an install of a package or share went. It does this for every kind of install
+ * (a package install or update, a quick share or a .nag file). When something was skipped or
+ * changed, the message has a Details button that opens the report. The report is also written to
+ * the app log and the Nag console.
  */
 @Injectable( { providedIn: 'root' } )
 export class ShareInstallReportService {
@@ -54,8 +54,8 @@ export class ShareInstallReportService {
 
         this.ipcService.logShareInstallReport( report );
 
-        // A failed install still has the reasons each trigger was left out, which is what the user
-        // needs to fix the share, so they are logged and can be opened like any other report.
+        // A failed install still has the reason each trigger was left out. The user needs these
+        // reasons to fix the share, so they are logged and can be opened like any other report.
         if ( !installResult.installComplete ) {
             if ( report.items.length === 0 ) {
                 this.snackBar.open( message, 'dismiss', { duration: 8000 } );

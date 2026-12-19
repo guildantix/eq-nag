@@ -133,8 +133,8 @@ export function getSkippedSounds( results: any[] ): SkippedSound[] {
 
 /**
  * Returns the report item of each sound that was not installed, with the names of the triggers
- * that use it. It has to run before the audio file ids are remapped, because remapping clears the
- * id of a skipped sound and with it the way to find its triggers.
+ * that use it. It must run before the audio file ids are remapped. The remap clears the id of a
+ * skipped sound, and then the triggers of that sound cannot be found.
  *
  * @param skippedSounds The sounds that were not installed.
  * @param triggers The triggers that were about to be installed.

@@ -822,12 +822,12 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
 
 
     /**
-     * Builds the result the report is made from. The report covers what the user chose: the
-     * triggers that were ticked, and the triggers the share held that could not be ticked
-     * because they were skipped, so installed plus skipped is always the received count.
+     * Builds the result the report is made from. The report covers what the user chose. This
+     * means the triggers that were ticked, and the triggers of the share that were skipped and so
+     * could not be ticked. Installed plus skipped is always the received count.
      * Corrections come from the cleaning step, and only those of ticked triggers are kept. The
-     * install step cleans the same triggers again and finds nothing more, so only its skipped
-     * triggers and its installed count are used, and no trigger is counted twice.
+     * install step cleans the same triggers again and finds nothing more. So the report uses only
+     * its skipped triggers and its installed count, and no trigger is counted twice.
      *
      * @param installResults The result of each install.
      * @param selectedTriggerIds The ids of the triggers the user ticked.

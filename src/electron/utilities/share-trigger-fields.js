@@ -12,10 +12,10 @@
  * (no id, no name) is skipped. A trigger with no capture phrase is not damaged: authors use
  * them as dividers in a list, so it is installed as it is. Nothing here ever throws.
  *
- * Every change that alters what a trigger means or removes something the author wrote is
- * recorded, with the field and the reason, so the install can show the user a report. Changes
- * that only tidy the data (a number written as text, a field this version does not know, a
- * missing phrase id) keep the meaning, so they are made without a word.
+ * Every change that alters what a trigger means, or removes something the author wrote, is
+ * recorded with the field and the reason. Then the install can show the user a report. Changes
+ * that only tidy the data keep the meaning, so they are made without a word. Examples are a
+ * number written as text, a field this version does not know, and a missing phrase id.
  */
 
 const { ActionTypes } = require( '../data/models/trigger' );
@@ -601,8 +601,8 @@ function describeFieldName( fieldName ) {
 
 
 /**
- * Returns the label the report shows for the field that is being cleaned, with the kind of entry
- * in front when the field is inside a list ('Action: Timer duration').
+ * Returns the label the report shows for the field that is being cleaned. When the field is
+ * inside a list, the label starts with the kind of entry ('Action: Timer duration').
  *
  * @returns {string} The label.
  *
@@ -856,8 +856,8 @@ function cleanNumber( value, tally ) {
 
 
 /**
- * Cleans a true or false value. The words true and false and the numbers 1 and 0 (as older versions
- * wrote them) become true and false, and anything else that is not true or false is dropped.
+ * Cleans a true or false value. The words true and false become true and false. The numbers 1 and
+ * 0, as older versions wrote them, also become true and false. Anything else is dropped.
  *
  * @param {any} value The value to clean.
  * @param {RepairTally} tally Counts each change made.
@@ -1009,8 +1009,8 @@ function cleanObjectList( value, cleanEntry, tally, limits, maxEntries = maxList
         }
 
         if ( cleanedEntry === null ) {
-            // A capture phrase with no text is found again by its code, because a trigger left with
-            // no capture phrase at all is not reported for it.
+            // A trigger left with no capture phrase at all is not reported for it. The code on this
+            // report lets Nag find it later and remove it again.
             recordRepair( tally, removedEntryReason, listField === 'capturePhrases' ? emptyCapturePhraseCode : undefined );
         } else {
             cleanedList.push( cleanedEntry );
@@ -1112,8 +1112,8 @@ function cleanKnownFields( source, fieldTypes, tally, limits ) {
     const cleaned = {};
 
     Object.keys( source ).forEach( key => {
-        // A field this version does not know is left out without a word: older versions wrote
-        // fields that no longer exist, and a newer one may write fields that do not exist yet.
+        // A field this version does not know is left out without a word. Older versions wrote
+        // fields that no longer exist. A newer version may write fields that do not exist yet.
         if ( !hasOwnKey( fieldTypes, key ) ) {
             recordRepair( tally );
             return;
@@ -1364,8 +1364,8 @@ function cleanTrigger( trigger, tally, limits ) {
 
     cleaned.capturePhrases = usablePhrases;
 
-    // A trigger whose phrases were all empty is the same as a divider with none, so there is
-    // nothing the author lost, and the trigger is not reported.
+    // A trigger whose phrases were all empty is the same as a divider with none. The author lost
+    // nothing, so the trigger is not reported.
     if ( usablePhrases.length === 0 ) {
         tally.reports = tally.reports.filter( report => report.code !== emptyCapturePhraseCode );
     }
@@ -1411,8 +1411,8 @@ function describeSkippedTrigger( trigger ) {
 
 
 /**
- * Returns the folders a trigger is in, as a path such as 'Raid / Stage 2', or an empty text when
- * the trigger is in none of the share's folders.
+ * Returns the folders a trigger is in, as a path such as 'Raid / Stage 2'. The result is an empty
+ * text when the trigger is in none of the folders of the share.
  *
  * @returns {string} The folder path, cut when it is long.
  *
@@ -1467,8 +1467,9 @@ function buildFolderPaths( folders, parentPath = '', folderPathById = new Map() 
 
 
 /**
- * Adds an item to the report of cleaning a list of triggers, or only counts it once the report is
- * full, so a share of thousands of flawed triggers can not make the report grow without a limit.
+ * Adds an item to the report of cleaning a list of triggers. When the report is full, it only
+ * counts the item. A share of thousands of flawed triggers then cannot make the report grow
+ * without a limit.
  *
  * @param {{ items: object[], omittedItemCount: number }} result The result being built.
  * @param {object} item The report item.
@@ -1494,9 +1495,10 @@ function addReportItem( result, item ) {
  * Cleans a list of shared triggers.
  *
  * @returns {{ triggers: object[], correctedCount: number, skippedCount: number, items: object[],
- * omittedItemCount: number }} The usable triggers, how many of them had a change that is worth
- * reporting, how many were skipped, and one report item for each skipped trigger and each reported
- * change (the first maxReportItems of them, with the rest counted in omittedItemCount).
+ * omittedItemCount: number }} The usable triggers. Then the number of them that had a change worth
+ * reporting, and the number that were skipped. Then one report item for each skipped trigger and
+ * each reported change. The list holds the first maxReportItems items, and omittedItemCount
+ * counts the rest.
  *
  * @param {any} triggers The shared triggers.
  * @param {{ maxTextLength: number, maxIconLength: number }} [limits] The size caps to apply, the
@@ -1813,10 +1815,11 @@ function describeUnusableShare( failureReason, receivedCount, skippedCount, item
  * @returns {{ isUsable: boolean, failureReason: string, receivedCount: number,
  * installedCount: number, correctedCount: number, skippedCount: number, items: object[],
  * omittedItemCount: number }} isUsable is false, and nothing should be installed, when the model
- * is not an object or when it had triggers and none of them survived. failureReason says which of
- * the three ('notAnObject', 'noUsableTriggers' or 'unreadable'). The other values say how many
- * triggers the share held, how many are left to install, how many had a change that is worth
- * reporting, how many were skipped, and the report items that say which ones and why.
+ * is not an object. It is also false when the model had triggers and none of them survived.
+ * failureReason gives the cause ('notAnObject', 'noUsableTriggers' or 'unreadable'). The other
+ * values give the number of triggers the share held and the number left to install. They also
+ * give the number with a change worth reporting and the number skipped. The report items say
+ * which ones and why.
  *
  * @param {{ triggers?: any, folders?: any }} model The package or quick share model.
  * @param {{ maxTextLength: number, maxIconLength: number }} [limits] The size caps to apply. Server

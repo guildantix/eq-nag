@@ -1,8 +1,8 @@
 /**
- * The report of what an install of a share or package skipped or changed: how the lines of the
- * report read, in the app log, in the Nag console and in the text the user can copy. The cleaning
- * code, the main process and the app window all read this one file, so the three places always say
- * the same thing. It has no dependencies, so the app bundle can import it.
+ * The report of what an install of a share or package skipped or changed. This file sets how the
+ * report lines read in the app log, the Nag console and the text the user can copy.
+ * The cleaning code, the main process and the app window all read this one file, so the three
+ * places always say the same thing. It has no dependencies, so the app bundle can import it.
  *
  * A report is a plain object:
  * { shareName, receivedCount, installedCount, skippedCount, correctedCount, soundSkippedCount,
@@ -11,13 +11,13 @@
  */
 
 /**
- * The most items a report keeps. A share holds at most 10,000 triggers, and a report that long
- * would only slow the install down and fill the log, so the counts stay exact but the list stops.
+ * The most items a report keeps. A share holds at most 10,000 triggers. A report that long would
+ * slow the install down and fill the log, so the counts stay exact but the list stops.
  */
 const maxReportItems = 3000;
 /**
- * The most item lines one install writes to the app log. The log file is 1 MB, so a report of
- * thousands of lines would push the rest of the log history out; the report window has the rest.
+ * The most item lines one install writes to the app log. The log file is 1 MB. A report of
+ * thousands of lines would push the rest of the log history out. The report window has the rest.
  */
 const maxLoggedItemLines = 200;
 /** The longest name, folder path or reason that a report item keeps. */
@@ -35,9 +35,9 @@ const maxSoundUsers = 50;
 
 
 /**
- * The characters that are never kept in a report text: control characters, which could start a
- * forged line in the app log, and the characters that switch the writing direction, which could
- * make a name read as another name.
+ * The characters that a report text never keeps. Control characters could start a forged line in
+ * the app log. Characters that switch the writing direction could make a name read as another
+ * name.
  */
 const unsafeReportCharacters = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
@@ -51,8 +51,8 @@ const unsafeReportCharacters = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\
 
 
 /**
- * Cuts a text to the length a report keeps, replaces its control and direction characters with a
- * space, and turns anything that is not text into an empty text.
+ * Cuts a text to the length a report keeps and replaces its control and direction characters
+ * with a space. Anything that is not text becomes an empty text.
  *
  * @returns {string} The safe text, cut when it was too long.
  *
@@ -100,8 +100,8 @@ function describeCount( count, singularNoun ) {
 
 
 /**
- * Returns the counts of what was skipped or corrected as one phrase, such as
- * '2 triggers skipped, 3 corrected, 2 sounds skipped', or an empty text when nothing was.
+ * Returns the counts of what was skipped or corrected as one phrase. An example is
+ * '2 triggers skipped, 3 corrected, 2 sounds skipped'. When nothing was, it returns empty text.
  *
  * @returns {string} The phrase, without a closing full stop.
  *
@@ -218,11 +218,11 @@ function describeInstalledCount( report ) {
 
 
 /**
- * Returns the sentence for an install that failed, such as 'could not install: the shared data is
- * damaged. 3 problems listed.', so a failure is never reported as "installed 0 of 3". When an
- * earlier share of the same batch was installed before the failure, the sentence says how many
- * triggers got in: 'could not finish: 2 of 5 triggers installed before the error. 1 problem
- * listed.'
+ * Returns the sentence for an install that failed. Example: 'could not install: the shared data
+ * is damaged. 3 problems listed.' This way a failure is never reported as "installed 0 of 3".
+ * An earlier share of the same batch can be installed before the failure. Then the sentence gives
+ * the number of triggers that got in. Example: 'could not finish: 2 of 5 triggers installed
+ * before the error. 1 problem listed.'
  *
  * @returns {string} The sentence, with a closing full stop.
  *
@@ -253,7 +253,7 @@ function describeFailedInstall( report, shareLabel = '' ) {
 
 /**
  * Returns the lines of the app log for a report. The first line is an info line that says what was
- * installed, and every skipped or corrected item gets a warning line of its own.
+ * installed. Every skipped or corrected item gets a warning line of its own.
  *
  * @returns {{ level: string, text: string }[]} The lines, with the level 'info' or 'warn'.
  *
@@ -316,8 +316,8 @@ function buildReportText( report ) {
 
 
 /**
- * Returns the lines for the Nag console: a success line that says what was installed and, when
- * something was skipped or corrected, a problem line whose details list every item. A failed
+ * Returns the lines for the Nag console. The success line says what was installed. When
+ * something was skipped or corrected, a problem line lists every item in its details. A failed
  * install has no success line, only the problem line.
  *
  * @returns {{ success: { label: string, message: string } | null,
@@ -425,8 +425,8 @@ function readReportItem( source ) {
 
 
 /**
- * Reads a report that came from another process (the app window sends it to the main process to be
- * logged), so a damaged one can never make the logging fail.
+ * Reads a report that came from another process. The app window sends it to the main process to
+ * be logged. A damaged report can then never make the logging fail.
  *
  * @returns {object | null} The safe report, or null when it is not a report.
  *

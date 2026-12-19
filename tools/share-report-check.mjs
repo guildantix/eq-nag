@@ -1,11 +1,12 @@
 /**
- * Checks the install report of a share or package: that a trigger without a capture phrase is
- * installed, that an empty phrase is removed and reported, that data the app writes itself (and
- * the harmless tidying of older data) produces no report at all, that a real change names its field
- * and its reason, that a skipped sound lists the triggers that use it, and that the lines of the
- * report read the same everywhere. The app's own model classes build the synthetic triggers, and
- * the app's TypeScript is bundled with esbuild so the real exporter and the real message code run.
- * Runs without Electron.
+ * Checks the install report of a share or package. A trigger without a capture phrase is
+ * installed. An empty phrase is removed and reported. Data the app writes itself produces no
+ * report, and neither does the harmless tidying of older data. A real change names its field and
+ * its reason. A skipped sound lists the triggers that use it. The lines of the report read the
+ * same everywhere.
+ *
+ * The model classes of the app build the synthetic triggers. The TypeScript of the app is bundled
+ * with esbuild, so the real exporter and the real message code run. Runs without Electron.
  *
  * Run from the repository root: node tools/share-report-check.mjs
  */
@@ -60,8 +61,8 @@ function expectThat( condition, description ) {
 
 
 /**
- * Bundles a TypeScript file of the app into one CommonJS file in the work folder and loads it, so
- * the check runs the app's own code.
+ * Bundles a TypeScript file of the app into one CommonJS file in the work folder and loads it.
+ * This way the check runs the app's own code.
  *
  * @returns {any} The exports of the bundled file.
  *
@@ -412,9 +413,9 @@ function buildTrigger( triggerId, name, capturePhrases ) {
     const packageFileIds = loadAppFile( 'src/app/utilities/package-file-ids.ts', 'package-file-ids.cjs' );
     const { ShareInstallResult } = coreModel;
 
-    // The real exporter of the app window: a trigger with every action type, a hotkey, a class
-    // level and a condition, all with their default values, goes through the exporter and the
-    // cleaning without one reported change.
+    // The real exporter of the app window gets a trigger with default values. The trigger has
+    // every action type, a hotkey, a class level and a condition. The exporter and the cleaning
+    // report no change for it.
     const appTrigger = new coreModel.TriggerModel();
     const appPhrase = new coreModel.CapturePhrase();
 

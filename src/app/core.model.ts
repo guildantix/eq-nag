@@ -1713,9 +1713,9 @@ export class ShareInstallResult {
 
 
     /**
-     * Returns the text to show the user after an install: the success message when all went well,
-     * a sentence that says what was skipped or corrected when something was, or a failure message
-     * when nothing could be installed.
+     * Returns the text to show the user after an install. This is the success message when all
+     * went well. It is a sentence about what was skipped or corrected when something was. It is a
+     * failure message when nothing could be installed.
      *
      * @param result The result of the install.
      * @param successMessage The message to show when the install worked and nothing was left out.
@@ -1746,8 +1746,8 @@ export class ShareInstallResult {
 
 
 /**
- * The report of one install, as the report window shows it and the app log records it: the name of
- * what was installed, the counts, and what was skipped or changed.
+ * The report of one install, as the report window shows it and the app log records it. It has
+ * the name of what was installed, the counts, and what was skipped or changed.
  */
 export class ShareInstallReport {
 
