@@ -1,8 +1,8 @@
 /**
  * The only place in the Angular app that touches `window.api`, the object the preload script
- * exposes through the context bridge. Keeping the transport behind one class means a move to
- * another shell (for example Tauri) only has to replace this file and the main-process side,
- * not every component. Only IpcService may use it; components go through IpcService.
+ * exposes through the context bridge. The transport stays behind one class. So a move to
+ * another shell (for example Tauri) replaces only this file and the main-process side, not
+ * every component. Only IpcService may use it. Components go through IpcService.
  * Run `node tools/electron-bridge-check.mjs` to see the rule enforced.
  */
 export class ElectronBridge {
@@ -25,8 +25,8 @@ export class ElectronBridge {
 
 
     /**
-     * The IPC channel functions (send, once, on, invoke) of the preload script, passed through
-     * unchanged so channels, payloads and call order stay exactly as the main process expects.
+     * The IPC channel functions (send, once, on, invoke) of the preload script. They pass through
+     * unchanged, so channels, payloads and call order stay as the main process expects.
      * Undefined when `window.api` is not exposed.
      */
     public get ipc(): Window[ 'api' ][ 'ipc' ] {
