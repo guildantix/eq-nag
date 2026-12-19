@@ -145,16 +145,17 @@ const displayReloadMilliseconds = 5000;
 
 
 /**
- * The room, in pixels, the map leaves below it inside the tab: the legend line (about 60) plus
- * the overlay list header and its first three or four rows (about 280), so the list is in view
- * without scrolling. Without it a 16:9 monitor at full width made a map about 790 pixels tall.
+ * The room, in pixels, that the map leaves below it inside the tab. It holds the legend line
+ * (about 60) and the overlay list header with its first three or four rows (about 280). The list
+ * is then in view without scrolling. Without it, a 16:9 monitor at full width made a map about
+ * 790 pixels tall.
  */
 const spaceKeptBelowMap = 340;
 
 /**
- * The smallest share of the tab's visible height the map may use, however little room is left
- * below it, so a small window still shows a map you can work with. The list is then reached by
- * scrolling.
+ * The smallest share of the tab's visible height that the map may use, however little room is
+ * left below it. A small window then still shows a map you can work with. The list is then
+ * reached by scrolling.
  */
 const minimumMapHeightShare = 0.5;
 
@@ -766,7 +767,7 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
     /**
      * Whether a handle is drawn for a box. A box that is tiny on the map gets no handles in the
-     * directions where they would cover all of it, so it can still be grabbed and moved. The
+     * directions where they would cover all of it. You can then still grab and move it. The
      * stored size is used, not the one while dragging, so handles don't vanish mid-resize.
      *
      * @param box The box to check.
@@ -788,8 +789,8 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
 
     /**
-     * The css class that gives the pointer the right resize shape while a handle is dragged, since
-     * the box holds the pointer and its own cursor applies.
+     * The css class that gives the pointer the right resize shape while a handle is dragged. It is
+     * needed because the box holds the pointer, so the box's own cursor applies.
      *
      * @param box The box to check.
      */
@@ -861,9 +862,10 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
     /**
      * Resizes the dragged box to follow the pointer. The pointer movement is turned into screen
-     * units the same way a move does, which is what keeps this right on a monitor with 125%
-     * scaling: with a map drawn at 0.2 rendered pixels per screen unit, a 20 pixel drag changes
-     * the box by 100 screen units, whatever the monitor's own scaling. Alt turns snapping off.
+     * units the same way a move does. This keeps the result right on a monitor with 125% scaling.
+     * Example: the map is drawn at 0.2 rendered pixels per screen unit. A 20 pixel drag then
+     * changes the box by 100 screen units, whatever the monitor's own scaling. Alt turns snapping
+     * off.
      *
      * @param event The pointer event.
      * @param renderedScale Rendered pixels per screen unit.

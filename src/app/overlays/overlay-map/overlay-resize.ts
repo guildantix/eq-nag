@@ -118,15 +118,15 @@ export function parseResizeHandle( value: string | undefined | null ): ResizeHan
 
 
 /**
- * Works out the rectangle of a box while one of its edges or corners is dragged, in screen units
- * (the units overlay positions are saved in). The caller turns pointer movement into screen units
- * first, the same way it does for a move, so a monitor at 125% scaling needs nothing extra here.
- * Kept free of Angular so it can be tested.
+ * Works out the rectangle of a box while one of its edges or corners is dragged. All values are
+ * in screen units (the units that overlay positions are saved in). The caller first turns pointer
+ * movement into screen units, the same way it does for a move. A monitor at 125% scaling then
+ * needs nothing extra here. Kept free of Angular so it can be tested.
  *
- * Example: a box at x 100, width 400, on a monitor 1920 wide, dragged by its "e" handle with a
- * delta of +50 gets a right edge of 550, so its width becomes 450. Snapping then pulls that edge
- * to a line within the threshold, and finally the edge is held to the monitor and then the
- * minimum size, which win over snapping.
+ * Example: a box is at x 100, with width 400, on a monitor 1920 wide. Its "e" handle is dragged
+ * with a delta of +50. The box gets a right edge of 550. Its width becomes 450. Snapping then pulls
+ * that edge to a line within the threshold. Last, the monitor limit and then the minimum size hold
+ * the edge. They win over snapping.
  *
  * @param start The box where the drag began, in screen units.
  * @param handle The edge or corner that is dragged.
@@ -174,9 +174,10 @@ export function resizeRectangle(
     top = Math.round( top + ( movesTop && matchY !== null ? matchY.adjustment : 0 ) );
     bottom = Math.round( bottom + ( movesBottom && matchY !== null ? matchY.adjustment : 0 ) );
 
-    // The monitor limit comes first and the minimum size last, so a box that already reaches past
-    // the monitor edge (x 1900, width 400 on a 1920 monitor) neither shrinks when its edge is
-    // dragged outward nor drops below the minimum. It may stay past the edge, as it started.
+    // The monitor limit comes first and the minimum size last. A box can already reach past the
+    // monitor edge (x 1900, width 400 on a 1920 monitor). Such a box does not shrink when its edge
+    // is dragged outward, and it does not drop below the minimum. It may stay past the edge, as
+    // it started.
     if ( movesLeft ) {
         left = Math.min( Math.max( Math.min( monitor.x, start.x ), left ), right - minimumSize );
     }

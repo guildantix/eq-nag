@@ -126,8 +126,8 @@ function findAxisMatch(
 
 /**
  * Finds the target line closest to one edge that is being resized. Unlike a moved box, a resized
- * box only has the edge under the pointer to align, and that edge can meet any start, middle or
- * end line of a target.
+ * box has only the edge under the pointer to align. That edge can meet any start, middle or end
+ * line of a target.
  *
  * @param edgePosition Where the resized edge is on this axis, in screen units.
  * @param targets The rectangles to snap to.

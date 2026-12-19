@@ -18,9 +18,9 @@ export interface MonitorNameSource {
 
 /**
  * Builds the name shown for a monitor on the Overlays map and in the overlay editor, such as
- * "Monitor 2 (main) · UltraWide 49". The number stays in front, even with a name, because two
- * monitors can report the same name (many report "Generic PnP Monitor") and the number keeps them
- * apart. When Windows reports no name, only the number is shown.
+ * "Monitor 2 (main) · UltraWide 49". The number stays in front, even with a name. Two monitors
+ * can report the same name (many report "Generic PnP Monitor"), and the number keeps them apart.
+ * When Windows reports no name, only the number is shown.
  *
  * @param display The monitor to name.
  * @param index The position of the monitor in the list Nag received, starting at 0.
