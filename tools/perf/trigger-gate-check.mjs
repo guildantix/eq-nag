@@ -613,8 +613,8 @@ const counterAction = ( name, resetSeconds, resetPhrases ) => ( {
     check( watcher.matched( 'Fine' ) === 1, 'no parse function: later triggers still run' );
 }
 
-// A trigger with no capture phrase (a divider) is never run and never condition-checked, also
-// after the gate opens it, while the triggers around it still match.
+// A trigger with no capture phrase (a divider) is never run and never condition-checked, even
+// after the gate opens it. The triggers around it still match.
 {
     const divider = makeTrigger( 'Divider', [], { conditions: [ variableIs( 'Mode', 'a' ) ] } );
     const watcher = createWatcher( { triggers: [ divider, makeTrigger( 'Setter', [ '^Set mode (\\w+)$' ], { actions: [ storeAction( 'Mode' ) ] } ), makeTrigger( 'Fine', [ '^Hello there$' ] ) ] } );

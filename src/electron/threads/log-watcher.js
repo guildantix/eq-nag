@@ -2292,9 +2292,9 @@ function generateTriggerFns() {
     
             } else {
                 // if the trigger is missing capture phrases, then do nothing.  It is a divider in a
-                // list, or a dev-only trigger while Nag is not in dev mode, and can never match,
-                // so the prefilter gets no literals for it and marks it
-                // never: no log line marks it, so the per-line loop skips it.
+                // list, or a dev-only trigger while Nag is not in dev mode.  It can never match.
+                // The prefilter gets no literals for it and marks it never, so no log line
+                // marks it and the per-line loop skips it.
                 trigger._prefilter = { literals: [], anchoredLiterals: [], always: false, phrases: 0, alwaysPhrases: 0, never: true };
                 trigger._reset = () => { };
                 trigger._parse = ( value, onMatch ) => {
