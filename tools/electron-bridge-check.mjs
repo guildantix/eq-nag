@@ -5,8 +5,9 @@
  * to another shell (for example Tauri) down to rewriting the bridge and the main process.
  *
  * Files that still break the rule are listed in tools/electron-bridge-allowlist.txt so the check
- * passes today. That list may only shrink. The check also fails when a listed file no longer
- * offends, so the entry gets removed together with the fix.
+ * passes today. Each entry also holds the number of offending lines in that file. That number may
+ * only shrink, so a listed file cannot add new direct calls. The check also fails when a listed
+ * file no longer offends, so the entry gets removed together with the fix.
  *
  * Run from the repository root: node tools/electron-bridge-check.mjs
  * Or: npm run check:electron-bridge
@@ -19,15 +20,31 @@ const repositoryRoot = path.resolve( path.dirname( fileURLToPath( import.meta.ur
 const sourceFolder = path.join( repositoryRoot, 'src/app' );
 const allowlistPath = path.join( repositoryRoot, 'tools/electron-bridge-allowlist.txt' );
 const bridgeFile = 'src/app/core/electron-bridge.ts';
+const bridgeUserFile = 'src/app/ipc.service.ts';
+/** A static or dynamic import of the bridge: `from './core/electron-bridge'`, `import( ... )`. */
+const bridgeImportPattern = /(?:from\s+|import\s*\(\s*)['"][^'"]*electron-bridge['"]/;
 
 /**
  * What counts as a direct Electron call. Sample offending lines, made up:
  *   window.api.ipc.send( 'tick' );
+ *   window?.api.ipc.send( 'tick' );
+ *   ( window as any ).api.ipc.send( 'tick' );
+ *   ( <any>window ).api.ipc.send( 'tick' );
+ *   ( self as any ).api.ipc.send( 'tick' );
+ *   globalThis.api.ipc.send( 'tick' );
+ *   window[ 'api' ].ipc.send( 'tick' );
+ *   const { api } = window;
+ *
+ * A cast split across several lines is not caught; the line-by-line scan can't see it.
  *   const { ipcRenderer } = require( 'electron' );
  *   import { getCurrentWindow } from '@electron/remote';
  */
 const forbiddenPatterns = [
-    /\bwindow\.api\b/,
+    /\b(?:window|self|globalThis)\s*\??\.\s*api\b/,
+    /\(\s*(?:window|self|globalThis)\s+as\s+[\w<>[\]]+\s*\)\s*\??\.\s*api\b/,
+    /<\s*\w+\s*>\s*(?:window|self|globalThis)\s*\)\s*\??\.\s*api\b/,
+    /\b(?:window|self|globalThis)\s*\[\s*['"`]api['"`]\s*\]/,
+    /\{[^}]*\bapi\b[^}]*\}\s*=\s*(?:window|self|globalThis)\b/,
     /require\(\s*['"]electron['"]\s*\)/,
     /\bipcRenderer\b/,
     /@electron\/remote/,
@@ -77,16 +94,39 @@ function findOffendingLines( relativePath ) {
     return offending;
 }
 
-const allowlist = fs.readFileSync( allowlistPath, 'utf8' )
+
+
+
+
+
+
+
+
+
+/**
+ * Maps each allowlisted file to the number of offending lines it may still have. A line looks
+ * like "src/app/example.component.ts 3"; a line with no number allows none.
+ */
+const allowedCountByFile = new Map();
+fs.readFileSync( allowlistPath, 'utf8' )
     .split( /\r?\n/ )
     .map( line => line.trim() )
-    .filter( line => line.length > 0 && !line.startsWith( '#' ) );
+    .filter( line => line.length > 0 && !line.startsWith( '#' ) )
+    .forEach( line => {
+        const [ relativePath, countText ] = line.split( /\s+/ );
+        allowedCountByFile.set( relativePath, Number( countText ?? 0 ) );
+    } );
 
 const problems = [];
+const hints = [];
 const offendersByFile = new Map();
 for ( const relativePath of listSourceFiles( sourceFolder ) ) {
     if ( relativePath === bridgeFile ) {
         continue;
+    }
+    const sourceText = fs.readFileSync( path.join( repositoryRoot, relativePath ), 'utf8' );
+    if ( relativePath !== bridgeUserFile && bridgeImportPattern.test( sourceText ) ) {
+        problems.push( `${relativePath} imports the Electron bridge. Only ${bridgeUserFile} may; use IpcService.` );
     }
     const offending = findOffendingLines( relativePath );
     if ( offending.length > 0 ) {
@@ -95,11 +135,17 @@ for ( const relativePath of listSourceFiles( sourceFolder ) ) {
 }
 
 for ( const [ relativePath, offending ] of offendersByFile ) {
-    if ( !allowlist.includes( relativePath ) ) {
+    if ( !allowedCountByFile.has( relativePath ) ) {
         problems.push( `${relativePath}:${offending.join( ',' )} touches Electron directly. Go through IpcService.` );
+    } else if ( offending.length > allowedCountByFile.get( relativePath ) ) {
+        problems.push( `${relativePath}:${offending.join( ',' )} has ${offending.length} direct Electron lines, ` +
+            `the allowlist allows ${allowedCountByFile.get( relativePath )}. Go through IpcService.` );
+    } else if ( offending.length < allowedCountByFile.get( relativePath ) ) {
+        hints.push( `${relativePath} is down to ${offending.length} direct Electron lines. Lower its number in ` +
+            'tools/electron-bridge-allowlist.txt.' );
     }
 }
-for ( const relativePath of allowlist ) {
+for ( const relativePath of allowedCountByFile.keys() ) {
     if ( !offendersByFile.has( relativePath ) ) {
         problems.push( `${relativePath} is on the allowlist but no longer offends. Remove it from tools/electron-bridge-allowlist.txt.` );
     }
@@ -109,4 +155,5 @@ if ( problems.length > 0 ) {
     console.error( problems.join( '\n' ) );
     process.exit( 1 );
 }
-console.log( `Electron bridge check passed. ${allowlist.length} file(s) still on the allowlist.` );
+hints.forEach( hint => console.log( hint ) );
+console.log( `Electron bridge check passed. ${allowedCountByFile.size} file(s) still on the allowlist.` );
