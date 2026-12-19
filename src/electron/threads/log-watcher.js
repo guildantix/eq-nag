@@ -29,6 +29,7 @@ const { TriggerGate, storeHasValue: storeHasValueIn, storeContainsValue: storeCo
 let perfTriggerSample = 0;
 const { LogHistoryManager } = require( '../utilities/log-console' );
 const { createChatRoomLink } = require( '../utilities/peer-to-peer' );
+const { cleanPeerId } = require( '../utilities/peer-data-validation' );
 const { nagException, nagLog } = require( '../utilities/nag-console' );
 const { nagId } = require( '../utilities/nag-id' );
 const { RendererComponent, ListObjectModel } = require( '../data/models/renderer' );
@@ -2468,7 +2469,7 @@ function parseLogEntries( raw, simulating, padTime ) {
         }
 
         const p2p = !hasNagLink || isOwnLine ? null : p2pRegex.exec( log );
-        if ( p2p && p2p.groups?.chatRoomId && p2p.groups?.player != 'You' && p2p.groups?.player != 'you' && p2p.groups?.player != characterName ) {
+        if ( p2p && cleanPeerId( p2p.groups?.chatRoomId ) !== undefined && p2p.groups?.player !== 'You' && p2p.groups?.player !== 'you' && p2p.groups?.player !== characterName ) {
             let link = createChatRoomLink( p2p.groups.chatRoomId );
             ipcRenderer.send( 'chat-room:link-received', {
                 link: link,

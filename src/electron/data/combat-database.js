@@ -6,6 +6,7 @@ const { app, BrowserWindow, ipcMain, screen } = require( "electron" );
 const { CombatDb, ServerCombatModel, EncounterModel, CombatEncounterModel, combatDbDefault } = require( "./models/combat-parser" );
 const path = require( 'path' );
 const FsUtilities = require( "../utilities/file-system" );
+const { toSafeFileNamePart, resolveInsideFolder } = require( '../utilities/peer-data-validation' );
 const fs = require( 'fs' );
 const ForwardRef = require( "../forward-ref" );
 const fsp = fs.promises;
@@ -175,10 +176,26 @@ class CombatDatabase extends Store {
             // Add the file to the zip.
             zip.file( myFilePath, { name: myFilename } );
 
+            const usedFilenames = [ myFilename.toLowerCase() ];
+
             for ( let i = 0; i < encounter.externalEncounterInfos.length; i++ ) {
                 const info = encounter.externalEncounterInfos[ i ];
-                const filename = `eqlog_${info.characterName}_${encounter.serverName}.txt`;
-                const filePath = path.join( tempDir, filename );
+
+                // The name comes from another player, so it is made a safe file name and the
+                // file is checked to stay in the temporary folder.  Same names (any case) get
+                // a number.
+                const safeName = toSafeFileNamePart( info.characterName );
+                let filename = `eqlog_${safeName}_${toSafeFileNamePart( encounter.serverName )}.txt`;
+                for ( let copy = 2; usedFilenames.includes( filename.toLowerCase() ); copy++ ) {
+                    filename = `eqlog_${safeName}_${copy}_${toSafeFileNamePart( encounter.serverName )}.txt`;
+                }
+                usedFilenames.push( filename.toLowerCase() );
+
+                const filePath = resolveInsideFolder( tempDir, filename );
+                if ( filePath === undefined || !Array.isArray( info.logs ) ) {
+                    continue;
+                }
+
                 // Save the logs to the file.
                 await fsp.writeFile( filePath, info.logs.join( '\r\n' ) );
                 // Add the file to the zip.

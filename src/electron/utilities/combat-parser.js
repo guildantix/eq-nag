@@ -30,6 +30,12 @@ const { CharacterModel } = require( '../data/models/character' );
 const { nagLog, nagException } = require( './nag-console' );
 const { getEverQuestClassName, getEverQuestClassFromTitle, getEverQuestClassAbbreviation, whoLineRegex } = require( './everquest' );
 
+/** Most encounter ids from other players kept for one encounter. */
+const maxExternalEncounterIds = 200;
+
+/** Most closed encounter ids of other players remembered. */
+const maxClosedExternalEncounterIds = 1000;
+
 /**
  * Receives the death recap data, or null and the reason it could not be built.
  * Exactly one call is made, so a window waiting on it never spins forever.
@@ -871,6 +877,12 @@ class CombatParser {
      * @param {string} externalEncounterId The player's external encounter id.
      */
     importPlayerEncounterStats( playerName, playerStats, externalEncounterId ) {
+
+        // Peers can send any number of encounter ids, so the ones kept are capped.
+        const isNewExternalEncounterId = !Object.hasOwn( this._externalEncounterIds, externalEncounterId );
+        if ( isNewExternalEncounterId && Object.keys( this._externalEncounterIds ).length >= maxExternalEncounterIds ) {
+            return;
+        }
 
         // If the encounter is already closed, then we need to ignore the data.
         if ( !this._closedExternalEncounterIds.includes( externalEncounterId ) ) {
@@ -2187,7 +2199,8 @@ class CombatParser {
         // encounter that has, for us, ended then we need to ignore them.  To 
         // do that, we need to know that the external encounter id has been 
         // closed.
-        this._closedExternalEncounterIds = this._closedExternalEncounterIds.concat( ...eventArgs.externalEncounterIds );
+        this._closedExternalEncounterIds = this._closedExternalEncounterIds.concat( ...eventArgs.externalEncounterIds )
+            .slice( -maxClosedExternalEncounterIds );
 
         this.encounterEvents = [];
         this.encounterRawLogs = [];

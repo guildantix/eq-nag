@@ -371,6 +371,24 @@ let myEncounters = [];
 /** @type {CombatEncounterPayloadModel[]} */
 let externalEncounters = [];
 
+/** Most players shown in the chat room.  A raid is 72 players. */
+const maxPlayerPeerCount = 100;
+
+/** Shortest time between two "too many players" warnings. */
+const playerPeerCapWarningIntervalMs = 60 * 1000;
+
+/** @type {number} */
+let lastPlayerPeerCapWarningAt = 0;
+
+/** Most received encounters kept while waiting for the matching local encounter. */
+const maxCachedExternalEncounters = 20;
+
+/** Most log lines kept in all cached received encounters together. */
+const maxCachedExternalLogLines = 100000;
+
+/** @type {boolean} */
+let hasWarnedAboutEncounterCache = false;
+
 /** @type {Record<string, number>} */
 let myEncounterSaveIntervalIds = {};
 
@@ -542,8 +560,24 @@ const receiveEncounterLog = ( externalEncounter ) => {
     const myEncounter = myEncounters.find( e => e.externalEncounterIds.includes( externalEncounter.encounterId ) );
 
     if ( myEncounter == null ) {
-        // Cache the external encounter.
+        // Cache the external encounter.  The cache is capped because peers can send encounters that
+        // never match one of ours; the oldest are dropped first.
         externalEncounters.push( externalEncounter );
+
+        let cachedLogLines = externalEncounters.reduce( ( total, e ) => total + e.logs.length, 0 );
+        while ( externalEncounters.length > 1 &&
+                ( externalEncounters.length > maxCachedExternalEncounters || cachedLogLines > maxCachedExternalLogLines ) ) {
+            cachedLogLines -= externalEncounters.shift().logs.length;
+
+            if ( !hasWarnedAboutEncounterCache ) {
+                hasWarnedAboutEncounterCache = true;
+                serverLog( 'Many received encounters are waiting, the oldest are dropped.', 'yellow' );
+            }
+        }
+
+    } else if ( myEncounter.externalEncounterInfos.some( info => info.encounterId === externalEncounter.encounterId ) ) {
+        // A peer sent the same encounter again; keeping both would write its log twice.
+        return;
 
     } else {
         myEncounter.externalEncounterInfos.push( {
@@ -991,62 +1025,114 @@ function CombatWatcher() {
 
 }
 
-let processChatRoom = async () => {
+
+
+
+
+
+
+
+
+
+/**
+ * Handles one clean message from a peer.  The peer id is the identity of the connection and is
+ * the only identity used; names a message carries are only for display.
+ *
+ * @param {string} peerId The peer id of the connection that sent the message.
+ * @param {any} message The message, cleaned by the peer to peer layer.
+ */
+const handlePeerMessage = ( peerId, message ) => {
+    const playerPeer = playerPeers.find( p => p.peerId === peerId );
+    const displayName = playerPeer?.characterName ?? 'Unknown Player';
+
+    if ( message.type === 'message' ) {
+        serverLog( `${displayName}: ${message.message}` );
+
+    } else if ( message.type === 'handshake' ) {
+        if ( playerPeer === undefined && playerPeers.length >= maxPlayerPeerCount ) {
+            // Players that left without a goodbye (a crash) would fill the table for the session.
+            const staleIndex = playerPeers.findIndex( p => !logSync?.isPeerConnected( p.peerId ) );
+
+            if ( staleIndex >= 0 ) {
+                playerPeers.splice( staleIndex, 1 );
+            } else if ( Date.now() - lastPlayerPeerCapWarningAt >= playerPeerCapWarningIntervalMs ) {
+                lastPlayerPeerCapWarningAt = Date.now();
+                serverLog( 'Too many players, a new player was ignored.', 'yellow' );
+            }
+        }
+
+        if ( playerPeer === undefined && playerPeers.length < maxPlayerPeerCount ) {
+            const newPeer = {
+                version: message.payload.version,
+                peerId: peerId,
+                characterName: message.payload.characterName,
+                serverName: message.payload.serverName,
+            };
+
+            playerPeers.push( newPeer );
+            serverLog( `${newPeer.characterName} has joined the server.`, 'blue' );
+            serverMessage( 'handshake', newPeer );
+        }
+
+    } else if ( playerPeer === undefined ) {
+        // Everything below needs a name from the peer's handshake.
+        // A peer that closes before its handshake is not a player yet, so its goodbye is no news.
+        if ( message.type !== 'disconnect' ) {
+            serverLog( `Received ${message.type} from unknown player, ignoring.`, 'yellow' );
+        }
+
+    } else if ( message.type === 'combatStatistics' ) {
+        serverLog( `Updating stats for ${displayName}.` );
+
+        const encounterStats = { ...message.payload.encounterStats, name: playerPeer.characterName };
+        myCombatParser.importPlayerEncounterStats( playerPeer.characterName, encounterStats, message.payload.encounterId );
+
+    } else if ( message.type === 'encounter' ) {
+        receiveEncounterLog( {
+            encounterId: message.payload.encounterId,
+            characterName: playerPeer.characterName,
+            npcs: message.payload.npcs,
+            logs: message.payload.logs,
+        } );
+        serverLog( `Received full encounter from ${displayName}.` );
+
+    } else if ( message.type === 'character' ) {
+        serverLog( `${playerPeer.characterName} [${playerPeer.serverName}] has changed to ${message.payload.characterName} [${message.payload.serverName}].`, 'orange' );
+
+        playerPeer.characterName = message.payload.characterName;
+        playerPeer.serverName = message.payload.serverName;
+        serverMessage( 'character', playerPeer );
+
+    } else if ( message.type === 'disconnect' ) {
+        playerPeers = playerPeers.filter( p => p.peerId !== peerId );
+        serverLog( `${displayName} has disconnected from the server.`, 'orange' );
+        serverMessage( 'disconnect', message.payload );
+
+    }
+};
+
+
+
+
+
+
+
+
+
+
+const processChatRoom = async () => {
     if ( logSync?.hasData ) {
-        let data = logSync.flushData();
+        const data = logSync.flushData();
 
-        serverLog( `Received ${Object.keys( data ).length} messages.`, 'blue' );
+        // A batch of only goodbyes (connections that ended) is not worth a line of its own.
+        const hasOtherMessages = Object.values( data ).some( messages => messages.some( message => message.type !== 'disconnect' ) );
 
-        for ( var peerId in data ) {
-            let messages = data[ peerId ];
-            let playerPeer = playerPeers.find( p => p.peerId === peerId );
+        if ( hasOtherMessages ) {
+            serverLog( `Received ${Object.keys( data ).length} messages.`, 'blue' );
+        }
 
-            messages.forEach( m => {
-                if ( m.type === 'message' ) {
-                    serverLog( `${playerPeer?.characterName ?? 'Unknown Player'}: ${m.message}` );
-                    
-                } else if ( m.type === 'combatStatistics' ) {
-
-                    /** @type {CombatStatisticsPayloadModel} */
-                    let data = m.payload;
-
-                    serverLog( `Updating stats for ${playerPeer?.characterName ?? 'Unknown Player'}.` );
-
-                    myCombatParser.importPlayerEncounterStats( data.characterName, data.encounterStats, data.encounterId );
-
-                } else if ( m.type === 'encounter' ) {
-                    if ( playerPeer != null ) {
-                        receiveEncounterLog( m.payload );
-                        serverLog( `Received full encounter from ${playerPeer?.characterName ?? 'Unknown Player'}.` );
-
-                    } else {
-                        serverLog( `Received encounter from unknown player, ignoring.`, 'yellow' );
-                    }
-
-                } else if ( m.type === 'handshake' ) {
-                    playerPeers.push( m.payload );
-                    serverLog( `${m.payload.characterName} has joined the server.`, 'blue' );
-                    serverMessage( 'handshake', m.payload );
-                    
-                } else if ( m.type === 'character' ) {
-                    let peer = playerPeers.find( p => p.peerId === m.payload.peerId );
-
-                    if ( peer ) {
-                        
-                        serverLog( `${peer.characterName} [${peer.serverName}] has changed to ${m.payload.characterName} [${m.payload.serverName}].`, 'orange' );
-                        serverMessage( 'character', m.payload );
-                        
-                        peer.characterName = m.payload.characterName;
-                        peer.serverName = m.payload.serverName;
-                    }
-                    
-                } else if ( m.type === 'disconnect' ) {
-                    playerPeers = playerPeers.filter( p => p.peerId !== m.payload.peerId );
-                    serverLog( `${playerPeer?.characterName ?? 'Unknown Player'} has disconnected from the server.`, 'orange' );
-                    serverMessage( 'disconnect', m.payload );
-
-                }
-            } );
+        for ( const peerId in data ) {
+            data[ peerId ].forEach( message => handlePeerMessage( peerId, message ) );
         }
                     
         dpsTrackingEnabled === true && sendDpsToRenderer();
@@ -1064,6 +1150,7 @@ const disconnectChatRoom = async () => {
         stopDpsTransmit();
         await logSync.dispose();
         cleanUpChatRoom();
+        playerPeers = [];
         serverLog( `Left chat room ${logSync.chatRoomId}.`, 'yellow' );
         logSync = null;
 
