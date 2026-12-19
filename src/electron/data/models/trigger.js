@@ -63,9 +63,9 @@ var ActionTypes = {
 
 
 /**
- * Action type 16 was "Display Push Recap" in pre-releases. It is gone from ActionTypes, but old
- * stored triggers and shared triggers still carry it, and the migration and the share normaliser
- * turn it into the Features action (type 11) with the push-recap feature.
+ * Action type 16 was "Display Push Recap" in 0.2.30 and 0.2.31. It is gone from ActionTypes, but
+ * old stored triggers and shared triggers still carry it, and the migration and the share
+ * normaliser turn it into the Features action (type 11) with the push-recap feature.
  * Never reuse 16 for a new action type: a shared trigger with 16 is converted to Features > Push
  * Recap on install, so a new type 16 would arrive as the wrong action. The next new type is 17.
  */

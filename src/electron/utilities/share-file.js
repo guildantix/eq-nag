@@ -418,7 +418,8 @@ function findUnknownActionKeys( payload ) {
     if ( knownActionModel === undefined ) {
         try {
             const { TriggerAction, ActionTypes, legacyPushRecapActionType } = require( '../data/models/trigger' );
-            // Pre-release shares still carry the old Push Recap type; install converts it.
+            // Shares made by 0.2.30 and 0.2.31 still carry the old Push Recap type; install
+            // converts it.
             const knownTypes = new Set( [
                 ...Object.values( ActionTypes ).filter( value => typeof value === 'number' ),
                 legacyPushRecapActionType,

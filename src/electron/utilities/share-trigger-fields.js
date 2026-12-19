@@ -1087,8 +1087,8 @@ function cleanVariableAssignment( assignment, tally, limits ) {
 
 /**
  * Cleans one action. An action without a known action type is dropped, because the
- * watcher can not run it. The pre-release Push Recap action (type 16) is turned into the Features
- * action with the push-recap feature first, so it is not dropped as an unknown type.
+ * watcher can not run it. The Push Recap action (type 16, in 0.2.30 and 0.2.31) is turned into the
+ * Features action with the push-recap feature first, so it is not dropped as an unknown type.
  *
  * @param {any} action The action to clean.
  * @param {{ repairCount: number }} tally Counts each change made.
