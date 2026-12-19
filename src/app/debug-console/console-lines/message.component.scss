@@ -9,6 +9,16 @@
         }
     }
 }
+.copyable {
+    cursor: pointer;
+    text-decoration: underline;
+
+    &:focus-visible {
+        outline: 2px solid #12ba69;
+        outline-offset: 2px;
+    }
+}
+
 .links {
     min-width: 20px;
     padding-left: 32px;
