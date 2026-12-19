@@ -2355,7 +2355,7 @@ export class IpcService {
      * @param installReport The report of the install, with its skipped sounds.
      */
     public logShareInstallReport( installReport: ShareInstallReport ): void {
-        window.api.ipc.send( 'share:install-report', installReport );
+        window.api.ipc.send( 'pkg:install-report', installReport );
     }
 
 

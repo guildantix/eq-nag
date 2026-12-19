@@ -48,16 +48,26 @@ export class ShareInstallReportService {
         const safeShareName = limitReportText( shareName, 100 );
         const message = ShareInstallResult.describeOutcome( installResult, successMessage, safeShareName );
 
-        if ( !installResult.installComplete ) {
-            this.snackBar.open( message, 'dismiss', { duration: 8000 } );
-            return;
-        }
-
         const report = Object.assign(
             new ShareInstallReport(), readReport( ShareInstallReport.fromResult( safeShareName, installResult ) )
         );
 
         this.ipcService.logShareInstallReport( report );
+
+        // A failed install still has the reasons each trigger was left out, which is what the user
+        // needs to fix the share, so they are logged and can be opened like any other report.
+        if ( !installResult.installComplete ) {
+            if ( report.items.length === 0 ) {
+                this.snackBar.open( message, 'dismiss', { duration: 8000 } );
+                return;
+            }
+
+            this.snackBar.openFromComponent( ShareInstallSnackBarComponent, {
+                data: { message: message },
+                duration: 20000,
+            } ).onAction().subscribe( () => this.showReport( report ) );
+            return;
+        }
 
         if ( !ShareInstallResult.hasFindings( installResult ) ) {
             this.snackBar.open( message, 'dismiss', { duration: successDuration } );

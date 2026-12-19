@@ -33,7 +33,7 @@ const nanoid = customAlphabet( alphabet, 16 );
 const ArrayUtilities = require( '../utilities/arrays' );
 const { normalizeSharedModel, normalizeSharedOverlayInput, serverShareLimits } = require( '../utilities/share-trigger-fields' );
 const { getShareLimits } = require( '../utilities/file-share-origin' );
-const { buildReportConsoleLines, buildReportLogLines, readReport } = require( '../utilities/share-report' );
+const { buildReportConsoleLines, buildReportLogLines, maxLoggedItemLines, readReport } = require( '../utilities/share-report' );
 const log = require( 'electron-log' );
 const StringUtilities = require( "../utilities/string" );
 const Fuse = require( 'fuse.js' );
@@ -641,7 +641,7 @@ class TriggerDatabaseStore extends Store {
 
         // The app window sends the finished report of an install, with the skipped sounds added, so
         // it is written to the app log and the Nag console once, whatever way the install came in.
-        ipcMain.on( 'share:install-report', ( event, installReport ) => {
+        ipcMain.on( 'pkg:install-report', ( event, installReport ) => {
             this.logShareInstallReport( readReport( installReport ), mainWindowRef );
         } );
 
@@ -1735,7 +1735,7 @@ class TriggerDatabaseStore extends Store {
             return;
         }
 
-        buildReportLogLines( installReport ).forEach( line => {
+        buildReportLogLines( installReport, maxLoggedItemLines ).forEach( line => {
             if ( line.level === 'warn' ) {
                 log.warn( line.text );
             } else {
@@ -1745,7 +1745,9 @@ class TriggerDatabaseStore extends Store {
 
         const consoleLines = buildReportConsoleLines( installReport );
 
-        mainWindowRef.reference?.webContents.send( 'console:success', Object.assign( { timestamp: new Date() }, consoleLines.success ) );
+        if ( consoleLines.success !== null ) {
+            mainWindowRef.reference?.webContents.send( 'console:success', Object.assign( { timestamp: new Date() }, consoleLines.success ) );
+        }
 
         if ( consoleLines.problem !== null ) {
             mainWindowRef.reference?.webContents.send( 'console:error', Object.assign( { timestamp: new Date() }, consoleLines.problem ) );

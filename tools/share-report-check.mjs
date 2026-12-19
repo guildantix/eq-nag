@@ -325,6 +325,36 @@ function buildTrigger( triggerId, name, capturePhrases ) {
 
     expectThat( big.items.length === shareReport.maxReportItems && big.omittedItemCount === 5 + 10 + 1, 'readReport counts the items it leaves out' );
     expectThat( shareReport.buildReportLogLines( big ).pop().text.endsWith( '16 more items are not listed.' ), 'the log ends with the number of items not listed' );
+
+    // The app log gets at most 200 item lines, so one bad package cannot push the log history out.
+    const appLogLines = shareReport.buildReportLogLines( big, shareReport.maxLoggedItemLines );
+
+    expectThat( shareReport.maxLoggedItemLines === 200, 'the app log keeps 200 item lines' );
+    expectThat( appLogLines.length === 1 + 200 + 1, 'the app log has the info line, 200 item lines and one closing line' );
+    expectThat( appLogLines.pop().text === `Share install "Raid Pack": ${shareReport.maxReportItems - 200 + 16} more items not logged; see the report window.`, 'the closing line counts every item not logged' );
+    expectThat( shareReport.buildReportLogLines( big ).length === 1 + shareReport.maxReportItems + 1, 'the copied text keeps every item' );
+    expectThat( shareReport.buildReportLogLines( report, shareReport.maxLoggedItemLines ).length === 4, 'a short report is logged in full' );
+
+    // A failed install has no complete flag in the report, but its reasons are read and logged.
+    const failed = shareReport.readReport( { shareName: 'Raid Pack', receivedCount: 1, installedCount: 0, skippedCount: 1, items: [ { kind: 'skipped', triggerName: 'Soandso one', reason: 'It is damaged.' } ] } );
+
+    expectThat( shareReport.buildReportLogLines( failed, 200 ).length === 2 && failed.items.length === 1, 'a failed install report keeps its per-trigger reasons' );
+    expectThat( failed.isInstallComplete === true && shareReport.readReport( { items: [] } ).isInstallComplete === true, 'a report without the flag reads as a finished install' );
+
+    const failedReport = shareReport.readReport( { shareName: 'Raid Pack', isInstallComplete: false, receivedCount: 1, skippedCount: 1, items: [ { kind: 'skipped', triggerName: 'Soandso one', reason: 'It is damaged.' } ] } );
+    const failedLogLines = shareReport.buildReportLogLines( failedReport );
+    const failedConsoleLines = shareReport.buildReportConsoleLines( failedReport );
+
+    expectThat( failedReport.isInstallComplete === false, 'readReport keeps the failed flag' );
+    expectThat( failedLogLines[ 0 ].level === 'warn' && failedLogLines[ 0 ].text === 'Share install "Raid Pack": could not install: the shared data is damaged. 1 problem listed.', 'the log summary of a failed install says so plainly' );
+    expectThat( failedLogLines.length === 2 && failedLogLines[ 1 ].text.includes( 'It is damaged' ), 'the failed install log still lists the reasons' );
+    expectThat( failedConsoleLines.success === null, 'a failed install has no success line in the console' );
+    expectThat( failedConsoleLines.problem.message === 'Could not install "Raid Pack": the shared data is damaged. 1 problem listed.', 'the console problem line of a failed install says so plainly' );
+    const partialReport = shareReport.readReport( { shareName: 'Raid Pack', isInstallComplete: false, receivedCount: 5, installedCount: 2, skippedCount: 1, items: [ { kind: 'skipped', triggerName: 'Soandso one', reason: 'It is damaged.' } ] } );
+
+    expectThat( shareReport.buildReportLogLines( partialReport )[ 0 ].text === 'Share install "Raid Pack": could not finish: 2 of 5 triggers installed before the error. 1 problem listed.', 'a failure after some triggers went in says how many' );
+    expectThat( shareReport.buildReportConsoleLines( partialReport ).problem.message === 'Could not finish "Raid Pack": 2 of 5 triggers installed before the error. 1 problem listed.', 'the console says the same for a partial failure' );
+    expectThat( shareReport.buildReportConsoleLines( shareReport.readReport( { shareName: 'Raid Pack', isInstallComplete: false } ) ).problem !== null, 'a failed install with no items still has a console line' );
 }
 
 // 7b. Control and direction characters never reach the log, the console or the copied text.

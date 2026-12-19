@@ -15,6 +15,11 @@
  * would only slow the install down and fill the log, so the counts stay exact but the list stops.
  */
 const maxReportItems = 3000;
+/**
+ * The most item lines one install writes to the app log. The log file is 1 MB, so a report of
+ * thousands of lines would push the rest of the log history out; the report window has the rest.
+ */
+const maxLoggedItemLines = 200;
 /** The longest name, folder path or reason that a report item keeps. */
 const maxReportTextLength = 300;
 /** The most trigger names listed behind one skipped sound. */
@@ -213,19 +218,66 @@ function describeInstalledCount( report ) {
 
 
 /**
+ * Returns the sentence for an install that failed, such as 'could not install: the shared data is
+ * damaged. 3 problems listed.', so a failure is never reported as "installed 0 of 3". When an
+ * earlier share of the same batch was installed before the failure, the sentence says how many
+ * triggers got in: 'could not finish: 2 of 5 triggers installed before the error. 1 problem
+ * listed.'
+ *
+ * @returns {string} The sentence, with a closing full stop.
+ *
+ * @param {{ items: object[], omittedItemCount: number, installedCount: number,
+ * receivedCount: number }} report The report.
+ * @param {string} [shareLabel] Text to put after the first words, such as ' "Raid Pack"'.
+ */
+function describeFailedInstall( report, shareLabel = '' ) {
+    const problemCount = describeCount( report.items.length + report.omittedItemCount, 'problem' );
+
+    if ( report.installedCount > 0 ) {
+        const installedText = `${report.installedCount} of ${describeCount( report.receivedCount, 'trigger' )}`;
+
+        return `could not finish${shareLabel}: ${installedText} installed before the error. ${problemCount} listed.`;
+    }
+
+    return `could not install${shareLabel}: the shared data is damaged. ${problemCount} listed.`;
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Returns the lines of the app log for a report. The first line is an info line that says what was
  * installed, and every skipped or corrected item gets a warning line of its own.
  *
  * @returns {{ level: string, text: string }[]} The lines, with the level 'info' or 'warn'.
  *
  * @param {object} report The report.
+ * @param {number} [maximumItemLines] The most item lines to write. When there are more items, one
+ * line says how many were not written and points to the report window. Without it, every item
+ * gets a line, as in the text the user can copy.
  */
-function buildReportLogLines( report ) {
+function buildReportLogLines( report, maximumItemLines = Infinity ) {
     const prefix = `Share install "${report.shareName}": `;
     const counts = describeReportCounts( report );
-    const lines = [ { level: 'info', text: `${prefix}${describeInstalledCount( report )}${counts === '' ? '' : `; ${counts}`}.` } ];
+    const summary = report.isInstallComplete === false
+        ? { level: 'warn', text: `${prefix}${describeFailedInstall( report )}` }
+        : { level: 'info', text: `${prefix}${describeInstalledCount( report )}${counts === '' ? '' : `; ${counts}`}.` };
+    const lines = [ summary ];
 
-    report.items.forEach( item => lines.push( { level: 'warn', text: `${prefix}${describeReportItem( item )}` } ) );
+    report.items.slice( 0, maximumItemLines ).forEach( item => lines.push( { level: 'warn', text: `${prefix}${describeReportItem( item )}` } ) );
+
+    if ( report.items.length > maximumItemLines ) {
+        const notLoggedCount = report.items.length - maximumItemLines + report.omittedItemCount;
+
+        lines.push( { level: 'warn', text: `${prefix}${describeCount( notLoggedCount, 'more item' )} not logged; see the report window.` } );
+        return lines;
+    }
 
     if ( report.omittedItemCount > 0 ) {
         lines.push( { level: 'warn', text: `${prefix}${describeCount( report.omittedItemCount, 'more item' )} are not listed.` } );
@@ -265,9 +317,10 @@ function buildReportText( report ) {
 
 /**
  * Returns the lines for the Nag console: a success line that says what was installed and, when
- * something was skipped or corrected, a problem line whose details list every item.
+ * something was skipped or corrected, a problem line whose details list every item. A failed
+ * install has no success line, only the problem line.
  *
- * @returns {{ success: { label: string, message: string },
+ * @returns {{ success: { label: string, message: string } | null,
  * problem: { label: string, message: string, payload: { reportLines: string[] } } | null }} The
  * two lines.
  *
@@ -275,12 +328,13 @@ function buildReportText( report ) {
  */
 function buildReportConsoleLines( report ) {
     const counts = describeReportCounts( report );
-    const success = {
+    const isFailed = report.isInstallComplete === false;
+    const success = isFailed ? null : {
         label: 'Share install:',
         message: `Installed "${report.shareName}": ${report.installedCount} of ${describeCount( report.receivedCount, 'trigger' )}.`,
     };
 
-    if ( counts === '' ) {
+    if ( counts === '' && !isFailed ) {
         return { success: success, problem: null };
     }
 
@@ -294,8 +348,13 @@ function buildReportConsoleLines( report ) {
         reportLines.push( `${describeCount( report.omittedItemCount, 'more item' )} are not listed.` );
     }
 
+    const failedSentence = isFailed ? describeFailedInstall( report, ` "${report.shareName}"` ) : '';
+    const problemMessage = isFailed
+        ? failedSentence.charAt( 0 ).toUpperCase() + failedSentence.slice( 1 )
+        : `"${report.shareName}": ${counts}.`;
+
     // The console shows a payload of this shape as a plain list of lines.
-    return { success: success, problem: { label: 'Share install:', message: `"${report.shareName}": ${counts}.`, payload: { reportLines: reportLines } } };
+    return { success: success, problem: { label: 'Share install:', message: problemMessage, payload: { reportLines: reportLines } } };
 }
 
 
@@ -386,6 +445,8 @@ function readReport( source ) {
 
     return {
         shareName: limitReportText( source.shareName, 100 ),
+        // Only an explicit false marks a failed install, so a report without it reads as done.
+        isInstallComplete: source.isInstallComplete !== false,
         receivedCount: readCount( source.receivedCount ),
         installedCount: readCount( source.installedCount ),
         skippedCount: readCount( source.skippedCount ),
@@ -407,6 +468,7 @@ function readReport( source ) {
 
 module.exports = {
     maxReportItems,
+    maxLoggedItemLines,
     maxReportTextLength,
     maxSoundUsers,
     limitReportText,

@@ -1752,6 +1752,8 @@ export class ShareInstallResult {
 export class ShareInstallReport {
 
     public shareName: string = '';
+    /** False when the install failed, so the report says so instead of "0 of N". */
+    public isInstallComplete: boolean = true;
     public receivedCount: number = 0;
     public installedCount: number = 0;
     public skippedCount: number = 0;
@@ -1778,6 +1780,7 @@ export class ShareInstallReport {
     public static fromResult( shareName: string, result: ShareInstallResult ): ShareInstallReport {
         return Object.assign( new ShareInstallReport(), {
             shareName: shareName,
+            isInstallComplete: result.installComplete,
             receivedCount: result.receivedCount,
             installedCount: result.installedCount,
             skippedCount: result.skippedCount,

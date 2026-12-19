@@ -3,7 +3,10 @@
 <mat-dialog-content class="nag-scrollbar">
 
     <div class="summary">
-        <span class="summary-chip color-green">{{report.installedCount}} of {{report.receivedCount}} triggers installed</span>
+        <span class="summary-chip color-green" *ngIf="report.isInstallComplete">{{report.installedCount}} of {{report.receivedCount}} triggers installed</span>
+        <!-- A batch of shares can fail after an earlier share went in, so some triggers may be installed. -->
+        <span class="summary-chip color-red" *ngIf="!report.isInstallComplete && report.installedCount === 0">Could not install: the shared data is damaged</span>
+        <span class="summary-chip color-red" *ngIf="!report.isInstallComplete && report.installedCount > 0">Could not finish: {{report.installedCount}} of {{report.receivedCount}} triggers installed before the error</span>
         <span class="summary-chip color-orange-dark" *ngIf="report.skippedCount > 0">{{report.skippedCount}} skipped</span>
         <span class="summary-chip color-yellow" *ngIf="report.correctedCount > 0">{{report.correctedCount}} corrected</span>
         <span class="summary-chip color-red" *ngIf="report.soundSkippedCount > 0">{{report.soundSkippedCount}} sounds skipped</span>
