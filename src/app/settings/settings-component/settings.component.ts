@@ -21,8 +21,20 @@ import { RollTrackerSettings } from 'src/app/rolls/rolls.component';
 /** The program names that keep the overlays on screen unless the player changes the list. */
 const defaultKeepOverlaysVisibleProgramNames = 'eqgame.exe|Nag.exe';
 
-/** Same rule as overlay-visibility.js (main): letters, digits and . _ - *, split by |. */
+/**
+ * Same rule as keepVisibleProgramNamesPattern in overlay-visibility.js (main), which can't be
+ * imported here: letters, digits and . _ - *, split by |.
+ */
 const keepOverlaysVisibleProgramNamesPattern = /^[A-Za-z0-9._*-]+(?:\|[A-Za-z0-9._*-]+)*$/;
+
+/** Same limit as maxWildcardsPerProgramName in overlay-visibility.js (main). */
+const maxWildcardsPerKeepOverlaysVisibleProgramName = 3;
+
+/** Same limit as maxProgramNames in overlay-visibility.js (main). */
+const maxKeepOverlaysVisibleProgramNames = 20;
+
+/** Same limit as maxProgramNameLength in overlay-visibility.js (main). */
+const maxKeepOverlaysVisibleProgramNameLength = 260;
 
 interface IPhoneticTransform {
     id: string;
@@ -544,7 +556,15 @@ export class SettingsComponent implements OnInit, OnDestroy {
      * Tells whether the list of programs that keep the overlays on screen can be saved.
      */
     isKeepOverlaysVisibleProgramNamesValid(): boolean {
-        return keepOverlaysVisibleProgramNamesPattern.test( this.keepOverlaysVisibleProgramNames.trim() );
+        const programNames = this.keepOverlaysVisibleProgramNames.trim();
+        if ( !keepOverlaysVisibleProgramNamesPattern.test( programNames ) ) {
+            return false;
+        }
+        // A run such as ** counts as one wildcard, as in the main process.
+        const collapsedNames = programNames.split( '|' ).map( programName => programName.replace( /\*+/g, '*' ) );
+        return collapsedNames.length <= maxKeepOverlaysVisibleProgramNames && collapsedNames.every( programName =>
+            programName.length <= maxKeepOverlaysVisibleProgramNameLength
+            && programName.split( '*' ).length - 1 <= maxWildcardsPerKeepOverlaysVisibleProgramName );
     }
 
 

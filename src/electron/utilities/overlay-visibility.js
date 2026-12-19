@@ -10,34 +10,105 @@ const overlayHideDelayMs = 1000;
  */
 const keepVisibleProgramNamesPattern = /^[A-Za-z0-9._*-]+(?:\|[A-Za-z0-9._*-]+)*$/;
 
+/**
+ * Most * a single name may hold, after runs of * count as one. The matcher below needs time in
+ * proportion to the name length times the text length for each * it must retry, and this runs on
+ * the main process every 100 ms. The settings page (settings.component.ts) holds the same limit.
+ */
+const maxWildcardsPerProgramName = 3;
+
+/** Most names a list may hold, so the work of one check stays small. Same on the settings page. */
+const maxProgramNames = 20;
+
+/**
+ * The longest name, or name of the program in front, that is looked at: Windows MAX_PATH. A longer
+ * list name is refused and a longer candidate can't match. Same limit on the settings page.
+ */
+const maxProgramNameLength = 260;
+
+
+
+
+
+
 
 
 
 
 /**
- * Turns the list of program names into case-insensitive matchers, one per name. A * stands for
- * any run of characters. The list is built from plain characters only, so it can't hold a
- * pattern that is slow or that breaks out of the name.
+ * Turns the list of program names into the lowercase names the matcher compares with, one per
+ * name. A * stands for any run of characters. The list is built from plain characters only, and it
+ * holds a limited number of names, each with a limited length and number of wildcards, so a check
+ * can't be slow.
  *
  * @param {string} programNames The names separated by |, for example `eqgame.exe|Nag.exe`.
- * @returns {{ isValid: boolean, matchers: RegExp[] }} The matchers, and false for isValid when the
- *      list is empty or holds a character that isn't allowed.
+ * @returns {{ isValid: boolean, matchers: string[] }} The names to match, and false for isValid
+ *      when the list is empty, holds a character that isn't allowed or breaks one of the limits.
  */
 function parseKeepVisibleProgramNames( programNames ) {
     if ( typeof programNames !== 'string' || !keepVisibleProgramNamesPattern.test( programNames.trim() ) ) {
         return { isValid: false, matchers: [] };
     }
 
-    try {
-        const matchers = programNames.trim().split( '|' ).map( programName => {
-            // Example: eqgame*.exe becomes ^eqgame.*\.exe$ after the dot is escaped.
-            const escapedName = programName.replace( /[.]/g, '\\.' ).replace( /\*/g, '.*' );
-            return new RegExp( `^${escapedName}$`, 'i' );
-        } );
-        return { isValid: true, matchers: matchers };
-    } catch ( error ) {
+    // A run such as ** matches the same text as one *, so it counts and is kept as one.
+    const collapsedNames = programNames.trim().split( '|' ).map( programName => programName.replace( /\*+/g, '*' ) );
+    const isOverLimit = collapsedNames.length > maxProgramNames || collapsedNames.some( programName =>
+        programName.length > maxProgramNameLength || programName.split( '*' ).length - 1 > maxWildcardsPerProgramName );
+    if ( isOverLimit ) {
         return { isValid: false, matchers: [] };
     }
+
+    return { isValid: true, matchers: collapsedNames.map( programName => programName.toLowerCase() ) };
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Tells whether a name fits a lowercase name that may hold * for any run of characters. It walks
+ * both texts once and, after a mismatch, backs up only to the latest *, so it never tries the
+ * combinations that make a regular expression slow.
+ *
+ * Example: eqgame*.exe fits eqgame_dx.exe: the * takes _dx and the rest is compared as written.
+ *
+ * @param {string} matcherName The lowercase name from parseKeepVisibleProgramNames.
+ * @param {string} lowercaseText The lowercase name of the program to check.
+ * @returns {boolean} True when the whole text fits the name.
+ */
+function doesNameFitMatcher( matcherName, lowercaseText ) {
+    let nameIndex = 0;
+    let textIndex = 0;
+    let starNameIndex = -1;
+    let starTextIndex = 0;
+
+    while ( textIndex < lowercaseText.length ) {
+        if ( nameIndex < matcherName.length && matcherName.charAt( nameIndex ) === '*' ) {
+            starNameIndex = nameIndex;
+            starTextIndex = textIndex;
+            nameIndex++;
+        } else if ( nameIndex < matcherName.length && matcherName.charAt( nameIndex ) === lowercaseText.charAt( textIndex ) ) {
+            nameIndex++;
+            textIndex++;
+        } else if ( starNameIndex !== -1 ) {
+            // Let the latest * take one more character and try the rest of the name again.
+            starTextIndex++;
+            textIndex = starTextIndex;
+            nameIndex = starNameIndex + 1;
+        } else {
+            return false;
+        }
+    }
+
+    while ( nameIndex < matcherName.length && matcherName.charAt( nameIndex ) === '*' ) {
+        nameIndex++;
+    }
+    return nameIndex === matcherName.length;
 }
 
 
@@ -52,18 +123,19 @@ function parseKeepVisibleProgramNames( programNames ) {
 /**
  * Tells whether any of the names of the program in front is on the list.
  *
- * @param {RegExp[]} matchers The matchers from parseKeepVisibleProgramNames.
+ * @param {string[]} matchers The names from parseKeepVisibleProgramNames.
  * @param {string[]} candidateNames The names of the program in front, for example its owner name
  *      and the file name of its path.
- * @returns {boolean} True when a name matches.
+ * @returns {boolean} True when a name matches. A name longer than maxProgramNameLength never does.
  */
 function isProgramKeptVisible( matchers, candidateNames ) {
     for ( const candidateName of candidateNames ) {
-        if ( typeof candidateName !== 'string' || candidateName === '' ) {
+        if ( typeof candidateName !== 'string' || candidateName === '' || candidateName.length > maxProgramNameLength ) {
             continue;
         }
+        const lowercaseName = candidateName.toLowerCase();
         for ( const matcher of matchers ) {
-            if ( matcher.test( candidateName ) ) {
+            if ( doesNameFitMatcher( matcher, lowercaseName ) ) {
                 return true;
             }
         }

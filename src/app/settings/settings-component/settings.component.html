@@ -178,7 +178,7 @@
                     <input matInput type="text" [(ngModel)]="keepOverlaysVisibleProgramNames" name="keepOverlaysVisibleProgramNames" (ngModelChange)="onKeepOverlaysVisibleProgramNamesChanged()" />
                     <mat-hint>Separate names with |. Use * for any characters, for example eqgame*.exe.</mat-hint>
                 </mat-form-field>
-                <div class="program-names-error" *ngIf="!isKeepOverlaysVisibleProgramNamesValid()">Use only letters, digits and . _ - * and separate names with |. Nag keeps using the last correct list.</div>
+                <div class="program-names-error" *ngIf="!isKeepOverlaysVisibleProgramNamesValid()">Use only letters, digits and . _ - * (at most 3 * in a name, 260 characters a name, 20 names) and separate names with |. Nag keeps using the last correct list.</div>
                 <button mat-stroked-button (click)="resetKeepOverlaysVisibleProgramNames()">Reset</button>
             </div>
 

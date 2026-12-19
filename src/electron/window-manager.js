@@ -87,7 +87,7 @@ class WindowManager {
     /** The list text last turned into matchers, so the list is parsed only when it changes. */
     #parsedProgramNames = null;
 
-    /** @type {RegExp[]} */
+    /** @type {string[]} */
     #programMatchers = [];
 
     #dirname;
@@ -1980,7 +1980,8 @@ class WindowManager {
         if ( !isFeatureEnabled && !this.#areOverlaysHiddenByFocus ) {
             return;
         }
-        if ( this.#renderer === undefined || this.#renderer.isDestroyed() ) {
+        // unload() sets the renderer to null, and the checks keep running until the app exits.
+        if ( !this.#renderer || this.#renderer.isDestroyed() ) {
             return;
         }
 
