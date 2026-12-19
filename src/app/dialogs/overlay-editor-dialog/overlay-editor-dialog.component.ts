@@ -10,6 +10,7 @@ import { canSendOverlayTest, sendOverlayTest } from 'src/app/overlays/overlay-te
 import { getOverlayTypeClass, getOverlayTypeLabel, getWeightSliderIndex, isListedFont, resolveWeightToSave, toCssFontFamily } from 'src/app/overlays/overlay-types';
 import { MonitorSelectDialogComponent } from '../monitor-select-dialog/monitor-select-dialog.component';
 import { MatDialog } from '@angular/material/dialog';
+import { buildMonitorName, buildMonitorResolution } from 'src/app/overlays/overlay-map/monitor-label';
 import { DialogService } from '../dialog.service';
 // import { Color } from '@angular-material-components/color-picker';
 // import { NgForm } from '@angular/forms';
@@ -869,7 +870,8 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
 
     
     /**
-     * The monitor size shown in the subtitle, or empty when the display is unknown.
+     * The monitor size shown in the subtitle, in native pixels with the scaling like the map shows
+     * it, or empty when the display is unknown.
      */
     public get monitorSizeLabel(): string {
         const bounds = this._monitorBounds;
@@ -877,7 +879,7 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
             return '';
         }
 
-        return `${bounds.width} \u00d7 ${bounds.height}`;
+        return buildMonitorResolution( bounds.width, bounds.height, this._monitorScalePercent / 100 );
     }
 
 
@@ -896,13 +898,12 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
     public get positionSubtitle(): string {
         const hasName = this.monitorLabel.length > 0;
         const hasSize = this.monitorSizeLabel.length > 0;
-        const scaling = this._monitorScalePercent === 100 ? '' : ` at ${this._monitorScalePercent}% scaling`;
         if ( hasName && hasSize ) {
-            return `On ${this.monitorLabel}, ${this.monitorSizeLabel}${scaling}. In pixels from its top-left corner.`;
+            return `On ${this.monitorLabel}, ${this.monitorSizeLabel}. In pixels from its top-left corner.`;
         }
 
         if ( hasSize ) {
-            return `On a ${this.monitorSizeLabel} monitor${scaling}. In pixels from its top-left corner.`;
+            return `On a monitor of ${this.monitorSizeLabel}. In pixels from its top-left corner.`;
         }
 
         if ( hasName ) {
@@ -1046,8 +1047,7 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
 
 
     /**
-     * Lists the monitors, then names the overlay's monitor with the same "Monitor N" numbering the
-     * Overlays tab map uses.
+     * Lists the monitors, then names the overlay's monitor the same way the Overlays tab map does.
      */
     private refreshMonitorLabel(): void {
         this.ipcService.getAllDisplays().subscribe( displays => {
@@ -1104,7 +1104,7 @@ export class OverlayEditorDialogComponent implements OnInit, DoCheck, OnDestroy 
 
         const display = displays[ index ];
         const isMain = display.bounds.x === 0 && display.bounds.y === 0;
-        this.monitorLabel = `Monitor ${index + 1}${isMain ? ' (main)' : ''}`;
+        this.monitorLabel = buildMonitorName( display, index, isMain );
         this._monitorScalePercent = Math.round( ( display.scaleFactor ?? 1 ) * 100 );
         this._monitorBounds = savedBounds ?? display.bounds;
     }

@@ -656,10 +656,11 @@ class WindowManager {
              * Moves the overlay to a position on a display.
              * 
              * @param {any} event The event arguments.
-             * @param {{overlayId: string, displayId: number, x: number, y: number}} data The
-             *     overlay, display and position.
+             * @param {{overlayId: string, displayId: number, x: number, y: number,
+             *     width?: number, height?: number}} data The overlay, display and position, and
+             *     the size after a resize.
              */
-            ( event, data ) => this.moveOverlayTo( data?.overlayId, data?.displayId, data?.x, data?.y ) );
+            ( event, data ) => this.moveOverlayTo( data?.overlayId, data?.displayId, data?.x, data?.y, data?.width, data?.height ) );
 
         ipcMain.on( 'overlay:event:bounds-changed',
             /**
@@ -1843,14 +1844,17 @@ class WindowManager {
 
 
     /**
-     * Moves the specified overlay to a position on a display, keeping it on that display.
+     * Moves the specified overlay to a position on a display, keeping it on that display. When a
+     * size is given, the overlay is resized too, and stays inside the display.
      * 
      * @param {string} overlayId The id of the desired overlay.
      * @param {number} displayId The id of the desired display.
      * @param {number} x The new left edge, relative to the display.
      * @param {number} y The new top edge, relative to the display.
+     * @param {number} [width] The new width, or undefined to keep the current one.
+     * @param {number} [height] The new height, or undefined to keep the current one.
      */
-    moveOverlayTo( overlayId, displayId, x, y ) {
+    moveOverlayTo( overlayId, displayId, x, y, width, height ) {
         const display = screen.getAllDisplays().find( f => f.id === displayId );
         const overlay = typeof overlayId === 'string' ? this.#overlayDatabase.find( overlayId ) : null;
         const displayMissing = display === null || display === undefined;
@@ -1859,6 +1863,14 @@ class WindowManager {
             return;
         }
 
+        const hasNewWidth = Number.isFinite( width ) && width > 0;
+        const hasNewHeight = Number.isFinite( height ) && height > 0;
+        if ( hasNewWidth ) {
+            overlay.windowWidth = Math.round( Math.min( width, display.size.width ) );
+        }
+        if ( hasNewHeight ) {
+            overlay.windowHeight = Math.round( Math.min( height, display.size.height ) );
+        }
         // An overlay saved without a size is drawn at the default size on the map, so clamp
         // with it too.
         const overlayWidth = overlay.windowWidth > 0 ? overlay.windowWidth : 500;
@@ -1883,6 +1895,13 @@ class WindowManager {
 
         // The renderer is gone while Nag is closing; the saved position still applies next start.
         if ( this.#renderer === null || this.#renderer === undefined || this.#renderer.isDestroyed() ) {
+            return;
+        }
+
+        // The move message only carries a position, while the update message redraws the overlay
+        // with its new size.
+        if ( hasNewWidth || hasNewHeight ) {
+            this.#renderer.webContents.send( 'renderer:overlay:update', [ overlay ] );
             return;
         }
 
