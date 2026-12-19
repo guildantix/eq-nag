@@ -1,8 +1,8 @@
 // The rules that decide what trigger text, package text and log text may
 // contain.  Shared by the electron utilities and the app, so both sanitize the
-// same way.  Formatting is allowed freely: a long list of tags and attributes,
-// images that carry their own data, and a list of text styles whose values match
-// a fixed grammar.  Only sizes are capped, against rendering freezes.
+// same way.  Formatting is allowed freely.  This includes a long list of tags and
+// attributes and images that carry their own data.  It also includes a list of text
+// styles whose values match a fixed grammar.  Only sizes are capped, against rendering freezes.
 // Everything else, including links, svg, forms, classes, positioning and every
 // other kind of url (so no css url() anywhere), is removed.
 
@@ -17,9 +17,9 @@ const allowedAttributes = [
     'dir', 'span', 'colspan', 'rowspan', 'behavior', 'direction', 'loop',
     'scrollamount', 'scrolldelay', 'truespeed', 'bgcolor', 'hspace', 'vspace',
 ];
-// DOMPurify drops an attribute value that is not a data image unless the attribute is listed here,
-// so every plain-value attribute above is listed.  plainAttributePatterns below then checks each
-// value.
+// DOMPurify drops an attribute value that is not a data image, unless the attribute is listed
+// here.  So every plain-value attribute above is listed.  plainAttributePatterns below then checks
+// each value.
 const sanitizeConfig = {
     ALLOWED_TAGS: allowedTags,
     ALLOWED_ATTR: allowedAttributes,

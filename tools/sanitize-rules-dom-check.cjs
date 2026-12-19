@@ -1,8 +1,8 @@
 /**
  * Runs the real DOMPurify with the HTML allowlist inside a hidden Electron window, because plain
- * node has no DOM. Checks that each new tag and attribute survives, that script, event handlers,
- * links and urls are removed, and that the size guard works on real markup. Exits with 0 when every
- * check passes.
+ * node has no DOM. Checks that each new tag and attribute survives. Checks that script, event
+ * handlers, links and urls are removed. Checks that the size guard works on real markup. Exits with
+ * 0 when every check passes.
  *
  * Run from the repository root: npx electron tools/sanitize-rules-dom-check.cjs
  */
