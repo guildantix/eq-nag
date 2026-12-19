@@ -8,8 +8,9 @@
 // by uptimeSeconds for the average since start.
 //
 // Besides timings, a process can register counts to read (perf.sample).  They are
-// read when a process reports, never per frame: every 5 seconds in a window, every 10 seconds in
-// the main process (when it writes the report). They are reported as last, average and highest.
+// read when a process reports, never per frame. A window reads them every 5 seconds. The main
+// process reads them every 10 seconds, when it writes the report. They are reported as last,
+// average and highest.
 
 const { performance } = require( 'perf_hooks' );
 
