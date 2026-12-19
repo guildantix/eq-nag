@@ -2343,9 +2343,9 @@ function saveDetectedClass( detectedClassCode ) {
 
 /**
  * Gets the whole log line, without its timestamp, that a phrase matched. The {L} short code
- * promises the full line even when the pattern only matched part of it, and a regular
- * expression result already keeps the text it searched in its input property, so this costs
- * nothing per line. A plain-text match has no input property, but its first item is the whole line.
+ * promises the full line, even when the pattern matched only part of it. A regular expression
+ * result already keeps the text it searched in its input property, so this costs nothing per
+ * line. A plain-text match has no input property, but its first item is the whole line.
  * 
  * @param {RegExpExecArray | string[] | undefined} matchResult The result of the phrase match.
  */
@@ -4779,8 +4779,8 @@ function renderPhrases( phrases, conditionResults, parseResult, deltaTime, parse
     deltaTime = deltaTime != null ? deltaTime : 0;
 
     const fullLogLine = getFullLogLine( parseResult );
-    // Stands in for {L} until every other expansion is done, so a chat line that contains text
-    // like ${Target} or {S1} is not expanded as if it were part of the phrase. A log line never
+    // Stands in for {L} until every other expansion is done. A chat line that contains text like
+    // ${Target} or {S1} is then not expanded as if it were part of the phrase. A log line never
     // has a NUL character.
     const logLinePlaceholder = '\u0000line\u0000';
 
