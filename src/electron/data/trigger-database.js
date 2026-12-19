@@ -2441,7 +2441,7 @@ class TriggerDatabaseStore extends Store {
             }
         }
 
-        // A trigger can point at a folder that no longer exists; an empty prefix keeps the
+        // A trigger can point at a folder that no longer exists. An empty prefix stops the
         // name from becoming the text "undefined" followed by the trigger name.
         return '';
     }
