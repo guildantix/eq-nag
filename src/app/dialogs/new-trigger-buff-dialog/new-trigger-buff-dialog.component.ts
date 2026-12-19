@@ -142,7 +142,7 @@ export class NewTriggerBuffDialogComponent implements OnInit {
 
 
     /**
-     * Tells the user that the EQ Spell Resources page could not be read. The wizard stays on the
+     * Tells the user that a spell or item page could not be read. The wizard stays on the
      * same step, so Next tries again.
      *
      * @param error The failure from the scraper.
@@ -155,7 +155,7 @@ export class NewTriggerBuffDialogComponent implements OnInit {
             width: '450px',
             data: {
                 title: 'Could Not Read the Page',
-                message: [ 'EQ Spell Resources did not give us the spell. Check the URL and your connection, then click Next to try again.' ],
+                message: [ 'We could not read the spell or item page. Check the URL and your connection, then click Next to try again.' ],
                 notificationType: NotificationTypes.Error,
             },
             panelClass: 'app-dialog',

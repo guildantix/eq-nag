@@ -2161,19 +2161,19 @@ class WindowManager {
             // waiting forever. A normal scrape takes a few seconds, so 30 seconds allows for a slow
             // connection without leaving a dialog stuck.
             timeoutHandle = setTimeout( () => {
-                settle( new Error( 'The EQ Spell Resources page took too long to answer.' ), null );
+                settle( new Error( 'The spell or item page took too long to answer.' ), null );
             }, 30000 );
 
             scraperWindow.webContents.on( 'did-fail-load',
                 ( event, errorCode, errorDescription, validatedUrl, isMainFrame ) => {
                     // Code -3 is a navigation that was replaced by another one, not a failure.
                     if ( isMainFrame && errorCode !== -3 ) {
-                        settle( new Error( `The EQ Spell Resources page could not be loaded (${errorDescription}).` ), null );
+                        settle( new Error( `The spell or item page could not be loaded (${errorDescription}).` ), null );
                     }
                 } );
 
             scraperWindow.on( 'closed', () => {
-                settle( new Error( 'The EQ Spell Resources window was closed before it finished.' ), null );
+                settle( new Error( 'The spell or item window was closed before it finished.' ), null );
             } );
 
             scraperWindow.loadURL( `file://${__dirname}/threads/scraper-eqsr.html?i=${wi}&action=${scrapeAction}&url=${encodeURI( JSON.stringify( url ) )}` );
