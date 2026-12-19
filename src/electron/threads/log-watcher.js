@@ -954,7 +954,8 @@ function LogWatcher(character, logPosition) {
  */
 function executeSubAction( v, options ) {
     // A delayed action runs outside parseLogEntries, so it takes the origin of the line that
-    // started its instance: a simulated line's timer end changes variables as the simulation.
+    // started its instance. The timer end of a simulated line changes variables as the
+    // simulation does.
     const wasParsingSimulatedLine = isParsingSimulatedLine;
     try {
 
@@ -1733,9 +1734,9 @@ function counterChanged( key ) {
 
 
 /**
- * Puts the latest live value of every key a real log line changed during a simulation into the
- * backup, so restoring the backup undoes only what the simulation changed.  For example, zoning
- * during a long simulation keeps the new CurrentZone.
+ * Puts the latest live value of each key into the backup if a real log line changed that key
+ * during a simulation. Then a restore of the backup undoes only what the simulation changed.
+ * For example, zoning during a long simulation keeps the new CurrentZone.
  *
  * @param {Record<string, any>} backup The values saved before the simulation.  Changed in place.
  * @param {Map<string, any>} liveValues The latest live value of each key a real line changed.
