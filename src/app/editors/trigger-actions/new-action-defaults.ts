@@ -66,8 +66,9 @@ export function hasActionDuration( actionType: ActionTypes ): boolean {
 
 
 /**
- * Picks the overlay a new action of the given type starts with: the default overlay from
- * Settings when it exists and has the right type, otherwise the first overlay of that type.
+ * Picks the overlay a new action of the given type starts with. It is the default overlay from
+ * Settings when that overlay exists and has the right type. Otherwise it is the first overlay of
+ * that type.
  * Returns null when the action type uses no overlay or the user has none of the right type.
  *
  * @param actionType The type of the action.
@@ -117,9 +118,9 @@ export function pickDefaultOverlayId(
  * set stays. Call it only from the editor's add and pick-a-type steps, never for a saved or
  * imported action.
  *
- * A duration this function filled earlier is taken back when the new type has no duration, so
- * it does not turn into a counter's reset delay or a spoken "6 seconds". A duration the user
- * typed is never removed.
+ * A duration that this function filled earlier is taken back when the new type has no duration.
+ * It then does not turn into a counter's reset delay or a spoken "6 seconds". A duration that the
+ * user typed is never removed.
  *
  * @param action The action to fill.
  * @param overlays All overlays the user has.
