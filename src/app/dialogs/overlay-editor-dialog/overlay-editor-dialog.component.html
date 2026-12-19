@@ -91,17 +91,17 @@
 
                     <div class="slider-row">
                         <span class="row-label">Font size</span>
-                        <mat-slider min="1" max="64" [(ngModel)]="model.fontSize" name="sldrFontSize" (change)="broadcastModel()"></mat-slider>
+                        <mat-slider min="1" max="64" [(ngModel)]="model.fontSize" name="sldrFontSize" (input)="model.fontSize = $event.value ?? 1" (change)="broadcastModel()"></mat-slider>
                         <span class="slider-value">{{model.fontSize}} px</span>
                     </div>
                     <div class="slider-row">
                         <span class="row-label">Line height</span>
-                        <mat-slider step="5" min="10" max="300" [(ngModel)]="model.lineHeight" name="sldrLineHeight" (change)="broadcastModel()"></mat-slider>
+                        <mat-slider step="5" min="10" max="300" [(ngModel)]="model.lineHeight" name="sldrLineHeight" (input)="model.lineHeight = $event.value ?? 90" (change)="broadcastModel()"></mat-slider>
                         <span class="slider-value">{{model.lineHeight}} %</span>
                     </div>
                     <div class="slider-row">
                         <span class="row-label">Font weight</span>
-                        <mat-slider step="1" min="0" [max]="maxFontWeightIndex" [disabled]="!hasFontWeights" [(ngModel)]="fontWeightIndex" name="sldrFontWeight" (change)="broadcastModel()"></mat-slider>
+                        <mat-slider step="1" min="0" [max]="maxFontWeightIndex" [disabled]="!hasFontWeights" [(ngModel)]="fontWeightIndex" name="sldrFontWeight" (input)="fontWeightIndex = $event.value ?? 0" (change)="broadcastModel()"></mat-slider>
                         <span class="slider-value">{{fontWeight}}</span>
                     </div>
 
@@ -110,17 +110,17 @@
 
                         <span class="row-label">Text</span>
                         <app-color-picker [(ngModel)]="model.fontColor" (change)="broadcastModel()"></app-color-picker>
-                        <mat-slider min="0" max="100" [(ngModel)]="fontTransparency" name="sldrFontOpacity" aria-label="Text opacity" (change)="onChangeFontTransparency()"></mat-slider>
+                        <mat-slider min="0" max="100" [(ngModel)]="fontTransparency" name="sldrFontOpacity" aria-label="Text opacity" (input)="fontTransparency = $event.value ?? 0" (change)="onChangeFontTransparency()"></mat-slider>
                         <span class="slider-value">{{fontTransparency}} %</span>
 
                         <span class="row-label">Background</span>
                         <app-color-picker [(ngModel)]="model.backgroundColor" (change)="broadcastModel()"></app-color-picker>
-                        <mat-slider min="0" max="100" [(ngModel)]="backgroundTransparency" name="sldrBackgroundOpacity" aria-label="Background opacity" (change)="onChangeBackgroundTransparency()"></mat-slider>
+                        <mat-slider min="0" max="100" [(ngModel)]="backgroundTransparency" name="sldrBackgroundOpacity" aria-label="Background opacity" (input)="backgroundTransparency = $event.value ?? 0" (change)="onChangeBackgroundTransparency()"></mat-slider>
                         <span class="slider-value">{{backgroundTransparency}} %</span>
 
                         <span class="row-label">Border</span>
                         <app-color-picker [(ngModel)]="model.borderColor" (change)="broadcastModel()"></app-color-picker>
-                        <mat-slider min="0" max="100" [(ngModel)]="borderTransparency" name="sldrBorderOpacity" aria-label="Border opacity" (change)="onChangeBorderTransparency()"></mat-slider>
+                        <mat-slider min="0" max="100" [(ngModel)]="borderTransparency" name="sldrBorderOpacity" aria-label="Border opacity" (input)="borderTransparency = $event.value ?? 0" (change)="onChangeBorderTransparency()"></mat-slider>
                         <span class="slider-value">{{borderTransparency}} %</span>
                     </div>
                 </ng-template>
@@ -198,7 +198,7 @@
                     <span></span><span></span>
                     <span class="row-label">Strength</span>
                     <span></span>
-                    <mat-slider min="0" max="100" [(ngModel)]="textBorderIntensity" name="sldrTextBorderIntensity" aria-label="Outline strength" (change)="onChangeTextBorderIntensity()"></mat-slider>
+                    <mat-slider min="0" max="100" [(ngModel)]="textBorderIntensity" name="sldrTextBorderIntensity" aria-label="Outline strength" (input)="textBorderIntensity = $event.value ?? 0" (change)="onChangeTextBorderIntensity()"></mat-slider>
                     <span class="slider-value">{{textBorderIntensity}} %</span>
                 </div>
 
@@ -211,11 +211,11 @@
                     <span></span><span></span>
                     <span class="row-label">Strength</span>
                     <span></span>
-                    <mat-slider min="0" max="100" [(ngModel)]="textGlowIntensity" name="sldrTextGlowIntensity" aria-label="Glow strength" (change)="onChangeTextGlowIntensity()"></mat-slider>
+                    <mat-slider min="0" max="100" [(ngModel)]="textGlowIntensity" name="sldrTextGlowIntensity" aria-label="Glow strength" (input)="textGlowIntensity = $event.value ?? 0" (change)="onChangeTextGlowIntensity()"></mat-slider>
                     <span class="slider-value">{{textGlowIntensity}} %</span>
                     <span class="row-label">Size</span>
                     <span></span>
-                    <mat-slider min="0" max="10" [(ngModel)]="model.textGlowSize" name="sldrTextGlowSize" aria-label="Glow size" (change)="broadcastModel()"></mat-slider>
+                    <mat-slider min="0" max="10" [(ngModel)]="model.textGlowSize" name="sldrTextGlowSize" aria-label="Glow size" (input)="model.textGlowSize = $event.value ?? 0" (change)="broadcastModel()"></mat-slider>
                     <span class="slider-value">{{model.textGlowSize}}</span>
                 </div>
 
@@ -258,12 +258,12 @@
                 <ng-template [ngIf]="model.groupByTarget">
                     <div class="slider-row">
                         <span class="row-label">Header size</span>
-                        <mat-slider min="1" max="64" [(ngModel)]="model.groupHeaderSize" name="groupHeaderSize" (change)="broadcastModel()"></mat-slider>
+                        <mat-slider min="1" max="64" [(ngModel)]="model.groupHeaderSize" name="groupHeaderSize" (input)="model.groupHeaderSize = $event.value ?? 1" (change)="broadcastModel()"></mat-slider>
                         <span class="slider-value">{{model.groupHeaderSize}} px</span>
                     </div>
                     <div class="slider-row">
                         <span class="row-label">Header weight</span>
-                        <mat-slider step="1" min="0" [max]="maxFontWeightIndex" [disabled]="!hasFontWeights" [(ngModel)]="dotGroupHeaderWeightIndex" name="sldrGroupHeaderWeight" (change)="broadcastModel()"></mat-slider>
+                        <mat-slider step="1" min="0" [max]="maxFontWeightIndex" [disabled]="!hasFontWeights" [(ngModel)]="dotGroupHeaderWeightIndex" name="sldrGroupHeaderWeight" (input)="onInputGroupHeaderWeight( $event.value ?? 0 )" (change)="broadcastModel()"></mat-slider>
                         <span class="slider-value">{{model.groupHeaderWeight}}</span>
                     </div>
                     <div class="color-grid">
@@ -273,7 +273,7 @@
                     </div>
                     <div class="slider-row">
                         <span class="row-label">Item min width</span>
-                        <mat-slider step="10" min="50" max="500" [(ngModel)]="model.groupMinWidth" name="groupMinWidth" (change)="broadcastModel()"></mat-slider>
+                        <mat-slider step="10" min="50" max="500" [(ngModel)]="model.groupMinWidth" name="groupMinWidth" (input)="model.groupMinWidth = $event.value ?? 0" (change)="broadcastModel()"></mat-slider>
                         <span class="slider-value">{{model.groupMinWidth}} px</span>
                     </div>
                 </ng-template>

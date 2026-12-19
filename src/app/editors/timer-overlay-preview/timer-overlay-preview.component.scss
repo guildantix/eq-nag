@@ -59,6 +59,8 @@
         line-height: 0.9em;
         letter-spacing: 1px;
         color: white;
+        // The global p rule fixes 16px; the label follows the overlay's font size like the real one.
+        font-size: inherit;
         font-weight: 400;
         text-overflow: ellipsis;
         white-space: nowrap;
