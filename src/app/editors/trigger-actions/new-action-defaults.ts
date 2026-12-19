@@ -117,24 +117,42 @@ export function pickDefaultOverlayId(
  * set stays. Call it only from the editor's add and pick-a-type steps, never for a saved or
  * imported action.
  *
+ * A duration this function filled earlier is taken back when the new type has no duration, so
+ * it does not turn into a counter's reset delay or a spoken "6 seconds". A duration the user
+ * typed is never removed.
+ *
  * @param action The action to fill.
  * @param overlays All overlays the user has.
  * @param defaultOverlayIds The default overlay ids from Settings.
+ * @param wasDurationAutoFilled Whether the action's current duration came from an earlier call.
+ * @returns Whether the action's duration is now one this function filled.
  */
 export function applyNewActionDefaults(
     action: TriggerAction,
     overlays: OverlayWindowModel[],
-    defaultOverlayIds: DefaultOverlayIds
-): void {
+    defaultOverlayIds: DefaultOverlayIds,
+    wasDurationAutoFilled: boolean = false
+): boolean {
     // An overlay that was deleted, or that has the wrong type for this action, shows nothing,
-    // so it counts as empty. Types without an overlay keep whatever id they have.
+    // so it counts as empty. Types without an overlay keep whatever id they have. An empty list
+    // usually means the overlays have not loaded yet, so a saved id is not judged against it.
     const overlayType = actionOverlayMap[ action.actionType ];
     const hasUsableOverlay = overlays.some( overlay => overlay.overlayId === action.overlayId && overlay.overlayType === overlayType );
-    if ( overlayType && !hasUsableOverlay ) {
+    if ( overlayType && overlays.length > 0 && !hasUsableOverlay ) {
         action.overlayId = pickDefaultOverlayId( action.actionType, overlays, defaultOverlayIds );
     }
 
-    if ( hasActionDuration( action.actionType ) && !( action.duration > 0 ) ) {
-        action.duration = defaultNewActionDurationSeconds;
+    if ( !hasActionDuration( action.actionType ) ) {
+        if ( wasDurationAutoFilled ) {
+            action.duration = null;
+        }
+        return false;
     }
+
+    if ( !( action.duration > 0 ) ) {
+        action.duration = defaultNewActionDurationSeconds;
+        return true;
+    }
+
+    return wasDurationAutoFilled;
 }
