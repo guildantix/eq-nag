@@ -316,18 +316,33 @@ function cleanPlayerEncounterStats( stats, characterName ) {
  *
  * @param {any} rawData The data received on the connection (text or bytes).
  * @param {string} senderPeerId The peer id the connection was set up with.
+ * @param {(reason: string, details: string) => void} [reportDrop] Called when the message is
+ *        dropped or cut short, with a fixed reason and the sizes involved.  Never receives
+ *        message contents, so the caller can log it as it is.
  */
-function parsePeerMessage( rawData, senderPeerId ) {
+function parsePeerMessage( rawData, senderPeerId, reportDrop ) {
     let text = rawData;
+    let details = 'unknown size';
 
     if ( typeof text !== 'string' ) {
-        if ( rawData === null || rawData === undefined || typeof rawData.length !== 'number' || rawData.length > maxRawMessageLength ) {
+        if ( rawData === null || rawData === undefined || typeof rawData.length !== 'number' ) {
+            reportDrop?.( 'data is not text or bytes', details );
+            return undefined;
+        }
+
+        details = `${rawData.length} characters`;
+
+        if ( rawData.length > maxRawMessageLength ) {
+            reportDrop?.( 'message over the size limit', details );
             return undefined;
         }
         text = rawData.toString();
     }
 
+    details = `${text.length} characters`;
+
     if ( text.length > maxRawMessageLength ) {
+        reportDrop?.( 'message over the size limit', details );
         return undefined;
     }
 
@@ -335,10 +350,13 @@ function parsePeerMessage( rawData, senderPeerId ) {
     try {
         parsed = JSON.parse( text );
     } catch ( error ) {
+        reportDrop?.( 'message is not valid JSON', details );
         return undefined;
     }
 
-    return cleanPeerMessage( parsed, senderPeerId );
+    const reportWithSize = reportDrop === undefined ? undefined : ( reason, extraDetails ) => reportDrop( reason, extraDetails ?? details );
+
+    return cleanPeerMessage( parsed, senderPeerId, reportWithSize );
 }
 
 
@@ -357,9 +375,12 @@ function parsePeerMessage( rawData, senderPeerId ) {
  *
  * @param {any} parsed The parsed message.
  * @param {string} senderPeerId The peer id the connection was set up with.
+ * @param {(reason: string, details?: string) => void} [reportDrop] Called when the message is
+ *        dropped or cut short.  Only fixed reasons and counts are passed, never contents.
  */
-function cleanPeerMessage( parsed, senderPeerId ) {
+function cleanPeerMessage( parsed, senderPeerId, reportDrop ) {
     if ( parsed === null || typeof parsed !== 'object' || !messageTypes.includes( parsed.type ) ) {
+        reportDrop?.( 'message type is missing or unknown' );
         return undefined;
     }
 
@@ -368,6 +389,7 @@ function cleanPeerMessage( parsed, senderPeerId ) {
 
     if ( type === 'message' ) {
         if ( typeof parsed.message !== 'string' ) {
+            reportDrop?.( 'chat message has no text' );
             return undefined;
         }
 
@@ -382,6 +404,7 @@ function cleanPeerMessage( parsed, senderPeerId ) {
         const characterName = cleanPeerName( payload.characterName );
 
         if ( characterName === undefined ) {
+            reportDrop?.( `${type} has no usable character name` );
             return undefined;
         }
 
@@ -394,6 +417,7 @@ function cleanPeerMessage( parsed, senderPeerId ) {
     const encounterId = cleanPeerId( payload.encounterId );
 
     if ( encounterId === undefined ) {
+        reportDrop?.( `${type} has no usable encounter id` );
         return undefined;
     }
 
@@ -402,10 +426,15 @@ function cleanPeerMessage( parsed, senderPeerId ) {
         const encounterStats = cleanPlayerEncounterStats( payload.encounterStats, '' );
 
         if ( encounterStats === undefined ) {
+            reportDrop?.( 'combatStatistics has no statistics object' );
             return undefined;
         }
 
         return { type: type, payload: { encounterId: encounterId, encounterStats: encounterStats } };
+    }
+
+    if ( Array.isArray( payload.logs ) && payload.logs.length > maxLogLineCount ) {
+        reportDrop?.( 'encounter log lines cut to the line limit', `${payload.logs.length} lines` );
     }
 
     return {

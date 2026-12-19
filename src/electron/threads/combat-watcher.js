@@ -374,6 +374,12 @@ let externalEncounters = [];
 /** Most players shown in the chat room.  A raid is 72 players. */
 const maxPlayerPeerCount = 100;
 
+/** Shortest time between two "too many players" warnings. */
+const playerPeerCapWarningIntervalMs = 60 * 1000;
+
+/** @type {number} */
+let lastPlayerPeerCapWarningAt = 0;
+
 /** Most received encounters kept while waiting for the matching local encounter. */
 const maxCachedExternalEncounters = 20;
 
@@ -1043,6 +1049,18 @@ const handlePeerMessage = ( peerId, message ) => {
         serverLog( `${displayName}: ${message.message}` );
 
     } else if ( message.type === 'handshake' ) {
+        if ( playerPeer === undefined && playerPeers.length >= maxPlayerPeerCount ) {
+            // Players that left without a goodbye (a crash) would fill the table for the session.
+            const staleIndex = playerPeers.findIndex( p => !logSync?.isPeerConnected( p.peerId ) );
+
+            if ( staleIndex >= 0 ) {
+                playerPeers.splice( staleIndex, 1 );
+            } else if ( Date.now() - lastPlayerPeerCapWarningAt >= playerPeerCapWarningIntervalMs ) {
+                lastPlayerPeerCapWarningAt = Date.now();
+                serverLog( 'Too many players, a new player was ignored.', 'yellow' );
+            }
+        }
+
         if ( playerPeer === undefined && playerPeers.length < maxPlayerPeerCount ) {
             const newPeer = {
                 version: message.payload.version,
@@ -1058,7 +1076,10 @@ const handlePeerMessage = ( peerId, message ) => {
 
     } else if ( playerPeer === undefined ) {
         // Everything below needs a name from the peer's handshake.
-        serverLog( `Received ${message.type} from unknown player, ignoring.`, 'yellow' );
+        // A peer that closes before its handshake is not a player yet, so its goodbye is no news.
+        if ( message.type !== 'disconnect' ) {
+            serverLog( `Received ${message.type} from unknown player, ignoring.`, 'yellow' );
+        }
 
     } else if ( message.type === 'combatStatistics' ) {
         serverLog( `Updating stats for ${displayName}.` );
@@ -1103,7 +1124,12 @@ const processChatRoom = async () => {
     if ( logSync?.hasData ) {
         const data = logSync.flushData();
 
-        serverLog( `Received ${Object.keys( data ).length} messages.`, 'blue' );
+        // A batch of only goodbyes (connections that ended) is not worth a line of its own.
+        const hasOtherMessages = Object.values( data ).some( messages => messages.some( message => message.type !== 'disconnect' ) );
+
+        if ( hasOtherMessages ) {
+            serverLog( `Received ${Object.keys( data ).length} messages.`, 'blue' );
+        }
 
         for ( const peerId in data ) {
             data[ peerId ].forEach( message => handlePeerMessage( peerId, message ) );
@@ -1124,6 +1150,7 @@ const disconnectChatRoom = async () => {
         stopDpsTransmit();
         await logSync.dispose();
         cleanUpChatRoom();
+        playerPeers = [];
         serverLog( `Left chat room ${logSync.chatRoomId}.`, 'yellow' );
         logSync = null;
 
