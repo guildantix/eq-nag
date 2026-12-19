@@ -892,6 +892,13 @@ class OverlayDatabaseStore extends Store {
              *        its combat groups.
              */
             ( event, deleteRequest ) => {
+                if ( deleteRequest === null || deleteRequest === undefined || typeof deleteRequest.overlayId !== 'string' ) {
+                    log.error( 'overlay:delete ignored: the request has no overlay id.' );
+                    // Answer anyway, so the window that asked doesn't wait for a reply forever.
+                    event.sender.send( 'overlay:delete', false );
+                    return;
+                }
+
                 const { overlayId, replacementOverlayId } = deleteRequest;
                 this.moveCombatGroupsToOverlay( overlayId, replacementOverlayId );
                 const deleted = this.remove( overlayId );
