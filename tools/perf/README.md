@@ -66,7 +66,42 @@ a release (no taps), and `eq_nag_portable-perf.exe`, the same code with the
 taps switched on by default (the workflow adds `perf-always-on.json`). A
 tester who sees Nag being slow runs the perf portable the same way and sends
 you `perf-report.json` from `%APPDATA%\electron-angular-eq-parse`. It
-contains timings and trigger names, nothing else.
+contains timings, counts and random ids, nothing else: no log lines, character
+names, trigger names or file paths. Processes are labelled by role and number
+(`log-watcher #1`), and each trigger by its id (`trigger: <triggerId>`). To find
+which trigger an id is, look it up in your own trigger list (or an export of
+it); a tester can do this to share which trigger was slow.
+
+### Pollers and overlay counts
+
+Nag checks a few things on a timer even when nothing is happening. These are
+timed like the other taps (count, total, average and highest time per call;
+the cursor poll is timed on one call in ten and scaled up):
+
+| Tap | Runs about | What it does |
+|---|---|---|
+| `main: active window poll (elapsed)` | every 100 ms | Asks Windows which window is in front. Elapsed time, includes waiting for Windows, so it is not CPU work. |
+| `window-manager: cursor poll` | every 33 ms | Reads the mouse position for the overlays. |
+| `window-manager: keep overlays on top` | every second | Puts the overlay window back on top. |
+| `file-monitor: log read and split` | every 200 ms per character | Reads new log bytes and splits them into lines. It stops before the line work, which the `log-watcher` and `trigger:` taps count. Waits for a missing or rotated log are not counted. |
+
+The overlay window also reports counts. They are read every 5 seconds, never
+per frame, and listed in each process's `gauges` in `perf-report.json` as
+`last`, `max`, and `sum` with `samples` (divide for the average):
+
+| Count | |
+|---|---|
+| `renderer: DOM nodes` | Elements in the overlay window. |
+| `renderer: running CSS animations` | Animations the browser is running now. |
+| `renderer: active timers` | Timers the overlay updates four times a second. |
+| `renderer: floating combat text elements` | Floating combat text still on screen. |
+
+The report also has `uptimeSeconds` for the main process, so `totalMs` divided
+by it gives the average work per second since start. The perf test prints the
+counts after the timing breakdown.
+
+To add a count, call `perf.sample( 'renderer: my count', () => number )`. It does
+nothing without the taps.
 
 `--perf` itself adds a little work: in a raid replay, about 1.5% of one core
 on top of ~7%. Triggers are timed on one log line in ten (and scaled up) to
@@ -102,7 +137,8 @@ in progress (and, with the trigger gate off, triggers with variable conditions).
 
 - `--no-trigger-prefilter` (or `NAG_NO_TRIGGER_PREFILTER=1`) turns it off and
   runs every trigger on every line, as before.
-- Perf builds add a `log-watcher: prefilter` tap, and these report notes:
+- Perf builds add a `log-watcher: prefilter` tap, and these report notes (in the
+  `notes` of the log watcher's entry in `perf-report.json`):
   `prefilter` (phrases with a literal, always-run phrases and triggers,
   size of the search automaton and, as `anchoredNodes`, of the prefix tree for
   `^` literals), `prefilter average candidates per line` and
