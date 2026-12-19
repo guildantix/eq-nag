@@ -233,7 +233,8 @@ let rgxTimestamp = /^\[(.*?)\]\s*/i;
 
 /**
  * The HH:mm:ss of the log line being parsed, for the {LOGTIME} short code. The phrase parsers
- * copy it onto a match result, so a timer that renders text later keeps the time of its start line.
+ * copy it onto a match result. A timer that renders text later then keeps the time of its start
+ * line.
  *
  * @type {string | null}
  */
