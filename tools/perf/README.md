@@ -80,10 +80,10 @@ the cursor poll is timed on one call in ten and scaled up):
 
 | Tap | Runs about | What it does |
 |---|---|---|
-| `main: active window poll` | every 100 ms | Asks Windows which window is in front. |
+| `main: active window poll (elapsed)` | every 100 ms | Asks Windows which window is in front. Elapsed time, includes waiting for Windows, so it is not CPU work. |
 | `window-manager: cursor poll` | every 33 ms | Reads the mouse position for the overlays. |
 | `window-manager: keep overlays on top` | every second | Puts the overlay window back on top. |
-| `file-monitor: log file poll` | every 200 ms per character | Checks the log file for new lines. The time includes waiting for the disk. |
+| `file-monitor: log read and split` | every 200 ms per character | Reads new log bytes and splits them into lines. It stops before the line work, which the `log-watcher` and `trigger:` taps count. Waits for a missing or rotated log are not counted. |
 
 The overlay window also reports counts. They are read every 5 seconds, never
 per frame, and listed in each process's `gauges` in `perf-report.json` as

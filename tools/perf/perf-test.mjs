@@ -165,9 +165,17 @@ function stopApp( rootPid ) {
 
 function launch( app, profile, port ) {
     const [ exe, appArgs ] = app === 'dev' ? [ electronExe, [ repo ] ] : [ app, [] ];
+    if ( !fs.existsSync( exe ) ) {
+        console.error( `Can't start Nag: ${exe} does not exist.` );
+        process.exit( 1 );
+    }
     const env = { ...process.env, NAG_DEV: '0' };   // run from source like a normal build (no DevTools)
     const child = spawn( exe, [ ...appArgs, '--perf', `--user-data-dir=${profile}`, `--remote-debugging-port=${port}` ], { stdio: 'ignore', detached: true, env } );
     child.unref();
+    if ( child.pid === undefined ) {
+        console.error( `Can't start Nag: ${exe} did not start.` );
+        process.exit( 1 );
+    }
     return child.pid;
 }
 
@@ -240,7 +248,7 @@ const tapRates = ( before, after, seconds ) => {
 
 
 /**
- * The counts the processes read every 5 seconds (DOM nodes, timers, ...), from the last report.
+ * The counts the processes read (DOM nodes, timers, ...) every 5 seconds, from the last report.
  *
  * @param {object} report The parsed perf-report.json.
  */
@@ -265,6 +273,40 @@ const baseLog = fs.readFileSync( testLog );
 
 const seed = path.join( work, 'profile-seed' );
 await seedProfile( seed );
+
+/**
+ * Maps trigger ids to names by reading the seed profile's own JSON files. Only this script's
+ * made-up test triggers are in there, so the printout can name them; player reports stay id-only.
+ *
+ * @param {string} folder The seed profile folder.
+ * @param {Record<string, string>} found The map to fill.
+ */
+function collectTriggerNames( folder, found ) {
+    for ( const entry of fs.readdirSync( folder, { withFileTypes: true } ) ) {
+        const fullPath = path.join( folder, entry.name );
+        if ( entry.isDirectory() ) {
+            collectTriggerNames( fullPath, found );
+        } else if ( entry.name.endsWith( '.json' ) ) {
+            try {
+                const walk = value => {
+                    if ( Array.isArray( value ) ) {
+                        value.forEach( walk );
+                    } else if ( value && typeof value === 'object' ) {
+                        if ( typeof value.triggerId === 'string' && typeof value.name === 'string' ) {
+                            found[ value.triggerId ] = value.name;
+                        }
+                        Object.values( value ).forEach( walk );
+                    }
+                };
+                walk( JSON.parse( fs.readFileSync( fullPath, 'utf8' ) ) );
+            } catch {
+                // A file that isn't plain JSON has no trigger names to offer.
+            }
+        }
+    }
+    return found;
+}
+const triggerNames = collectTriggerNames( seed, {} );
 
 const results = [];
 for ( const [ index, app ] of apps.entries() ) {
@@ -311,15 +353,18 @@ for ( const r of results ) {
         continue;
     }
     console.log( `\n=== ${r.label}: where the time went during the replay (ms of work per second)` );
-    r.taps.filter( t => !t.name.startsWith( 'trigger: ' ) ).slice( 0, 12 ).forEach( t =>
+    r.taps.filter( t => !t.name.startsWith( 'trigger: ' ) && !t.name.endsWith( '(elapsed)' ) ).slice( 0, 12 ).forEach( t =>
         console.log( `${fmt( t.msPerSecond )} ms/s  ${t.name.padEnd( 40 )} ${t.where.padEnd( 26 )} avg ${t.avgMs.toFixed( 3 )} ms, max ${t.maxMs.toFixed( 1 )} ms, ${t.count} calls` ) );
-    console.log( '  counts read every 5 seconds (last, average since start, highest):' );
+    console.log( '  elapsed time per second (includes waiting, not CPU work):' );
+    r.taps.filter( t => t.name.endsWith( '(elapsed)' ) ).forEach( t =>
+        console.log( `  ${fmt( t.msPerSecond )} ms/s  ${t.name.padEnd( 40 )} ${t.where.padEnd( 26 )} avg ${t.avgMs.toFixed( 3 )} ms, max ${t.maxMs.toFixed( 1 )} ms, ${t.count} calls` ) );
+    console.log( '  counts read every 5 seconds in a window, 10 in the main process (last, average since start, highest):' );
     r.gauges.forEach( g =>
         console.log( `  ${g.name.padEnd( 44 )} ${g.where.padEnd( 26 )} ${g.last}, ${g.average.toFixed( 1 )}, ${g.max}` ) );
     r.notes.forEach( n => console.log( `  note ${n.name} (${n.where}): ${JSON.stringify( n.value )}` ) );
     console.log( '  slowest triggers:' );
     r.taps.filter( t => t.name.startsWith( 'trigger: ' ) ).slice( 0, 8 ).forEach( t =>
-        console.log( `${fmt( t.msPerSecond )} ms/s  ${t.name.slice( 9 ).padEnd( 40 )} avg ${t.avgMs.toFixed( 4 )} ms` ) );
+        console.log( `${fmt( t.msPerSecond )} ms/s  ${( triggerNames[ t.name.slice( 9 ) ] ?? t.name.slice( 9 ) ).padEnd( 40 )} avg ${t.avgMs.toFixed( 4 )} ms` ) );
 }
 
 if ( keep ) {

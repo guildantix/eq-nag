@@ -1405,7 +1405,7 @@ const checkActiveWindow = async () => {
     }
 
     if ( perf.enabled ) {
-        perf.record( 'main: active window poll', perfStart );
+        perf.record( 'main: active window poll (elapsed)', perfStart );
     }
     setTimeout( checkActiveWindow, 100 );
 };
