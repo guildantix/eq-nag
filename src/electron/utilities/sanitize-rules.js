@@ -1,24 +1,55 @@
 // The rules that decide what trigger text, package text and log text may
 // contain.  Shared by the electron utilities and the app, so both sanitize the
-// same way.  Only simple formatting is allowed: a short list of tags and
-// attributes, images that carry their own data, and a short list of text
-// styles whose values match a fixed grammar and stay below fixed sizes.
+// same way.  Formatting is allowed freely.  This includes a long list of tags and
+// attributes and images that carry their own data.  It also includes a list of text
+// styles whose values match a fixed grammar.  Only sizes are capped, against rendering freezes.
 // Everything else, including links, svg, forms, classes, positioning and every
 // other kind of url (so no css url() anywhere), is removed.
 
 const allowedTags = [
     'p', 'div', 'span', 'b', 'strong', 'i', 'em', 'u', 's', 'small', 'big', 'strike', 'del', 'ins', 'sub', 'sup', 'br', 'hr', 'mark', 'font', 'center', 'code', 'pre', 'blockquote',
     'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'img',
+    'bdi', 'bdo', 'caption', 'col', 'colgroup', 'kbd', 'marquee', 'nobr', 'q', 'rb', 'rp', 'rt', 'rtc', 'ruby',
+    'samp', 'tfoot', 'tt', 'var', 'wbr',
 ];
-const allowedAttributes = [ 'style', 'title', 'color', 'face', 'size', 'src', 'alt', 'width', 'height' ];
+const allowedAttributes = [
+    'style', 'title', 'color', 'face', 'size', 'src', 'alt', 'width', 'height',
+    'dir', 'span', 'colspan', 'rowspan', 'behavior', 'direction', 'loop',
+    'scrollamount', 'scrolldelay', 'truespeed', 'bgcolor', 'hspace', 'vspace',
+];
+// DOMPurify drops an attribute value that is not a data image, unless the attribute is listed
+// here.  So every plain-value attribute above is listed.  plainAttributePatterns below then checks
+// each value.
 const sanitizeConfig = {
     ALLOWED_TAGS: allowedTags,
     ALLOWED_ATTR: allowedAttributes,
     ALLOWED_URI_REGEXP: /^data:image\/(png|jpe?g|gif|webp);base64,/i,
-    ADD_URI_SAFE_ATTR: [ 'color', 'face', 'size', 'width', 'height' ],
+    ADD_URI_SAFE_ATTR: [
+        'color', 'face', 'size', 'width', 'height',
+        'dir', 'span', 'colspan', 'rowspan', 'behavior', 'direction', 'loop',
+        'scrollamount', 'scrolldelay', 'truespeed', 'bgcolor', 'hspace', 'vspace',
+    ],
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: false,
 };
+// The values the plain-value attributes may have.  They are listed as URI safe above, so a value
+// such as "javascript:x" would not be stopped by DOMPurify; these patterns stop it.  A Map, so an
+// attribute named "constructor" is not found.
+const plainAttributePatterns = new Map( [
+    [ 'dir', /^(?:ltr|rtl|auto)$/i ], // e.g. rtl
+    [ 'span', /^\d{1,4}$/ ], // e.g. 2
+    [ 'colspan', /^\d{1,4}$/ ], // e.g. 2
+    [ 'rowspan', /^\d{1,4}$/ ], // e.g. 2
+    [ 'behavior', /^(?:scroll|slide|alternate)$/i ], // e.g. alternate
+    [ 'direction', /^(?:left|right|up|down)$/i ], // e.g. up
+    [ 'loop', /^-?\d{1,4}$/ ], // e.g. -1
+    [ 'scrollamount', /^\d{1,4}$/ ], // e.g. 5
+    [ 'scrolldelay', /^\d{1,5}$/ ], // e.g. 60
+    [ 'truespeed', /^(?:truespeed)?$/i ], // e.g. truespeed
+    [ 'bgcolor', /^(?:#[0-9a-f]{3,8}|[a-z]{3,30})$/i ], // e.g. #ff0000
+    [ 'hspace', /^\d{1,4}$/ ], // e.g. 4
+    [ 'vspace', /^\d{1,4}$/ ], // e.g. 4
+] );
 
 const paddingProperties = [ 'padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left' ];
 const boxSizeProperties = [ 'width', 'height', 'min-width', 'min-height', 'max-width', 'max-height' ];
@@ -49,28 +80,23 @@ const allowedStyleProperties = [
     ...borderOtherProperties,
     ...lengthProperties,
 ];
-// Only layout keywords that cannot place content outside its own box.
+// Only plain layout keywords; positioned and floated layouts stay blocked.
 const allowedDisplayValues = [ 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'none' ];
 const styleValuePattern = /^(?:[a-z0-9 #,.%'"-]|(?:rgba?|hsla?)\(\s*[0-9., %/]+\s*\))+$/i;
 // The pattern above already refuses any other function or url; this names the dangerous ones so
 // a later edit of the pattern can't reopen them.
 const blockedValuePattern = /(?:url|image|image-set|expression|element|paint|src|var|calc)\s*\(|javascript|@import|\\/i;
 const imageSourcePattern = /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]*$/i;
-const maxPixels = 200;
-const maxEms = 20;
-const maxPercent = 300;
-const maxPaddingPixels = 50;
-const maxPaddingEms = 5;
-const maxPaddingPercent = 100;
-// Wide enough for a normal text box, too small to cover a screen.
-const maxBoxPixels = 600;
-const maxBoxEms = 60;
-const maxBorderPixels = 20;
-const maxBorderEms = 2;
-const maxBorderPercent = 100;
-const maxLineHeight = 20;
-const maxShadows = 4;
-const maxImageSize = 1000;
+// One generous cap against rendering freezes: a huge blur or box makes an always-on overlay slow to
+// paint.  The pixel cap fits an 8K screen.  The caps also apply to margins and box sizes, and
+// nothing limits them further: trigger content can be placed or sized anywhere on the screen.
+// The owner accepted that risk.
+const maxPixels = 8000;
+const maxEms = 500;
+const maxPercent = 1000;
+const maxLineHeight = 500;
+const maxShadows = 10;
+const maxImageSize = 8000;
 
 
 
@@ -82,37 +108,7 @@ const maxImageSize = 1000;
 
 
 /**
- * Returns the largest allowed pixel, em and percent amounts for a css property.  Padding, borders
- * and box sizes get their own limits because the shared ones would be too big for padding and
- * borders and too small for a text box.
- *
- * @param {string} property The css property.
- * @returns {{ pixels: number, ems: number, percent: number }} The limits.
- */
-function limitsFor( property ) {
-    if ( paddingProperties.includes( property ) ) {
-        return { pixels: maxPaddingPixels, ems: maxPaddingEms, percent: maxPaddingPercent };
-    }
-    if ( boxSizeProperties.includes( property ) ) {
-        return { pixels: maxBoxPixels, ems: maxBoxEms, percent: maxPercent };
-    }
-    if ( borderWidthProperties.includes( property ) ) {
-        return { pixels: maxBorderPixels, ems: maxBorderEms, percent: maxBorderPercent };
-    }
-    return { pixels: maxPixels, ems: maxEms, percent: maxPercent };
-}
-
-
-
-
-
-
-
-
-
-
-/**
- * Returns true if every length in the given value is small enough.
+ * Returns true if every length in the given value is under the freeze guard.
  *
  * @param {string} property The css property.
  * @param {string} value The css value.
@@ -123,7 +119,6 @@ function withinSizeLimits( property, value ) {
     if ( property === 'text-shadow' && rest.split( ',' ).length > maxShadows ) {
         return false;
     }
-    const limits = limitsFor( property );
     for ( const match of rest.matchAll( /(-?\d*\.?\d+)([a-z%]*)/gi ) ) {
         const amount = Math.abs( parseFloat( match[ 1 ] ) );
         const unit = match[ 2 ].toLowerCase();
@@ -132,15 +127,15 @@ function withinSizeLimits( property, value ) {
                 return false;
             }
         } else if ( unit === 'px' || unit === 'pt' ) {
-            if ( amount > limits.pixels ) {
+            if ( amount > maxPixels ) {
                 return false;
             }
         } else if ( unit === 'em' || unit === 'rem' ) {
-            if ( amount > limits.ems ) {
+            if ( amount > maxEms ) {
                 return false;
             }
         } else if ( unit === '%' ) {
-            if ( amount > limits.percent ) {
+            if ( amount > maxPercent ) {
                 return false;
             }
         } else {
@@ -222,7 +217,8 @@ function cleanStyle( style ) {
 
 
 /**
- * Keeps only allowed styles, embedded raster images and small image sizes.
+ * Keeps only allowed styles, embedded raster images, image sizes under the freeze guard and
+ * valid values for the plain-value attributes.
  *
  * @param {Element} node The node the attribute belongs to.
  * @param {{ attrName: string, attrValue: string, keepAttr: boolean }} data The attribute being
@@ -243,6 +239,10 @@ function checkAttribute( node, data ) {
         }
     } else if ( data.attrName === 'width' || data.attrName === 'height' ) {
         if ( !/^\d{1,4}$/.test( value ) || +value > maxImageSize ) {
+            data.keepAttr = false;
+        }
+    } else if ( plainAttributePatterns.has( data.attrName ) ) {
+        if ( !plainAttributePatterns.get( data.attrName ).test( value ) ) {
             data.keepAttr = false;
         }
     }
