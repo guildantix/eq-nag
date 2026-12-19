@@ -11,8 +11,8 @@ const overlayHideDelayMs = 1000;
 const keepVisibleProgramNamesPattern = /^[A-Za-z0-9._*-]+(?:\|[A-Za-z0-9._*-]+)*$/;
 
 /**
- * Most * a single name may hold, after runs of * count as one. The matcher below needs time in
- * proportion to the name length times the text length for each * it must retry, and this runs on
+ * Most * a single name may hold, after runs of * count as one. For each * that it must retry, the
+ * matcher below needs time in proportion to the name length times the text length. This runs on
  * the main process every 100 ms. The settings page (settings.component.ts) holds the same limit.
  */
 const maxWildcardsPerProgramName = 3;
@@ -37,9 +37,9 @@ const maxProgramNameLength = 260;
 
 /**
  * Turns the list of program names into the lowercase names the matcher compares with, one per
- * name. A * stands for any run of characters. The list is built from plain characters only, and it
- * holds a limited number of names, each with a limited length and number of wildcards, so a check
- * can't be slow.
+ * name. A * stands for any run of characters. The list has plain characters only. It holds a
+ * limited number of names, and each name has a limited length and number of wildcards. A check
+ * can therefore not be slow.
  *
  * @param {string} programNames The names separated by |, for example `eqgame.exe|Nag.exe`.
  * @returns {{ isValid: boolean, matchers: string[] }} The names to match, and false for isValid
@@ -72,8 +72,8 @@ function parseKeepVisibleProgramNames( programNames ) {
 
 /**
  * Tells whether a name fits a lowercase name that may hold * for any run of characters. It walks
- * both texts once and, after a mismatch, backs up only to the latest *, so it never tries the
- * combinations that make a regular expression slow.
+ * both texts once. After a mismatch, it backs up only to the latest *. It therefore never tries
+ * the combinations that make a regular expression slow.
  *
  * Example: eqgame*.exe fits eqgame_dx.exe: the * takes _dx and the rest is compared as written.
  *

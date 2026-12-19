@@ -1394,8 +1394,8 @@ const checkActiveWindow = async () => {
     try {
         data = await activeWindow();
     } catch ( error ) {
-        // The loop must go on, and this tick must not decide anything: with no answer, the
-        // overlays keep their state instead of hiding because "no program is in front".
+        // The loop must go on, and this tick must not decide anything. With no answer, the
+        // overlays keep their state. They do not hide because "no program is in front".
         if ( !hasLoggedActiveWindowFailure ) {
             hasLoggedActiveWindowFailure = true;
             log.error( 'Could not read the active window.', error );
