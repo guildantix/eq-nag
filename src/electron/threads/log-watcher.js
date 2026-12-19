@@ -1217,7 +1217,7 @@ const listShortcodePattern = /{L([0-9]*?)}/i;
  * @param {LogTrigger} trigger The trigger.
  * @returns {{
  *     literals: string[], anchoredLiterals: string[], always: boolean,
- *     phrases: number, alwaysPhrases: number
+ *     phrases: number, alwaysPhrases: number, never?: boolean
  * }|null}
  */
 function getTriggerPrefilter( trigger ) {
@@ -1379,8 +1379,9 @@ function buildTriggerGate() {
         () => ( { storedVariables: storedVariables, counters: counters, characterClass: charModel?.class } ),
         index => {
             // The prefilter doesn't know about a trigger that just opened, so
-            // it runs on every line until the next rebuild.
-            if ( triggerPrefilter ) {
+            // it runs on every line until the next rebuild.  A trigger that can
+            // never match stays out.
+            if ( triggerPrefilter && !activeTriggers[ index ]?._prefilter?.never ) {
                 triggerPrefilter.alwaysRun[ index ] = 1;
             }
         } );
@@ -2290,7 +2291,11 @@ function generateTriggerFns() {
                 }
     
             } else {
-                // if the trigger is missing capture phrases, then do nothing.
+                // if the trigger is missing capture phrases, then do nothing.  It is a divider in a
+                // list, or a dev-only trigger while Nag is not in dev mode.  It can never match.
+                // The prefilter gets no literals for it and marks it never, so no log line
+                // marks it and the per-line loop skips it.
+                trigger._prefilter = { literals: [], anchoredLiterals: [], always: false, phrases: 0, alwaysPhrases: 0, never: true };
                 trigger._reset = () => { };
                 trigger._parse = ( value, onMatch ) => {
                     
