@@ -186,9 +186,9 @@ function parseStoredVariablesToRegexConditional( value, ignoreCase ) {
             if ( match?.groups[ vConditional.name ] ) {
                 const values = getStoredValueList( storedVariables, vConditional.key );
                 if ( values.length > 0 ) {
-                    // The game capitalises the first word of a line ("A frog hits YOU"), so a
-                    // value stored from it must still match the same text mid-line when the
-                    // phrase ignores case. The stored spelling is what the group is set to, and
+                    // The game capitalises the first word of a line ("A frog hits YOU"). A value
+                    // stored from it must still match the same text mid-line when the phrase
+                    // ignores case. The stored spelling is what the group is set to, and
                     // an exact spelling wins over a case variant stored before it.
                     // This runs per matched line, so the exact pass uses plain comparisons and
                     // the case pass lower-cases the captured text once and skips other lengths.
@@ -361,8 +361,8 @@ function insertStoredVariableValues( renderedPhrase, operations, storedVariables
         const candidates = getStoredVariableCandidates( operation, storedVariables, sequentialGroups );
         const escapedAlternation = candidates.map( candidate => getEscapedString( candidate ) ).join( '|' );
         // Without Ignore Case, (?-i: ) is only a guard: the values stay exact even if the
-        // regex gets an 'i' flag elsewhere. With Ignore Case the phrase's own 'i' flag applies,
-        // so a value stored from a capitalised line still matches the same text mid-line, and
+        // regex gets an 'i' flag elsewhere. With Ignore Case the phrase's own 'i' flag applies.
+        // A value stored from a capitalised line then still matches the same text mid-line, and
         // the validators accept the case variant.
         // With nothing to match, the group must fail, as an unset variable never matches.
         let alternation = '(?!)';
