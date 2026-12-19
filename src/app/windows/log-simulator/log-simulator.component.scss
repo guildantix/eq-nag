@@ -43,6 +43,12 @@ section {
     }
 }
 
+.clear-options {
+    display: flex;
+    gap: 25px;
+    padding: 0 25px 10px;
+}
+
 .text-editor-container {
     display: flex;
     flex-direction: row;

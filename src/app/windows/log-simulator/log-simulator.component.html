@@ -38,6 +38,10 @@
             <button mat-icon-button class="color-blue" [disabled]="characterId == null || true"><mat-icon>fast_forward</mat-icon></button>
 
         </div>
+        <div class="clear-options">
+            <mat-checkbox [(ngModel)]="clearCooldownsBeforeTest" name="clearCooldownsBeforeTest" (change)="saveClearOptions()">Clear cooldowns before test</mat-checkbox>
+            <mat-checkbox [(ngModel)]="clearEverythingBeforeTest" name="clearEverythingBeforeTest" (change)="saveClearOptions()">Clear everything before test</mat-checkbox>
+        </div>
         <div class="table-container nag-scrollbar">
             
             <table (wheel)="onTableScroll($event)" *ngIf="lines?.length < 50000">

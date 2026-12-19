@@ -158,7 +158,7 @@ let fileMonitor = null;
 /** @type {LogHistoryManager} */
 let logHistoryMgr = new LogHistoryManager( '', '', () => { }, () => { }, () => [] );
 
-/** @type {Record<string, {trigger: LogTrigger, res: PhraseParse}>} */
+/** @type {Record<string, {trigger: LogTrigger, res: PhraseParse, isSimulated?: boolean}>} */
 let actionInstances = {};
 
 /** @type {QuickShareAuthorListTypes} */
@@ -190,6 +190,31 @@ let stopSimulation = false;
 
 /** @type {Record<string, any>} */
 let simulationCache = {};
+
+/**
+ * True while parseLogEntries runs a simulated line.  Simulated lines come with a time shift and
+ * real ones do not.
+ *
+ * @type {boolean}
+ */
+let isParsingSimulatedLine = false;
+
+/**
+ * The latest live value of each stored variable a real log line (or its delayed action) changed
+ * while a simulation ran, as a copy.  A removed variable maps to undefined.  These values come
+ * back when the simulation ends, even if a later simulated line changed the same variable.
+ *
+ * @type {Map<string, string[]|undefined>}
+ */
+const storedVariablesChangedLive = new Map();
+
+/**
+ * The latest live value of each counter a real log line (or its delayed action) changed while a
+ * simulation ran, as a copy.  A removed counter maps to undefined.
+ *
+ * @type {Map<string, any>}
+ */
+const countersChangedLive = new Map();
 
 /** @type {string[]} */
 let disabledTriggerIds = [];
@@ -466,7 +491,8 @@ function LogWatcher(character, logPosition) {
          * Begins the simulation.
          * 
          * @param {any} event Electron event args.
-         * @param {{lines: string, lineIndex: number|null, simulationId: string}} model Simulation data.
+         * @param {{lines: string, lineIndex: number|null, simulationId: string,
+         * clearCooldowns: boolean, clearEverything: boolean}} model Simulation data.
          */
         async ( event, model ) => {
         
@@ -474,17 +500,36 @@ function LogWatcher(character, logPosition) {
                 return;
             }
 
+            // Only lines that start with a [time stamp] can be timed.  Check before anything is
+            // backed up or cleared, so a bad paste leaves no half-started simulation behind.
+            const simulationLines = model.lines.filter( line => /^\[(.*?)\]\s*/.test( line ) );
+            if ( simulationLines.length === 0 ) {
+                return;
+            }
+
             if ( simulationId ) {
                 await waitForSimulationToEnd();
             }
 
-            // Keep a backup of the stored variables.
-            simulationCache[ 'storedVariables' ] = storedVariables;
-            simulationCache[ 'counters' ] = counters;
-            simulationCache[ 'usedConditionValues' ] = usedConditionValues;
+            // Keep a backup of the stored variables.  The backup is a copy, taken before any clear
+            // below, so the clear and the simulated lines cannot change the values that come back.
+            simulationCache[ 'storedVariables' ] = copyStoredVariables( storedVariables );
+            simulationCache[ 'counters' ] = copyCounters( counters );
+            simulationCache[ 'usedConditionValues' ] = copyStoredVariables( usedConditionValues );
+
+            // Clear before the first simulated line.  The lines come with this same message, so
+            // no line can be processed ahead of the clear.
+            if ( model.clearEverything === true ) {
+                resetAllTriggerCooldowns();
+                clearAll();
+            } else if ( model.clearCooldowns === true ) {
+                resetAllTriggerCooldowns();
+            }
             
-            simulationMaxIndex = model.lines.length - 1;
+            simulationMaxIndex = simulationLines.length - 1;
             simulationLineIndex = -1;
+            storedVariablesChangedLive.clear();
+            countersChangedLive.clear();
             simulationId = model.simulationId;
             let simTimerId = null;
 
@@ -495,9 +540,12 @@ function LogWatcher(character, logPosition) {
 
                 const simulationStoppedChannel = `log:simulation:${simulationId}:stopped`;
 
-                storedVariables = simulationCache[ 'storedVariables' ];
-                counters = simulationCache[ 'counters' ];
+                storedVariables = keepLiveChanges( simulationCache[ 'storedVariables' ], storedVariablesChangedLive );
+                counters = keepLiveChanges( simulationCache[ 'counters' ], countersChangedLive );
+                storedVariablesChangedLive.clear();
+                countersChangedLive.clear();
                 usedConditionValues = simulationCache[ 'usedConditionValues' ];
+                cacheStoredVariables();
                 allVariablesChanged();
                 flushTriggerGate();
                 
@@ -537,13 +585,13 @@ function LogWatcher(character, logPosition) {
             var lineData = [];
 
             let currentTimestamp = null;
-            let start = new Date( /^\[(.*?)\]\s*/gi.exec( model.lines[ 0 ] )[ 1 ] );
+            const start = new Date( /^\[(.*?)\]\s*/gi.exec( simulationLines[ 0 ] )[ 1 ] );
             let di = -1;
     
             // Process each log file into a chunk that contains all entries at the same second.
-            for ( let i = 0; i < model.lines.length; i++ ) {
-                if ( model.lines[ i ]?.length > 0 ) {
-                    let lineTimestamp = new Date( /^\[(.*?)\]\s*/gi.exec( model.lines[ i ] )[ 1 ] );
+            for ( let i = 0; i < simulationLines.length; i++ ) {
+                if ( simulationLines[ i ]?.length > 0 ) {
+                    const lineTimestamp = new Date( /^\[(.*?)\]\s*/gi.exec( simulationLines[ i ] )[ 1 ] );
     
                     if ( currentTimestamp == null || lineTimestamp.getTime() != currentTimestamp.getTime() ) {
                         currentTimestamp = lineTimestamp;
@@ -555,7 +603,7 @@ function LogWatcher(character, logPosition) {
                         };
                     }
     
-                    lineData[ di ].lines.push( model.lines[ i ] );
+                    lineData[ di ].lines.push( simulationLines[ i ] );
                 }
             }
     
@@ -786,6 +834,17 @@ function LogWatcher(character, logPosition) {
         perf.enabled && perf.record( 'log-watcher: tick (rebuild triggers)', perfStart );
     } );
 
+    ipcRenderer.on( 'log:reset-trigger-cooldown',
+        /**
+         * Ends the cooldown of a trigger the user just saved, so it can fire again right away.
+         *
+         * @param {any} event Electron event args.
+         * @param {string} triggerId The id of the saved trigger.
+         */
+        ( event, triggerId ) => {
+            resetTriggerCooldown( triggerId );
+        } );
+
     ipcRenderer.on( 'component:destroy', function ( event, instanceId ) {
 
         // Let's remove the destroyed instance from any cancellation or secondary action tracking.
@@ -894,10 +953,15 @@ function LogWatcher(character, logPosition) {
  * @param {{duration?: number, instanceId?: string} | undefined} options The options.
  */
 function executeSubAction( v, options ) {
+    // A delayed action runs outside parseLogEntries, so it takes the origin of the line that
+    // started its instance. The timer end of a simulated line changes variables as the
+    // simulation does.
+    const wasParsingSimulatedLine = isParsingSimulatedLine;
     try {
 
         let instanceData = actionInstances[ v.instanceId ];
         if ( instanceData ) {
+            isParsingSimulatedLine = instanceData.isSimulated === true;
             let action = instanceData.trigger.actions.find( f => f.actionId === v.subAction.actionId );
             let deltaTime = 0;
 
@@ -982,6 +1046,8 @@ function executeSubAction( v, options ) {
                 _conditionResults: instanceData?.trigger?._conditionResults,
                 _deltaTime: instanceData?.trigger?._deltaTime,
             } );
+    } finally {
+        isParsingSimulatedLine = wasParsingSimulatedLine;
     }
 }
 
@@ -1109,6 +1175,102 @@ function carryTriggerState( previous, next ) {
             trigger._onCooldown = old._onCooldown;
             trigger._cooldownStart = old._cooldownStart;
         }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a copy of a map of value lists, such as the stored variables or the used condition
+ * values, with its own list per key.
+ *
+ * @param {Record<string, string[]>} variables The map to copy.
+ * @returns {Record<string, string[]>} The copy.
+ */
+function copyStoredVariables( variables ) {
+    const copy = {};
+    for ( const key of Object.keys( variables ) ) {
+        copy[ key ] = Array.isArray( variables[ key ] ) ? variables[ key ].slice() : variables[ key ];
+    }
+    return copy;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a copy of the counters, with their own value and last update.  The hidden
+ * `_definition` is copied too, so a later tick still recognises the counter.
+ *
+ * @param {Record<string, any>} sourceCounters The counters to copy.
+ * @returns {Record<string, any>} The copy.
+ */
+function copyCounters( sourceCounters ) {
+    const copy = {};
+    for ( const key of Object.keys( sourceCounters ) ) {
+        const counterCopy = { ...sourceCounters[ key ] };
+        if ( sourceCounters[ key ]._definition !== undefined ) {
+            Object.defineProperty( counterCopy, '_definition', { value: sourceCounters[ key ]._definition, enumerable: false } );
+        }
+        copy[ key ] = counterCopy;
+    }
+    return copy;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Ends the cooldown of one trigger.  Only the cooldown is reset: the open sequence of a sequential
+ * trigger is a separate field and stays.
+ *
+ * @param {string} triggerId The id of the trigger to reset.
+ */
+function resetTriggerCooldown( triggerId ) {
+    triggers?.forEach( trigger => {
+        if ( trigger.triggerId === triggerId ) {
+            trigger._onCooldown = false;
+            trigger._cooldownStart = undefined;
+        }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Ends the cooldown of every trigger.  Used before a log simulation so each test starts with all
+ * triggers ready.
+ */
+function resetAllTriggerCooldowns() {
+    triggers?.forEach( trigger => {
+        trigger._onCooldown = false;
+        trigger._cooldownStart = undefined;
     } );
 }
 
@@ -1524,6 +1686,10 @@ function getStoredVariablesVersionKey( variableNames ) {
  * @param {string} key The name of the stored variable that changed.
  */
 function variableChanged( key ) {
+    if ( simulationId !== null && !isParsingSimulatedLine ) {
+        const liveValue = storedVariables[ key ];
+        storedVariablesChangedLive.set( key, Array.isArray( liveValue ) ? liveValue.slice() : liveValue );
+    }
     storedVariableVersions.set( key, ( storedVariableVersions.get( key ) ?? 0 ) + 1 );
     if ( triggerGate ) {
         triggerGate.variableChanged( key );
@@ -1550,10 +1716,43 @@ function variableChanged( key ) {
  * @param {string} key The name of the counter that changed.
  */
 function counterChanged( key ) {
+    if ( simulationId !== null && !isParsingSimulatedLine ) {
+        countersChangedLive.set( key, counters[ key ] === undefined ? undefined : copyCounters( { [ key ]: counters[ key ] } )[ key ] );
+    }
     if ( triggerGate ) {
         triggerGate.counterChanged( key );
         triggerGateChanged();
     }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Puts the latest live value of each key into the backup if a real log line changed that key
+ * during a simulation. Then a restore of the backup undoes only what the simulation changed.
+ * For example, zoning during a long simulation keeps the new CurrentZone.
+ *
+ * @param {Record<string, any>} backup The values saved before the simulation.  Changed in place.
+ * @param {Map<string, any>} liveValues The latest live value of each key a real line changed.
+ * An undefined value means the key was removed.
+ * @returns {Record<string, any>} The backup, with the live values added.
+ */
+function keepLiveChanges( backup, liveValues ) {
+    for ( const [ key, value ] of liveValues ) {
+        if ( value === undefined ) {
+            delete backup[ key ];
+        } else {
+            backup[ key ] = value;
+        }
+    }
+    return backup;
 }
 
 
@@ -2353,6 +2552,8 @@ function saveDetectedClass( detectedClassCode ) {
  */
 function parseLogEntries( raw, simulating, padTime ) {
 
+    isParsingSimulatedLine = padTime !== undefined;
+
     try {
         // let startp = performance.now(); //p
         
@@ -2725,6 +2926,8 @@ function parseLogEntries( raw, simulating, padTime ) {
 
     } catch ( error ) {
         logHistoryMgr.logError( error, raw, simulating, padTime, ErrorMessages.generalParsingError(), null );
+    } finally {
+        isParsingSimulatedLine = false;
     }
 
 }
@@ -2805,6 +3008,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         actionInstances[ instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
     } else if ( action.actionType === ActionTypes.DotTimer ) {
@@ -2818,6 +3022,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         actionInstances[ instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
     } else if ( action.actionType === ActionTypes.BeneficialTimer ) {
@@ -2851,6 +3056,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
             actionInstances[ instanceId ] = {
                 trigger: trigger,
                 res: subRes,
+                isSimulated: isParsingSimulatedLine,
             };
         }
 
@@ -3035,6 +3241,7 @@ function displayListAction( res, action, trigger ) {
         actionInstances[ list.component.instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
         list.updateListFn = ( opts ) => {

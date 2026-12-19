@@ -224,6 +224,11 @@ export class TriggerDialogComponent implements OnInit {
                 } );
             } else {
                 this.ipcService.updateTrigger( this.model ).subscribe( success => {
+                    // Apply and Save mean "test this trigger again", so the cooldown ends even
+                    // when nothing changed.
+                    if ( success ) {
+                        this.ipcService.resetTriggerCooldown( this.model.triggerId );
+                    }
                     observer.next( success );
                     observer.complete();
                 } );

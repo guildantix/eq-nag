@@ -67,6 +67,8 @@ export class LogSimulatorComponent implements OnInit {
         }
         return window.api.utils.dates.getDurationLabel( remaining / 1000 );
     }
+    public clearCooldownsBeforeTest: boolean = LogSimulatorComponent.loadFlag( 'nagSimulatorClearCooldowns', true );
+    public clearEverythingBeforeTest: boolean = LogSimulatorComponent.loadFlag( 'nagSimulatorClearEverything', false );
     public lastIndexScrolled: number = -1;
     public scrollIndex: number = 0;
     public get startIndex(): number {
@@ -87,6 +89,52 @@ export class LogSimulatorComponent implements OnInit {
         this.ipcService.getCharacters().subscribe( characters => {
             this.characters = _.sortBy( characters, [ 'server', 'name' ] );
         } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns a remembered yes/no choice from local storage.
+     *
+     * @param key The storage key.
+     * @param defaultValue The value to use when nothing is stored or local storage is unavailable.
+     */
+    private static loadFlag( key: string, defaultValue: boolean ): boolean {
+        try {
+            const stored = localStorage.getItem( key );
+            return stored === null ? defaultValue : stored === 'true';
+        } catch {
+            // localStorage can be unavailable, so use the default.
+            return defaultValue;
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Remembers the two "before test" checkboxes for the next session.
+     */
+    public saveClearOptions(): void {
+        try {
+            localStorage.setItem( 'nagSimulatorClearCooldowns', String( this.clearCooldownsBeforeTest ) );
+            localStorage.setItem( 'nagSimulatorClearEverything', String( this.clearEverythingBeforeTest ) );
+        } catch {
+            // localStorage can be unavailable; the simulator still works, it just won't remember.
+        }
     }
 
 
@@ -244,7 +292,13 @@ export class LogSimulatorComponent implements OnInit {
      * Begins the simulation.
      */
     public beginSimulation(): void {
-        this.ipcService.beginSimulation( this.lines, this.characterId ).subscribe( simulationId => {
+        this.ipcService.beginSimulation(
+            this.lines,
+            this.characterId,
+            null,
+            this.clearCooldownsBeforeTest,
+            this.clearEverythingBeforeTest,
+        ).subscribe( simulationId => {
             this.simulationId = simulationId;
             this.simulationRuntime = 0;
             this.snackBar.open( 'Simulation started.', 'OK', { duration: 3000 } );
@@ -287,6 +341,11 @@ export class LogSimulatorComponent implements OnInit {
                 }
 
             } );
+        }, error => {
+            const reason = error === 'character-missing'
+                ? 'the character no longer exists.'
+                : 'no log lines with a time stamp were found.';
+            this.snackBar.open( `The simulation could not start: ${reason}`, 'OK', { duration: 5000 } );
         } );
     }
 
