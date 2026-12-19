@@ -2473,6 +2473,7 @@ class TriggerDatabaseStore extends Store {
      * 
      * @param {string} folderId The folder id.
      * @param {TriggerFolder[]} folders The list of folders to search.
+     * @returns {string} Returns the folder path, or an empty string when the folder is not found.
      */
     getFolderFullName( folderId, folders ) {
         for ( let i = 0; i < folders?.length; i++ ) {
@@ -2493,6 +2494,10 @@ class TriggerDatabaseStore extends Store {
                 }
             }
         }
+
+        // A trigger can point at a folder that no longer exists. An empty prefix stops the
+        // name from becoming the text "undefined" followed by the trigger name.
+        return '';
     }
 
 
