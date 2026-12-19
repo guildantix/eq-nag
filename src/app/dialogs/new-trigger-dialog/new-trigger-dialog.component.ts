@@ -1,3 +1,5 @@
+import { NotificationDialogComponent } from '../notification-dialog/notification-dialog.component';
+import { NotificationTypes } from '../notification-dialog/notification-dialog.model';
 import { Component, OnInit, Inject, ViewChild } from '@angular/core';
 import { MatDialog, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { ActionTypes, CapturePhrase, Phrase, OperatorTypes, OverlayWindowModel, TriggerAction, TriggerCondition, TriggerConditionTypes, TriggerModel, ImportTypes, TimerRestartBehaviors, ScrapedSpell, ScrapedClickEffect, ExternalDataSources } from 'src/app/core.model';
@@ -28,6 +30,7 @@ export class NewTriggerDialogComponent implements OnInit {
     public spell: ScrapedSpell;
     public selectedItems: ScrapedClickEffect[] = [];
     public loadingItemDetails: boolean = false;
+    public isScraping: boolean = false;
 
     public get timerOverlays(): OverlayWindowModel[] {
         return this.overlays.filter( f => f.overlayType === 'Timer' );
@@ -74,6 +77,7 @@ export class NewTriggerDialogComponent implements OnInit {
     public scrape(): void {
 
         let complete = ( spell: ScrapedSpell ) => {
+            this.isScraping = false;
             this.spell = spell;
             this.stepper.next();
         }
@@ -84,10 +88,49 @@ export class NewTriggerDialogComponent implements OnInit {
 
         } else if ( this.data.dataSource === ExternalDataSources.EqSpellResources ) {
 
-            this.ipcService.scrapeEqSpellResourceSpell( this.url ).subscribe( spell => complete( spell ) );
+            // Ignore a second click while the first scrape is still running.
+            if ( this.isScraping ) {
+                return;
+            }
+            this.isScraping = true;
+
+            this.ipcService.scrapeEqSpellResourceSpell( this.url ).subscribe( {
+                next: spell => complete( spell ),
+                error: error => this.showScrapeError( error ),
+            } );
 
         }
         
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the user that the spell page could not be read. The wizard stays on the
+     * same step, so Next tries again.
+     *
+     * @param error The failure from the scraper.
+     */
+    private showScrapeError( error: any ): void {
+        this.isScraping = false;
+        this.loadingItemDetails = false;
+
+        this.dialog.open( NotificationDialogComponent, {
+            width: '450px',
+            data: {
+                title: 'Could Not Read the Page',
+                message: [ `${this.serviceName} did not give us the spell. Check the URL and your connection, then click Next to try again.` ],
+                notificationType: NotificationTypes.Error,
+            },
+            panelClass: 'app-dialog',
+        } ).afterClosed().subscribe();
     }
     
 
