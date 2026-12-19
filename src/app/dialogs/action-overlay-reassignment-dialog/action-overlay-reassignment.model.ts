@@ -1,4 +1,4 @@
-import { TriggerModel, TriggerAction, OverlayWindowModel, ActionTypes } from "src/app/core.model";
+import { TriggerModel, TriggerAction, OverlayWindowModel, ActionTypes, FctCombatGroup } from 'src/app/core.model';
 
 export class ActionOverlayUseModel {
 
@@ -18,6 +18,7 @@ export class ActionOverlayReviewModel {
     overlay?: OverlayWindowModel;
 
     actionUses: ActionOverlayUseModel[] = [];
+    combatGroups: FctCombatGroup[] = [];
 
 }
 
@@ -31,5 +32,7 @@ export class OverlayAssignmentDetail {
 export class OverlayReassignments {
     
     public actionUses: OverlayAssignmentDetail[] = [];
+    /** The Floating Combat Text overlay chosen for the combat groups, when there are any. */
+    public combatGroupOverlayId?: string;
 
 }

@@ -1,7 +1,7 @@
 import { Injectable, NgZone, OnDestroy } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { ConfirmDialogComponent } from './confirm-dialog/confirm-dialog.component';
-import { ExternalDataSources, OverlayWindowModel, QuickShareFileModel, QuickShareMetaModel, ScrapedSpell, TriggerAction, TriggerCondition, TriggerFolder, TriggerHotkey, TriggerModel } from '../core.model';
+import { ExternalDataSources, FctCombatGroup, OverlayWindowModel, QuickShareFileModel, QuickShareMetaModel, ScrapedSpell, TriggerAction, TriggerCondition, TriggerFolder, TriggerHotkey, TriggerModel } from '../core.model';
 import { Observable, Observer } from 'rxjs';
 import { OverlayDetailsDialogComponent } from './overlay-details-dialog/overlay-details-dialog.component';
 import { TriggerActionWizardModalComponent } from './trigger-action-wizard-modal/trigger-action-wizard-modal.component';
@@ -1038,9 +1038,17 @@ export class DialogService {
      * 
      * @returns Returns the user overlay reassignment details.
      * 
-     * @param missingOverlay The overlay that is missing.
+     * @param overlay The overlay that is being reassigned or deleted.
+     * @param overlayUses The trigger actions that use the overlay.
+     * @param showDeleteWarning True when the overlay is about to be deleted.
+     * @param combatGroups The Floating Combat Text groups that use the overlay.
      */
-    public showOverlayReassignment( overlay: OverlayWindowModel, overlayUses: ActionOverlayUseModel[], showDeleteWarning?: boolean ): Observable<OverlayReassignments> {
+    public showOverlayReassignment(
+        overlay: OverlayWindowModel,
+        overlayUses: ActionOverlayUseModel[],
+        showDeleteWarning?: boolean,
+        combatGroups?: FctCombatGroup[],
+    ): Observable<OverlayReassignments> {
         let af =  this.dialog.open<ActionOverlayReassignmentDialogComponent, ActionOverlayReviewModel, OverlayReassignments>( ActionOverlayReassignmentDialogComponent, {
             width: '750px',
             data: {
@@ -1048,6 +1056,7 @@ export class DialogService {
                 actionUses: _.orderBy( overlayUses, [ f => f.trigger.triggerId, f => f.actionId ], [ 'asc', 'asc' ] ),
                 showDeleteWarning: showDeleteWarning === true,
                 hideReassignment: false,
+                combatGroups: combatGroups ?? [],
             },
             panelClass: 'app-dialog',
         } ).afterClosed();
@@ -1082,11 +1091,11 @@ export class DialogService {
 
 
     /**
-     * Opens the overlay use details and reassignment modal.
+     * Opens the modal that assigns an overlay to trigger actions whose overlay is missing.
      * 
      * @returns Returns the user overlay reassignment details.
      * 
-     * @param missingOverlay The overlay that is missing.
+     * @param overlayUses The trigger actions whose overlay is missing and must be assigned.
      */
     public showOverlayAssignment( overlayUses: ActionOverlayUseModel[] ): Observable<OverlayReassignments> {
         let af =  this.dialog.open<ActionOverlayReassignmentDialogComponent, ActionOverlayReviewModel, OverlayReassignments>( ActionOverlayReassignmentDialogComponent, {
@@ -1096,6 +1105,7 @@ export class DialogService {
                 actionUses: _.orderBy( overlayUses, [ f => f.trigger.triggerId, f => f.actionId ], [ 'asc', 'asc' ] ),
                 showDeleteWarning: false,
                 hideReassignment: true,
+                combatGroups: [],
             },
             panelClass: 'app-dialog',
         } ).afterClosed();
