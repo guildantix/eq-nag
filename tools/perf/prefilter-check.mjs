@@ -329,9 +329,9 @@ function expandShortcodes( source, name ) {
     let value = source;
     value = StringUtilities.parseNConditionalCodesToRegex( value, name )?.value ?? value;
     value = StringUtilities.parseShortCodesToRegex( value, name );
-    value = StringUtilities.parseStoredVariablesToRegexConditional( value, {} ).value;
+    value = StringUtilities.parseStoredVariablesToRegexConditional( value, false ).value;
     value = StringUtilities.parseListCodesToRegexConditionals( value ).value;
-    value = StringUtilities.parseSequentialGroupsToRegexConditionals( value ).value;
+    value = StringUtilities.parseSequentialGroupsToRegexConditionals( value, false ).value;
     return value;
 }
 

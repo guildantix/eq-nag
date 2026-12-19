@@ -1864,6 +1864,9 @@ function generateTriggerFns() {
                     // Only create parse functions for phrases that have content.
                     if ( phrase.phrase?.length > 0 ) {
                         if ( phrase.useRegEx ) {
+                            // Same test as getPhraseRegexOptions, so the regex 'i' flag and the
+                            // stored values never disagree about case.
+                            const phraseIgnoresCase = !!phrase.ignoreCase;
                             // Use different parse functions for regex vs normal.
                             _phraseParsers.push( ( value, hasGroups, matchGroups ) => {
                                 let rgxValue = phrase.phrase;
@@ -1882,7 +1885,8 @@ function generateTriggerFns() {
                                 
                                     rgxValue = StringUtilities.parseShortCodesToRegex( rgxValue, characterName );
                                 
-                                    const regexVConditional = StringUtilities.parseStoredVariablesToRegexConditional( rgxValue, storedVariables );
+                                    const regexVConditional = StringUtilities
+                                        .parseStoredVariablesToRegexConditional( rgxValue, phraseIgnoresCase );
                                     if ( regexVConditional?.operations.length > 0 ) {
                                         rgxValue = regexVConditional.value;
                                         _phraseVarConditionals[ phrase.phraseId ] = _phraseVarConditionals[ phrase.phraseId ]?.length > 0 ? [ ..._phraseVarConditionals[ phrase.phraseId ], ...regexVConditional.operations ] : regexVConditional.operations;
@@ -1900,7 +1904,8 @@ function generateTriggerFns() {
     
     
                                     if ( trigger.captureMethod === 'Sequential' ) {
-                                        const regexSConditional = StringUtilities.parseSequentialGroupsToRegexConditionals( rgxValue );
+                                        const regexSConditional = StringUtilities
+                                            .parseSequentialGroupsToRegexConditionals( rgxValue, phraseIgnoresCase );
                                         if ( regexSConditional?.operations.length > 0 ) {
                                             rgxValue = regexSConditional.value;
                                             _phraseSeqConditionals[ phrase.phraseId ] = _phraseSeqConditionals[ phrase.phraseId ]?.length > 0 ? [ ..._phraseSeqConditionals[ phrase.phraseId ], ...regexSConditional.operations ] : regexSConditional.operations;
@@ -1953,8 +1958,8 @@ function generateTriggerFns() {
                                             const phraseWithValues = StringUtilities.insertSequentialGroupValues(
                                                 StringUtilities.insertStoredVariableValues(
                                                     _renderedPhrases[ phrase.phraseId ], variableOperations,
-                                                    storedVariables, matchGroups ),
-                                                sequentialOperations, matchGroups );
+                                                    storedVariables, matchGroups, phraseIgnoresCase ),
+                                                sequentialOperations, matchGroups, phraseIgnoresCase );
                                             compiledRegex = compilePlayerPattern(
                                                 phraseWithValues, getPhraseRegexOptions( phrase ), trigger );
                                             // Drop the oldest, the one least likely still in use.
