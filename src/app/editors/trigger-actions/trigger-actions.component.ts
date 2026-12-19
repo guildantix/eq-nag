@@ -1,8 +1,9 @@
 import { Component, ElementRef, EventEmitter, Input, OnInit, Output, ViewChild } from '@angular/core';
-import { ActionTypeIcons, ActionTypeLabels, ActionTypes, CapturePhrase, OverlayWindowModel, TriggerAction } from 'src/app/core.model';
+import { ActionTypeIcons, ActionTypeLabels, ActionTypes, CapturePhrase, OverlayWindowModel, TriggerAction, TriggerFeatures } from 'src/app/core.model';
 import { DialogService } from 'src/app/dialogs/dialog.service';
 import { IpcService } from 'src/app/ipc.service';
 import { MatMenuTrigger } from '@angular/material/menu';
+import { applyNewActionDefaults, DefaultOverlayIds } from './new-action-defaults';
 
 @Component( {
     selector: 'app-trigger-actions',
@@ -29,6 +30,7 @@ export class TriggerActionsComponent implements OnInit {
     public actionTypeLabels = ActionTypeLabels;
     public actionTypeIcons = ActionTypeIcons;
     public overlays: OverlayWindowModel[] = [];
+    private defaultOverlayIds: DefaultOverlayIds = {};
     
     public get alertOverlays(): OverlayWindowModel[] {
         return this.overlays.filter( f => f.overlayType === 'Alert' );
@@ -63,11 +65,17 @@ export class TriggerActionsComponent implements OnInit {
     }
     public scrollIndex: number = -1;
 
+    /** The duration filled in for each action at type pick, to tell it from a typed one. */
+    private autoFilledDurations: WeakMap<TriggerAction, number> = new WeakMap<TriggerAction, number>();
+
     constructor( private dialogService: DialogService, private ipcService: IpcService ) { }
 
     ngOnInit() {
         
         this.ipcService.getOverlayWindows().subscribe( overlays => this.overlays = overlays );
+        this.ipcService.getAlertOverlayId().subscribe( id => this.defaultOverlayIds.alertOverlayId = id );
+        this.ipcService.getDetrimentalOverlayId().subscribe( id => this.defaultOverlayIds.detrimentalOverlayId = id );
+        this.ipcService.getBeneficialOverlayId().subscribe( id => this.defaultOverlayIds.beneficialOverlayId = id );
 
     }
 
@@ -144,6 +152,28 @@ export class TriggerActionsComponent implements OnInit {
 
 
     
+    /**
+     * Returns the name of the feature a Features action runs, for the action's summary line.
+     * A missing key is Death Recap; a key this version does not know is shown as is.
+     *
+     * @param action The Features action to describe.
+     */
+    public featureLabel( action: TriggerAction ): string {
+        const featureKey = action.featureKey ?? '';
+        const feature = TriggerFeatures.find( knownFeature => knownFeature.key === featureKey );
+
+        return feature ? feature.label : `Unknown (${featureKey})`;
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Returns a list of trigger actions not matching the given id.
      * 
@@ -224,6 +254,22 @@ export class TriggerActionsComponent implements OnInit {
      */
     public selectActionType( action: TriggerAction, selectedType: ActionTypes, menuTrigger: MatMenuTrigger ): void {
         action.actionType = selectedType;
+        // A new action has no type until it is picked here, so this is also where its defaults go.
+        // Only empty fields change, so an overlay or duration that is already set stays.
+        // The remembered value is compared with the current one, so a duration the user typed
+        // afterwards is not mistaken for the filled one.
+        const wasDurationAutoFilled = this.autoFilledDurations.get( action ) === action.duration;
+        const isDurationAutoFilled = applyNewActionDefaults( action, this.overlays, this.defaultOverlayIds, wasDurationAutoFilled );
+        if ( isDurationAutoFilled ) {
+            this.autoFilledDurations.set( action, action.duration );
+        } else {
+            this.autoFilledDurations.delete( action );
+        }
+        // A feature key only means something on a Features action. Drop it so it is not
+        // exported with another action type and does not return when Features is picked again.
+        if ( selectedType !== ActionTypes.Features ) {
+            delete action.featureKey;
+        }
         this.actionsChange.emit( this.actions ); // Let the parent component react immediately.
         menuTrigger.closeMenu();
     }
