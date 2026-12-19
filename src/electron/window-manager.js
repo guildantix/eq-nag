@@ -781,7 +781,7 @@ class WindowManager {
                 parent: mainWindowRef.reference,
                 modal: false,
                 show: false,
-                width: 1000,
+                width: 1200,
                 height: 800,
                 frame: false,
                 webPreferences: {

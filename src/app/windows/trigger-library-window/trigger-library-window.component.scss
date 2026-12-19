@@ -27,7 +27,8 @@ div.loading-gina {
 }
 
 div.tab-content {
-    overflow-y: auto;
+    overflow: hidden;
+    display: flex;
     position: fixed;
     left: 0;
     right: 0;
@@ -72,10 +73,38 @@ h3 {
     font-size: 32px;
 }
 
-button.back-to-list-btn {
-    position: absolute;
-    right: 50px;
-    top: 80px;
+.library-panes {
+    display: flex;
+    flex-direction: row;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+}
+
+// Each pane scrolls on its own, so the categories stay in view while the packages scroll.
+.categories-pane {
+    flex: 0 0 170px;
+    width: 170px;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.content-pane {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+
+    > .ft-content {
+        padding: 25px;
+        min-height: 100%;
+        box-sizing: border-box;
+
+        // The package view pads its own body, so its top bar can stick to the pane's top edge.
+        &.package-view {
+            padding: 0;
+        }
+    }
 }
 
 .selected-category {
