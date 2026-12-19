@@ -8,7 +8,8 @@
 // by uptimeSeconds for the average since start.
 //
 // Besides timings, a process can register counts to read (perf.sample).  They are
-// read every 5 seconds, never per frame, and reported as last, average and highest.
+// read when a process reports, never per frame: every 5 seconds in a window, every 10 seconds in
+// the main process (when it writes the report). They are reported as last, average and highest.
 
 const { performance } = require( 'perf_hooks' );
 
@@ -52,7 +53,7 @@ const gauges = {};
 const samplers = [];
 
 /**
- * Registers a count to read every 5 seconds, e.g. the number of DOM nodes.
+ * Registers a count to read with each report (every 5 seconds in a window), e.g. DOM nodes.
  *
  * @param {string} name The gauge name.
  * @param {() => number} read Returns the current count.
@@ -103,6 +104,10 @@ function readGauges() {
             // A count that can't be read right now is skipped, not fatal to the report.
             return;
         }
+        if ( typeof value !== 'number' || Number.isNaN( value ) ) {
+            // One bad reading would turn the sum into NaN, which the report writes as null.
+            return;
+        }
         const gauge = gauges[ sampler.name ] ?? ( gauges[ sampler.name ] = { last: 0, sum: 0, samples: 0, max: 0 } );
         gauge.last = value;
         gauge.sum += value;
@@ -141,7 +146,7 @@ function wrap( name, fn ) {
 
 
 
-/** @type {Record<number, number>} The number each window got among the windows of its page. */
+/** @type {Record<string, number>} Each window's number among its page's windows. */
 const ordinals = {};
 
 /** @type {Record<string, number>} How many windows of each page have been numbered. */
@@ -157,7 +162,7 @@ const pageCounts = {};
 
 
 /**
- * Names a window by its page and its number, e.g. "log-watcher #1" or "main window".
+ * Names a window by its page and its number, e.g. "log-watcher #1" or "main window #2".
  * Never uses the character's name or the url, so the report can be shared.
  *
  * @param {string} url The window's url.
@@ -166,15 +171,15 @@ const pageCounts = {};
 function labelOf( url, windowId ) {
     try {
         const u = new URL( url );
-        if ( u.hash.startsWith( '#/' ) ) {
-            return 'main window';
-        }
-        const page = u.pathname.split( '/' ).pop().replace( /\.html$/, '' );
-        if ( ordinals[ windowId ] === undefined ) {
+        // Angular windows share one page and differ by route, so they are numbered like the others.
+        const page = u.hash.startsWith( '#/' ) ? 'main window' : u.pathname.split( '/' ).pop().replace( /\.html$/, '' );
+        // A window can change page (about:blank, then its real one), so the key has both.
+        const ordinalKey = `${windowId}:${page}`;
+        if ( ordinals[ ordinalKey ] === undefined ) {
             pageCounts[ page ] = ( pageCounts[ page ] ?? 0 ) + 1;
-            ordinals[ windowId ] = pageCounts[ page ];
+            ordinals[ ordinalKey ] = pageCounts[ page ];
         }
-        return `${page} #${ordinals[ windowId ]}`;
+        return `${page} #${ordinals[ ordinalKey ]}`;
     } catch {
         // The url can hold a path or a character name, so it is never copied into the report.
         return 'window';

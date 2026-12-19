@@ -454,6 +454,7 @@ class FileMonitor {
                 }
 
                 try {
+                    const perfReadStart = perf.enabled ? perf.now() : 0;
                     let data = await file.read( Buffer.alloc( readSize ), 0, readSize, position );
                     let bytesRead = data.bytesRead;
 
@@ -482,6 +483,11 @@ class FileMonitor {
                     }
                     
                     let lines = read.split( /\r\n|\r|\n/gmi ).filter( l => l?.length > 0 );
+
+                    // Stops before onChunkRead: the per-line work has its own taps.
+                    if ( perf.enabled ) {
+                        perf.record( 'file-monitor: log read and split', perfReadStart );
+                    }
                     
                     if ( lines.length > 0 ) {
 
@@ -553,17 +559,7 @@ class FileMonitor {
 
             };
 
-            // Times a poll from the check to the end of the read, so it includes disk waits.
-            const parse = async () => {
-                const perfStart = perf.enabled ? perf.now() : 0;
-                try {
-                    await readNewLines();
-                } finally {
-                    if ( perf.enabled ) {
-                        perf.record( 'file-monitor: log file poll', perfStart );
-                    }
-                }
-            };
+            const parse = readNewLines;
 
             setTimeout( () => parse(), readDelayMs );
 
