@@ -80,7 +80,7 @@ const allowedStyleProperties = [
     ...borderOtherProperties,
     ...lengthProperties,
 ];
-// Only layout keywords that cannot place content outside its own box.
+// Only plain layout keywords; positioned and floated layouts stay blocked.
 const allowedDisplayValues = [ 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'none' ];
 const styleValuePattern = /^(?:[a-z0-9 #,.%'"-]|(?:rgba?|hsla?)\(\s*[0-9., %/]+\s*\))+$/i;
 // The pattern above already refuses any other function or url; this names the dangerous ones so
@@ -88,7 +88,9 @@ const styleValuePattern = /^(?:[a-z0-9 #,.%'"-]|(?:rgba?|hsla?)\(\s*[0-9., %/]+\
 const blockedValuePattern = /(?:url|image|image-set|expression|element|paint|src|var|calc)\s*\(|javascript|@import|\\/i;
 const imageSourcePattern = /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]*$/i;
 // One generous cap against rendering freezes: a huge blur or box makes an always-on overlay slow to
-// paint.  The pixel cap fits an 8K screen.  No other size limits apply.
+// paint.  The pixel cap fits an 8K screen.  The caps also apply to margins and box sizes, and
+// nothing limits them further: trigger content can be placed or sized anywhere on the screen.
+// The owner accepted that risk.
 const maxPixels = 8000;
 const maxEms = 500;
 const maxPercent = 1000;
