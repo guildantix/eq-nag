@@ -4785,7 +4785,8 @@ function renderPhrases( phrases, conditionResults, parseResult, deltaTime, parse
     const logLinePlaceholder = '\u0000line\u0000';
 
     for ( let phraseIndex = 0; phraseIndex < phrases?.length; phraseIndex++ ) {
-        let renderedPhrase = phrases[ phraseIndex ].phrase;
+        // A phrase added in the editor but never typed into has no text.
+        let renderedPhrase = phrases[ phraseIndex ].phrase ?? '';
 
         // A regex phrase takes the line literally, so "(slowed)" does not become a group. A
         // plain-text phrase is escaped as a whole below.
