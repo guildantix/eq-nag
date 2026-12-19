@@ -125,8 +125,8 @@ export function parseResizeHandle( value: string | undefined | null ): ResizeHan
  *
  * Example: a box at x 100, width 400, on a monitor 1920 wide, dragged by its "e" handle with a
  * delta of +50 gets a right edge of 550, so its width becomes 450. Snapping then pulls that edge
- * to a line within the threshold, and finally the edge is held to the monitor and the minimum
- * size, which win over snapping.
+ * to a line within the threshold, and finally the edge is held to the monitor and then the
+ * minimum size, which win over snapping.
  *
  * @param start The box where the drag began, in screen units.
  * @param handle The edge or corner that is dragged.
@@ -174,19 +174,20 @@ export function resizeRectangle(
     top = Math.round( top + ( movesTop && matchY !== null ? matchY.adjustment : 0 ) );
     bottom = Math.round( bottom + ( movesBottom && matchY !== null ? matchY.adjustment : 0 ) );
 
-    // The monitor limit is applied last, so it also wins when the box is already smaller than
-    // the minimum.
+    // The monitor limit comes first and the minimum size last, so a box that already reaches past
+    // the monitor edge (x 1900, width 400 on a 1920 monitor) neither shrinks when its edge is
+    // dragged outward nor drops below the minimum. It may stay past the edge, as it started.
     if ( movesLeft ) {
-        left = Math.max( monitor.x, Math.min( left, right - minimumSize ) );
+        left = Math.min( Math.max( Math.min( monitor.x, start.x ), left ), right - minimumSize );
     }
     if ( movesRight ) {
-        right = Math.min( monitor.x + monitor.width, Math.max( right, left + minimumSize ) );
+        right = Math.max( Math.min( Math.max( monitor.x + monitor.width, start.x + start.width ), right ), left + minimumSize );
     }
     if ( movesTop ) {
-        top = Math.max( monitor.y, Math.min( top, bottom - minimumSize ) );
+        top = Math.min( Math.max( Math.min( monitor.y, start.y ), top ), bottom - minimumSize );
     }
     if ( movesBottom ) {
-        bottom = Math.min( monitor.y + monitor.height, Math.max( bottom, top + minimumSize ) );
+        bottom = Math.max( Math.min( Math.max( monitor.y + monitor.height, start.y + start.height ), bottom ), top + minimumSize );
     }
 
     const rectangle = { x: left, y: top, width: right - left, height: bottom - top };

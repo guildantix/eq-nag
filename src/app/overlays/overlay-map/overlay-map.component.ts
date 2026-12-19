@@ -145,11 +145,18 @@ const displayReloadMilliseconds = 5000;
 
 
 /**
- * The most the map's height may be, as a multiple of the tab's visible height. The map fills the
- * width of the tab and the tab scrolls to the overlay table; this only keeps monitors stacked on
- * top of each other from making a map many screens tall.
+ * The room, in pixels, the map leaves below it inside the tab: the legend line (about 60) plus
+ * the overlay list header and its first three or four rows (about 280), so the list is in view
+ * without scrolling. Without it a 16:9 monitor at full width made a map about 790 pixels tall.
  */
-const mapHeightShare = 1.5;
+const spaceKeptBelowMap = 340;
+
+/**
+ * The smallest share of the tab's visible height the map may use, however little room is left
+ * below it, so a small window still shows a map you can work with. The list is then reached by
+ * scrolling.
+ */
+const minimumMapHeightShare = 0.5;
 
 
 
@@ -801,8 +808,8 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
     /**
      * Sizes the map to the width of its tab, keeping the monitors' real proportions, but no
-     * taller than a multiple of the tab's visible height. A map held back by the height is
-     * centered. The box labels get a size that follows the map.
+     * taller than the tab's visible height less the room kept for the overlay list. A map held
+     * back by the height is centered. The box labels get a size that follows the map.
      */
     private updateLayout(): void {
         const wrap = this.mapWrapElement;
@@ -812,7 +819,8 @@ export class OverlayMapComponent implements OnInit, OnDestroy {
 
         const available = wrap.clientWidth;
         const visibleHeight = wrap.closest( '.tab-content' )?.clientHeight ?? window.innerHeight;
-        const widthAllowedByHeight = visibleHeight * mapHeightShare * this.ratio;
+        const mapHeightAllowed = Math.max( visibleHeight * minimumMapHeightShare, visibleHeight - spaceKeptBelowMap );
+        const widthAllowedByHeight = mapHeightAllowed * this.ratio;
         const minimumWidth = Math.min( this.ratio * minimumMapWidthPerRatio, available );
         const width = Math.floor( Math.max( minimumWidth, Math.min( available, widthAllowedByHeight ) ) );
         const labelSize = Math.round( Math.min( maximumLabelSize, Math.max( minimumLabelSize, width / this.space.width * 45 ) ) );
