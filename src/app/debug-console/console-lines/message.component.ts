@@ -2,6 +2,8 @@ import { Component, Input, OnInit } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { ConsoleMessageModel, LogTypes } from 'src/app/core.model';
 import { escapeHtml } from 'src/app/utilities/html.utilities';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { IpcService } from 'src/app/ipc.service';
 
 @Component( {
     selector: 'console-message',
@@ -30,9 +32,28 @@ export class ConsoleMessageComponent implements OnInit {
 
     constructor(
         private readonly sanitizer: DomSanitizer,
+        private readonly ipcService: IpcService,
+        private readonly snackBar: MatSnackBar,
     ) { }
 
     ngOnInit() { }
+
+
+
+
+
+
+
+
+
+    
+    /**
+     * Copies the line's copyable text, such as a Quick Share code, to the clipboard.
+     */
+    public copyText(): void {
+        this.ipcService.sendTextToClipboard( this.item.copyableText );
+        this.snackBar.open( 'Copied to the clipboard.', 'Dismiss', { duration: 3000 } );
+    }
 
 
 

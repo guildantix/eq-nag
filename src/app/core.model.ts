@@ -2240,6 +2240,9 @@ export class ConsoleMessageModel {
     public payload: any;
     public present: boolean | undefined = undefined;
 
+    /** Text the console shows after the message as a link that copies it to the clipboard. */
+    public copyableText: string | undefined = undefined;
+
 }
 
 export class TriggerParseHistoryModel extends ConsoleMessageModel {
