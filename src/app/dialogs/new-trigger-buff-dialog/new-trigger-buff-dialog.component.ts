@@ -1,3 +1,5 @@
+import { NotificationDialogComponent } from '../notification-dialog/notification-dialog.component';
+import { NotificationTypes } from '../notification-dialog/notification-dialog.model';
 import { Component, Inject, OnInit, ViewChild } from '@angular/core';
 import { MatDialog, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatStepper } from '@angular/material/stepper';
@@ -36,6 +38,7 @@ export class NewTriggerBuffDialogComponent implements OnInit {
     public readyForImport: boolean = false;
     public selectedItems: ScrapedClickEffect[] = [];
     public loadingItemDetails: boolean = false;
+    public isScraping: boolean = false;
     public trackType: 'mine' | 'others' = 'mine';
     public lockTrackType: boolean = false;
     public hideTimer: boolean = true;
@@ -97,6 +100,7 @@ export class NewTriggerBuffDialogComponent implements OnInit {
     public scrape(): void {
 
         let complete = ( spell: ScrapedSpell ) => {
+            this.isScraping = false;
             this.spell = spell;
 
             this.endingSoonDuration = this.spell.duration <= 120 ? 12 :
@@ -113,10 +117,49 @@ export class NewTriggerBuffDialogComponent implements OnInit {
 
         } else if ( this.data.dataSource === ExternalDataSources.EqSpellResources ) {
 
-            this.ipcService.scrapeEqSpellResourceSpell( this.url ).subscribe( spell => complete( spell ) );
+            // Ignore a second click while the first scrape is still running.
+            if ( this.isScraping ) {
+                return;
+            }
+            this.isScraping = true;
+
+            this.ipcService.scrapeEqSpellResourceSpell( this.url ).subscribe( {
+                next: spell => complete( spell ),
+                error: error => this.showScrapeError( error ),
+            } );
 
         }
         
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the user that a spell or item page could not be read. The wizard stays on the
+     * same step, so Next tries again.
+     *
+     * @param error The failure from the scraper.
+     */
+    private showScrapeError( error: any ): void {
+        this.isScraping = false;
+        this.loadingItemDetails = false;
+
+        this.dialog.open( NotificationDialogComponent, {
+            width: '450px',
+            data: {
+                title: 'Could Not Read the Page',
+                message: [ 'We could not read the spell or item page. Check the URL and your connection, then click Next to try again.' ],
+                notificationType: NotificationTypes.Error,
+            },
+            panelClass: 'app-dialog',
+        } ).afterClosed().subscribe();
     }
 
 
@@ -150,10 +193,13 @@ export class NewTriggerBuffDialogComponent implements OnInit {
         } );
 
         if ( observables.length > 0 ) {
-            forkJoin( observables ).subscribe( items => {
-                this.selectedItems = items;
-                this.loadingItemDetails = false;
-                this.stepper.next();
+            forkJoin( observables ).subscribe( {
+                next: items => {
+                    this.selectedItems = items;
+                    this.loadingItemDetails = false;
+                    this.stepper.next();
+                },
+                error: error => this.showScrapeError( error ),
             } );
         } else {
             this.stepper.next();

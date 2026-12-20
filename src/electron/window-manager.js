@@ -2110,19 +2110,70 @@ class WindowManager {
             if ( app.isDev() ) {
                 scraperWindow.webContents.openDevTools( { mode: 'undocked' } );
             }
-            
-            ipcMain.once( 'scraper:done[' + wi + ']', ( event, spell ) => {
-                ipcMain.removeAllListeners( 'scraper:error' );
-                scraperWindow.close();
+
+            const doneChannel = 'scraper:done[' + wi + ']';
+            const errorChannel = 'scraper:error[' + wi + ']';
+            let isSettled = false;
+            let timeoutHandle = null;
+
+            /**
+             * Answers the caller exactly once, whichever of the five endings comes first (page
+             * result, page error, load failure, timeout, window closed), and cleans up.
+             *
+             * @param {Error|null} failure The reason the scrape failed, or null when it worked.
+             * @param {any} scrapedResult The scraped data when the scrape worked.
+             */
+            const settle = ( failure, scrapedResult ) => {
+                if ( isSettled ) {
+                    return;
+                }
+                isSettled = true;
+
+                if ( failure ) {
+                    log.error( `[Scraper:EQSR] ${failure.message}` );
+                }
+
+                clearTimeout( timeoutHandle );
+                ipcMain.removeAllListeners( doneChannel );
+                ipcMain.removeAllListeners( errorChannel );
+
+                if ( scraperWindow && !scraperWindow.isDestroyed() ) {
+                    scraperWindow.close();
+                }
                 scraperWindow = null;
-                resolve( spell );
+
+                if ( failure ) {
+                    reject( failure );
+                } else {
+                    resolve( scrapedResult );
+                }
+            };
+
+            ipcMain.once( doneChannel, ( event, spell ) => {
+                settle( null, spell );
             } );
 
-            ipcMain.once( 'scraper:error[' + wi + ']', ( event, error ) => {
-                ipcMain.removeAllListeners( 'scraper:done' );
-                scraperWindow.close();
-                scraperWindow = null;
-                reject( error );
+            ipcMain.once( errorChannel, ( event, error ) => {
+                settle( error instanceof Error ? error : new Error( String( error ) ), null );
+            } );
+
+            // A page that never answers (site down, no connection) would otherwise leave the caller
+            // waiting forever. A normal scrape takes a few seconds, so 30 seconds allows for a slow
+            // connection without leaving a dialog stuck.
+            timeoutHandle = setTimeout( () => {
+                settle( new Error( 'The spell or item page took too long to answer.' ), null );
+            }, 30000 );
+
+            scraperWindow.webContents.on( 'did-fail-load',
+                ( event, errorCode, errorDescription, validatedUrl, isMainFrame ) => {
+                    // Code -3 is a navigation that was replaced by another one, not a failure.
+                    if ( isMainFrame && errorCode !== -3 ) {
+                        settle( new Error( `The spell or item page could not be loaded (${errorDescription}).` ), null );
+                    }
+                } );
+
+            scraperWindow.on( 'closed', () => {
+                settle( new Error( 'The spell or item window was closed before it finished.' ), null );
             } );
 
             scraperWindow.loadURL( `file://${__dirname}/threads/scraper-eqsr.html?i=${wi}&action=${scrapeAction}&url=${encodeURI( JSON.stringify( url ) )}` );
