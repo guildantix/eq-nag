@@ -1,8 +1,9 @@
-import { Component, Input, NgZone, OnInit } from '@angular/core';
+import { Component, Input, NgZone, OnDestroy, OnInit } from '@angular/core';
 import { MatDialogRef } from '@angular/material/dialog';
+import { Subscription } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { getPackageImportProperties, getTriggerOverlayDescriptors } from '../core.decorators';
-import { actionOverlayMap, ActionTypes, generateRenderToken, ListObjectModel, OverlayWindowModel, RenderTokenModel, TriggerAction, TriggerModel } from '../core.model';
+import { actionOverlayMap, ActionTypes, FctCombatGroup, generateRenderToken, ListObjectModel, OverlayWindowModel, RenderTokenModel, TriggerAction, TriggerModel } from '../core.model';
 import { ActionOverlayUseModel } from '../dialogs/action-overlay-reassignment-dialog/action-overlay-reassignment.model';
 import { ColoredString, CustomButton } from '../dialogs/dialog.model';
 import { DialogService } from '../dialogs/dialog.service';
@@ -12,18 +13,25 @@ import { IpcService } from '../ipc.service';
 import { canSendOverlayTest, sendOverlayTest } from './overlay-test';
 import { getOverlayTypeClass, getOverlayTypeLabel } from './overlay-types';
 
+/**
+ * The Overlays tab: lists the overlays, shows what uses each one, and deletes them.
+ */
 @Component( {
     selector: 'app-overlays',
     templateUrl: 'overlays.component.html',
     styleUrls: [ './overlays.component.scss' ],
 } )
-export class OverlaysComponent implements OnInit {
+export class OverlaysComponent implements OnInit, OnDestroy {
 
     @Input() public isDev: boolean = false;
     public overlayAssignCounts: Record<string, number> = {};
+    public overlayFctGroupCounts: Record<string, number> = {};
     public overlays: OverlayWindowModel[] = [];
     public overlaysLoaded: boolean = false;
     public selectedOverlayId: string = null;
+
+    /** Long-lived subscriptions, ended when the tab closes so reopening it cannot stack them. */
+    private readonly subscriptions: Subscription[] = [];
 
     /** The open "Your resolution has changed!" dialog, if any. */
     private resolutionDialog: MatDialogRef<NotificationDialogComponent> = null;
@@ -37,23 +45,24 @@ export class OverlaysComponent implements OnInit {
 
     ngOnInit() {
 
-        this.ipcService.tickReceived().subscribe( data => {
+        this.subscriptions.push( this.ipcService.tickReceived().subscribe( data => {
             
             this.overlays = data.overlays;
             this.overlaysLoaded = true;
             
             this.calculateOverlayUseCounts( data.triggers );
+            this.ipcService.getFctCombatGroups().subscribe( combatGroups => this.calculateFctGroupUseCounts( combatGroups ) );
             
-        } );
+        } ) );
         
-        this.ipcService.warningResolved().subscribe( e => {
+        this.subscriptions.push( this.ipcService.warningResolved().subscribe( e => {
             if ( e.code === 'Renderer:ResolutionChanged' && this.resolutionDialog ) {
                 this.resolutionDialogResolved = true;
                 this.resolutionDialog.close();
             }
-        } );
+        } ) );
 
-        this.ipcService.displayWarningDialog().subscribe( e => {
+        this.subscriptions.push( this.ipcService.displayWarningDialog().subscribe( e => {
             let dialogArgs = new NotificationDialogModel();
             if ( e.code === 'Renderer:ResolutionChanged' ) {
                 if ( this.resolutionDialog ) {
@@ -91,7 +100,11 @@ export class OverlaysComponent implements OnInit {
                     this.resolutionDialog = null;
                 } );
             }
-        } );
+        } ) );
+    }
+
+    ngOnDestroy() {
+        this.subscriptions.forEach( subscription => subscription.unsubscribe() );
     }
 
 
@@ -323,6 +336,72 @@ export class OverlaysComponent implements OnInit {
 
     
     /**
+     * Counts how many Floating Combat Text groups use each overlay.
+     * 
+     * @param combatGroups The list of combat groups to count.
+     */
+    calculateFctGroupUseCounts( combatGroups: FctCombatGroup[] ) {
+        this.overlayFctGroupCounts = {};
+        combatGroups.forEach( group => {
+            this.overlayFctGroupCounts[ group.overlayId ] = ( this.overlayFctGroupCounts[ group.overlayId ] ?? 0 ) + 1;
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The number of triggers and Floating Combat Text groups that use an overlay.
+     * 
+     * @param overlayId The id of the overlay.
+     */
+    getOverlayUseCount( overlayId: string ): number {
+        return ( this.overlayAssignCounts[ overlayId ] ?? 0 ) + ( this.overlayFctGroupCounts[ overlayId ] ?? 0 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Says in words what uses an overlay, for the tooltip of the use count.
+     * 
+     * @param overlayId The id of the overlay.
+     */
+    getOverlayUseTooltip( overlayId: string ): string {
+        const actionCount = this.overlayAssignCounts[ overlayId ] ?? 0;
+        const groupCount = this.overlayFctGroupCounts[ overlayId ] ?? 0;
+        const parts: string[] = [];
+        if ( actionCount > 0 ) {
+            parts.push( `${actionCount} trigger action${actionCount === 1 ? '' : 's'}` );
+        }
+        if ( groupCount > 0 ) {
+            parts.push( `${groupCount} Floating Combat Text group${groupCount === 1 ? '' : 's'}` );
+        }
+        return parts.length > 0 ? parts.join( ', ' ) : 'Not used';
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Finds missing overlays.
      */
     findMissingOverlays() {
@@ -398,66 +477,139 @@ export class OverlaysComponent implements OnInit {
      * @param index The index of the overlay to delete.
      */
     deleteOverlay( index: number ): void {
-        if ( this.overlayAssignCounts[ this.overlays[ index ].overlayId ] > 0 ) {
-            let overlayIds = this.overlays.map( f => f.overlayId );
-            let data: ActionOverlayUseModel[] = [];
-            
-            this.ipcService.getTriggers().subscribe( triggers => {
-                triggers.forEach( trigger => {
-                    trigger.actions.forEach( action => {
-                        let propertyDescriptors = getTriggerOverlayDescriptors( Object.assign( new TriggerAction(), action ) );
-                        let overlayKeys = Object.keys( propertyDescriptors );
-                        
-                        overlayKeys.forEach( overlayKey => {
-                            const overlayId = action[ overlayKey ];
-                            if ( overlayId === this.overlays[ index ].overlayId ) {
-                                data.push( {
-                                    trigger: trigger,
-                                    actionId: action.actionId,
-                                    overlayKey: overlayKey,
-                                    propertyName: propertyDescriptors[ overlayKey ].name,
-                                    propertyDesc: propertyDescriptors[ overlayKey ].description,
-                                    actionType: action.actionType,
-                                } );
-                            }
-                        } );
-                    } );
-                } );
-    
-                this.dialogService.showOverlayReassignment( this.overlays[ index ], data, true ).subscribe( reassignment => {
+        const overlayToDelete = this.overlays[ index ];
 
-                    if ( reassignment?.actionUses?.length > 0 ) {
-                        triggers.forEach( trigger => {
-                            let triggerOverlayAssignments = reassignment.actionUses.filter( f => f.triggerId == trigger.triggerId );
+        // Ask for the groups now, not from the cached counts, so a group edited a moment ago
+        // still counts.
+        this.ipcService.getFctCombatGroups().subscribe( allCombatGroups => {
+            const combatGroups = allCombatGroups.filter( group => group.overlayId === overlayToDelete.overlayId );
 
-                            triggerOverlayAssignments.forEach( triggerAssignment => {
-                                const action = trigger.actions.find( f => f.actionId == triggerAssignment.actionId );
-                                if ( action ) {
-                                    action[ triggerAssignment.overlayKey ] = triggerAssignment.overlayId;
-                                }
+            if ( this.overlayAssignCounts[ overlayToDelete.overlayId ] > 0 || combatGroups.length > 0 ) {
+                this.reassignOverlayUses( overlayToDelete, combatGroups );
+            } else {
+                this.confirmOverlayDelete( overlayToDelete, undefined );
+            }
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Lets the user move the triggers and Floating Combat Text groups that use an overlay to
+     * another overlay, then deletes the overlay. Nothing is deleted when the user cancels.
+     * 
+     * @param overlay The overlay to delete.
+     * @param combatGroups The Floating Combat Text groups that use the overlay.
+     */
+    private reassignOverlayUses( overlay: OverlayWindowModel, combatGroups: FctCombatGroup[] ): void {
+        const data: ActionOverlayUseModel[] = [];
+        
+        this.ipcService.getTriggers().subscribe( triggers => {
+            triggers.forEach( trigger => {
+                trigger.actions.forEach( action => {
+                    const propertyDescriptors = getTriggerOverlayDescriptors( Object.assign( new TriggerAction(), action ) );
+                    const overlayKeys = Object.keys( propertyDescriptors );
+                    
+                    overlayKeys.forEach( overlayKey => {
+                        const overlayId = action[ overlayKey ];
+                        if ( overlayId === overlay.overlayId ) {
+                            data.push( {
+                                trigger: trigger,
+                                actionId: action.actionId,
+                                overlayKey: overlayKey,
+                                propertyName: propertyDescriptors[ overlayKey ].name,
+                                propertyDesc: propertyDescriptors[ overlayKey ].description,
+                                actionType: action.actionType,
                             } );
-                        
-                        } );
-
-                        this.ipcService.updateTriggers( triggers ).subscribe( updated => {
-                            this.calculateOverlayUseCounts( triggers );
-                            this.deleteOverlay( index );
-                        } );
-                    }
-
+                        }
+                    } );
                 } );
             } );
 
-        } else {
-            this.dialogService.showConfirmDialog(
-                `Are you sure you want to delete ${this.overlays[ index ].name}?`,
-                'Click "Yes" to delete this overlay.', 'Click "No" to close this dialog without deleting this overlay.',
-                confirmed => {
-                    if ( confirmed === true ) {
-                        this.ipcService.deleteOverlayWindow( this.overlays[ index ].overlayId ).subscribe();
-                    }
-                } );
-        }
+            if ( data.length === 0 && combatGroups.length === 0 ) {
+                // The cached use count was stale, so nothing needs reassigning.
+                this.confirmOverlayDelete( overlay, undefined );
+                return;
+            }
+
+            const hasOtherFctOverlay = this.overlays.some( f => f.overlayType === 'FCT' && f.overlayId !== overlay.overlayId );
+            if ( combatGroups.length > 0 && !hasOtherFctOverlay ) {
+                // Nothing to move the groups to, so the choice is to delete anyway or cancel.
+                this.dialogService.showConfirmDialog(
+                    `${overlay.name} is used by ${combatGroups.length} Floating Combat Text group(s), and there is no other Floating Combat Text overlay to move them to.`,
+                    'Click "Yes" to delete this overlay anyway. These groups will show no numbers until you give them another overlay.',
+                    'Click "No" to close this dialog without deleting this overlay.',
+                    confirmed => {
+                        if ( confirmed === true ) {
+                            this.ipcService.deleteOverlayWindow( overlay.overlayId ).subscribe();
+                        }
+                    } );
+                return;
+            }
+
+            this.dialogService.showOverlayReassignment( overlay, data, true, combatGroups ).subscribe( reassignment => {
+
+                if ( !reassignment ) {
+                    return;
+                }
+
+                if ( reassignment.actionUses?.length > 0 ) {
+                    triggers.forEach( trigger => {
+                        const triggerOverlayAssignments = reassignment.actionUses.filter( f => f.triggerId === trigger.triggerId );
+
+                        triggerOverlayAssignments.forEach( triggerAssignment => {
+                            const action = trigger.actions.find( f => f.actionId === triggerAssignment.actionId );
+                            if ( action ) {
+                                action[ triggerAssignment.overlayKey ] = triggerAssignment.overlayId;
+                            }
+                        } );
+                    
+                    } );
+
+                    this.ipcService.updateTriggers( triggers ).subscribe( updated => {
+                        this.calculateOverlayUseCounts( triggers );
+                        this.confirmOverlayDelete( overlay, reassignment.combatGroupOverlayId );
+                    } );
+                } else if ( combatGroups.length > 0 ) {
+                    this.confirmOverlayDelete( overlay, reassignment.combatGroupOverlayId );
+                }
+
+            } );
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Asks the user to confirm, then deletes the overlay.
+     * 
+     * @param overlay The overlay to delete.
+     * @param replacementOverlayId The Floating Combat Text overlay that takes over the overlay's
+     *                             combat groups.
+     */
+    private confirmOverlayDelete( overlay: OverlayWindowModel, replacementOverlayId: string | undefined ): void {
+        this.dialogService.showConfirmDialog(
+            `Are you sure you want to delete ${overlay.name}?`,
+            'Click "Yes" to delete this overlay.', 'Click "No" to close this dialog without deleting this overlay.',
+            confirmed => {
+                if ( confirmed === true ) {
+                    this.ipcService.deleteOverlayWindow( overlay.overlayId, replacementOverlayId ).subscribe();
+                }
+            } );
     }
 
 

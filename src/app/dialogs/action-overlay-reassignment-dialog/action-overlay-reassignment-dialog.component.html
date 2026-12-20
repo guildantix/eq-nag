@@ -4,23 +4,40 @@
 
     <h1 [ngClass]="{'show-warning': data.showDeleteWarning}">{{data.overlay?.name ?? 'Overlay Assignment'}}</h1>
 
-    <p *ngIf="data.showDeleteWarning" class="color-orange">This Overlay cannot be deleted because it is used in trigger actions.  Before you can delete this overlay, you must reassign the uses of this overlay to another overlay.</p>
+    <p *ngIf="data.showDeleteWarning" class="color-orange">This Overlay cannot be deleted because it is used in {{getUseDescription()}}.  Before you can delete this overlay, you must reassign the uses of this overlay to another overlay.</p>
 
-    <ng-template [ngIf]="!data.hideReassignment" [ngIfElse]="genericInstructions">
-        <p>If you would like to reassign all references to this overlay to another overlay, you can select that here.</p>
+    <ng-container *ngIf="data.combatGroups?.length > 0">
+        <p>These Floating Combat Text groups show their numbers on this overlay. Select the overlay that takes them over.</p>
+
+        <ul>
+            <li *ngFor="let group of data.combatGroups">{{group.name}}</li>
+        </ul>
 
         <mat-form-field style="width: 100%">
-            <mat-label>Full replacement overlay</mat-label>
-            <mat-select [(ngModel)]="fullReassignmentOverlayId" name="fullReassignmentOverlayId">
-                <mat-option *ngFor="let option of getOverlaysOfType(data.overlay.overlayType)" [value]="option.overlayId">{{option.name}}</mat-option>
+            <mat-label>Overlay for these Floating Combat Text groups</mat-label>
+            <mat-select [(ngModel)]="combatGroupOverlayId" name="combatGroupOverlayId">
+                <mat-option *ngFor="let option of getOverlaysOfType('FCT')" [value]="option.overlayId">{{option.name}}</mat-option>
             </mat-select>
         </mat-form-field>
+    </ng-container>
 
-        <p>If you only need to change a few references, you can select the changes below</p>
-    </ng-template>
-    <ng-template #genericInstructions>
-        <p>Select the overlays to use for each action.</p>
-    </ng-template>
+    <ng-container *ngIf="data.actionUses.length > 0">
+        <ng-template [ngIf]="!data.hideReassignment" [ngIfElse]="genericInstructions">
+            <p>If you would like to reassign all references to this overlay to another overlay, you can select that here.</p>
+
+            <mat-form-field style="width: 100%">
+                <mat-label>Full replacement overlay</mat-label>
+                <mat-select [(ngModel)]="fullReassignmentOverlayId" name="fullReassignmentOverlayId">
+                    <mat-option *ngFor="let option of getOverlaysOfType(data.overlay.overlayType)" [value]="option.overlayId">{{option.name}}</mat-option>
+                </mat-select>
+            </mat-form-field>
+
+            <p>If you only need to change a few references, you can select the changes below</p>
+        </ng-template>
+        <ng-template #genericInstructions>
+            <p>Select the overlays to use for each action.</p>
+        </ng-template>
+    </ng-container>
     
     <div *ngFor="let use of data.actionUses; let i = index">
         <div *ngIf="showTriggerName(i)" style="margin-bottom: 8px;">
@@ -59,6 +76,6 @@
 <mat-dialog-actions>
     
     <button mat-button (click)="cancel()" class="t-confirm-no" color="warn">Cancel</button>
-    <button mat-button (click)="accept()" class="t-confirm-no">Accept</button>
+    <button mat-button (click)="accept()" [disabled]="isCombatGroupOverlayMissing()" class="t-confirm-no">Accept</button>
 
 </mat-dialog-actions>

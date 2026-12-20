@@ -290,6 +290,12 @@ let installedTriggerIds = [];
 /** @type {FctCombatGroup[]} */
 let combatGroups = [];
 
+/**
+ * The overlay ids of combat groups already reported as missing, so each is logged once.
+ * Cleared when groups or overlays change.
+ */
+const reportedMissingGroupOverlayIds = new Set();
+
 /** @type {Record<string, Record<string, number[]>>} */
 var combatGroupHits = {};
 /** @type {Record<string, Record<string, number>>} */
@@ -1687,6 +1693,7 @@ function Renderer( originX, originY, glowOnStart ) {
          */
         ( event, groups ) => {
             combatGroups = groups;
+            reportedMissingGroupOverlayIds.clear();
             combatGroups.forEach( group => {
                 group._combatTypesFlags = CombatTypes.getFlagsValue( group.combatTypes );
                 group._combatModifiersFlags = getCombatModifiersFlags( group.combatModifiers );
@@ -1833,6 +1840,7 @@ function Renderer( originX, originY, glowOnStart ) {
          * @param {string} overlayId The new overlay.
          */
         ( event, overlayId ) => {
+            reportedMissingGroupOverlayIds.clear();
             deleteOverlay( overlayId );
         } );
 
@@ -2548,7 +2556,8 @@ function initializeOverlay( overlay ) {
  * @param {string} overlayId The overlay id.
  */
 function deleteOverlay( overlayId ) {
-    overlayInstances[ overlayId ].dom.remove();
+    // The instance is missing when the overlay was never initialized or is deleted twice.
+    overlayInstances[ overlayId ]?.dom.remove();
     delete overlayInstances[ overlayId ];
 }
 
@@ -2956,6 +2965,36 @@ function groupIgnoresHit( characterId, renderGroup, hitAmount ) {
 
 
 /**
+ * Returns true when the overlay of the given combat group exists. A group whose overlay was
+ * deleted is reported once, not for every hit, because hits arrive many times a second.
+ *
+ * @returns {boolean} True when the group can show its hits.
+ *
+ * @param {FctCombatGroup} group The combat group to check.
+ */
+function isGroupOverlayAvailable( group ) {
+    if ( overlayInstances[ group.overlayId ] ) {
+        return true;
+    }
+
+    if ( !reportedMissingGroupOverlayIds.has( group.overlayId ) ) {
+        reportedMissingGroupOverlayIds.add( group.overlayId );
+        logError( { errorMessage: `[Error:Undefined:Overlay] (getRenderGroup) The overlay of combat group "${group.name}" does not exist.` }, 'fct', group.overlayId, undefined );
+    }
+
+    return false;
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Finds a matching render group for the given FCT model.
  * 
  * @returns {FctCombatGroup | undefined} Returns the render group, or undefined if no render group was found.
@@ -2971,6 +3010,11 @@ function getRenderGroup( model ) {
 
         if ( ( model.combatTypesFlags & group._combatTypesFlags ) === model.combatTypesFlags && !groupIgnoresHit( model.characterId, group, model.amount ) ) {
             // Found a group with matching combat flags.
+            if ( !isGroupOverlayAvailable( group ) ) {
+                // The group's overlay was deleted, so let another matching group take the hit.
+                continue;
+            }
+
             if ( ( model.combatModifiersFlags & group._combatModifiersFlags ) === model.combatModifiersFlags ) {
 
                 // If we're here, we're rendering this group.

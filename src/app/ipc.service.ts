@@ -1923,7 +1923,14 @@ export class IpcService {
     //     return obs;
     // }
 
-    public deleteOverlayWindow( overlayId: string ): Observable<boolean> {
+    /**
+     * Deletes an overlay.
+     *
+     * @param overlayId The id of the overlay to delete.
+     * @param replacementOverlayId The Floating Combat Text overlay that takes over the overlay's
+     *                             combat groups.
+     */
+    public deleteOverlayWindow( overlayId: string, replacementOverlayId?: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
             window.api.ipc.once( 'overlay:delete', ( e, deleted: boolean ) => {
@@ -1932,7 +1939,7 @@ export class IpcService {
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:delete', overlayId );
+            window.api.ipc.send( 'overlay:delete', { overlayId, replacementOverlayId } );
 
         } );
 
