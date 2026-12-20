@@ -3,9 +3,25 @@ const Peer = require( 'simple-peer' );
 const { NagService } = require( './nag-service' );
 const { LogRecord, PlayerEncounterStats } = require( '../data/models/combat-parser' );
 const { nagLog, nagException } = require( './nag-console' );
+const { parsePeerMessage, cleanPeerId } = require( './peer-data-validation' );
 
 const peerOfferIntervalMs = 6 * 1000;
 const p2pVersion = '0.1.2';
+
+/** Most peers one client connects to.  A raid is 72 players. */
+const maxPeerCount = 100;
+
+/** Shortest time between two "too many peers" warnings, so a full table does not flood the log. */
+const peerCapWarningIntervalMs = 60 * 1000;
+
+/** Shortest time between two "message dropped" log lines for one peer. */
+const dropLogIntervalMs = 60 * 1000;
+
+/** Most unread messages kept for one peer between two flushes. */
+const maxPendingMessagesPerPeer = 100;
+
+/** Most unread messages kept for all peers together between two flushes. */
+const maxPendingMessagesTotal = 500;
 
 /**
  * Sends the given message to the user's server log.
@@ -119,11 +135,27 @@ class LogSync {
     /** @type {Record<string, PeerDataPackageModel[]>} */
     #data = {};
 
+    /** @type {number} */
+    #pendingMessageCount = 0;
+
+    /** @type {boolean} */
+    #hasWarnedAboutFlood = false;
+
     /** @type  {Record<string, Peer.Instance>}} */
     #peers = {};
 
     /** @type  {Record<string, boolean>}} */
     #connectedPeers = {};
+
+    /** @type {number} */
+    #lastPeerCapWarningAt = 0;
+
+    /**
+     * When a drop was last logged for each peer and how many drops were held back since then.
+     *
+     * @type {Map<string, { loggedAt: number, suppressedCount: number }>}
+     */
+    #dropLogStates = new Map();
 
     /** @type {(peerId: string) => void} */
     #onPeerConnectedFn = () => { };
@@ -182,11 +214,20 @@ class LogSync {
     async interval() {
         let offers = await this.service.getMyOffers( this.chatRoomId, this.peerId );
 
+        if ( !Array.isArray( offers ) ) {
+            return;
+        }
+
         for ( let offer of offers ) {
+            // The id is used as a key and in URLs, so anything that is not a plain id is skipped.
+            if ( offer === null || typeof offer !== 'object' || cleanPeerId( offer.PeerId ) === undefined ) {
+                continue;
+            }
+
             if ( this.#peers[ offer.PeerId ] != undefined ) {
                 this.#peers[ offer.PeerId ].signal( offer.Offer );
             } else {
-                const peer = this.createPeer( offer.PeerId, offer.Offer, offer.OfferId );
+                this.createPeer( offer.PeerId, offer.Offer, offer.OfferId );
             }
         }
         
@@ -217,7 +258,13 @@ class LogSync {
 
         if ( this.#peers != undefined ) {
             for ( let peerId in this.#peers ) {
-                delete this.#peers[ peerId ];
+                const peer = this.#peers[ peerId ];
+                this.removePeer( peerId );
+
+                // Removed first, so the close event that follows is ignored.
+                if ( !peer.destroyed ) {
+                    peer.destroy();
+                }
             }
         }
 
@@ -225,36 +272,57 @@ class LogSync {
 
     async createChatRoom() {
         let data = await this.service.createChatRoom();
+
+        // Nothing is stored and no polling starts until the service's ids are known to be plain.
+        if ( cleanPeerId( data?.ChatRoomId ) === undefined || cleanPeerId( data?.PeerId ) === undefined ) {
+            return false;
+        }
+
         this.chatRoomId = data.ChatRoomId;
         this.peerId = data.PeerId;
 
         this.#intervalId = window.setInterval( async () => await this.interval(), peerOfferIntervalMs );
 
-        return data.ChatRoomId != undefined && data.PeerId != undefined && this.peerId != undefined && typeof this.peerId == 'string';
+        return true;
     }
 
     async joinChatRoom( chatRoomId ) {
         try {
 
+            // The chat room id comes from a chat line and goes into request URLs.
+            if ( cleanPeerId( chatRoomId ) === undefined ) {
+                serverLog( 'The chat room id is not valid.', 'red' );
+                return false;
+            }
+
             serverLog( `Joining chat room ${chatRoomId}` );
             this.peerId = await this.service.joinChatRoom( chatRoomId );
-    
+
+            if ( cleanPeerId( this.peerId ) === undefined ) {
+                this.peerId = undefined;
+                return false;
+            }
+
             serverLog( `Joined chat room ${chatRoomId} as ${this.peerId}` );
             let peerIds = await this.service.getChatRoomPeers( chatRoomId );
 
-            serverLog( `Found ${peerIds.length} peers in chat room ${chatRoomId}. ${JSON.stringify( peerIds )}` );
-            
+            if ( !Array.isArray( peerIds ) ) {
+                peerIds = [];
+            }
+
+            serverLog( `Found ${peerIds.length} peers in chat room ${chatRoomId}.` );
+
             this.chatRoomId = chatRoomId;
-    
+
             for ( let peerId of peerIds ) {
-                if ( peerId != this.peerId ) {
+                if ( cleanPeerId( peerId ) !== undefined && peerId !== this.peerId ) {
                     this.createPeer( peerId );
                 }
             }
-    
+
             this.#intervalId = window.setInterval( async () => await this.interval(), 1000 );
-    
-            return this.peerId != undefined && typeof this.peerId == 'string';
+
+            return true;
         } catch ( error ) {
             nagException( `(peer-to-peer.js) ${error}` );
             return false;
@@ -266,11 +334,55 @@ class LogSync {
     }
 
     addPeer( peerId, peer ) {
+        const replacedPeer = this.#peers[ peerId ];
+
+        // The connected flag is keyed by id, so it must not carry over to the new connection.
+        delete this.#connectedPeers[ peerId ];
         this.#peers[ peerId ] = peer;
+
+        if ( replacedPeer !== undefined && replacedPeer !== peer && !replacedPeer.destroyed ) {
+            replacedPeer.destroy();
+        }
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Forgets a peer and everything kept for it.
+     *
+     * @param {string} peerId The peer id.
+     */
     removePeer( peerId ) {
         delete this.#peers[ peerId ];
+        delete this.#connectedPeers[ peerId ];
+        this.#dropLogStates.delete( peerId );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells whether the connection to a peer is open.
+     *
+     * @returns {boolean} True when the peer is connected.
+     *
+     * @param {string} peerId The peer id.
+     */
+    isPeerConnected( peerId ) {
+        return this.#connectedPeers[ peerId ] === true && this.#peers[ peerId ] !== undefined && !this.#peers[ peerId ].destroyed;
     }
 
     /**
@@ -300,8 +412,140 @@ class LogSync {
     flushData() {
         let data = this.#data;
         this.#data = {};
+        this.#pendingMessageCount = 0;
+        this.#hasWarnedAboutFlood = false;
         return data;
     }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Keeps one clean message from a peer until the next flush.  When a peer or all peers together
+     * send more than the caps allow before the data is read, the new message is dropped.
+     *
+     * @param {string} peerId The peer id of the connection that sent the message.
+     * @param {object} message The clean message.
+     */
+    #storeMessage( peerId, message ) {
+        this.#data[ peerId ] = this.#data[ peerId ] ?? [];
+
+        if ( this.#data[ peerId ].length >= maxPendingMessagesPerPeer || this.#pendingMessageCount >= maxPendingMessagesTotal ) {
+            if ( !this.#hasWarnedAboutFlood ) {
+                this.#hasWarnedAboutFlood = true;
+                serverLog( 'Too many messages received from the peers, extra messages are dropped.', 'yellow' );
+            }
+            return;
+        }
+
+        this.#data[ peerId ].push( message );
+        this.#pendingMessageCount++;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Handles the end of a connection (closed or failed).  The code removes the peer, so a crashed
+     * or relogged player does not keep a slot.  The combat watcher gets the news in order with the
+     * peer's other messages.  A peer that already said goodbye was removed and told then.
+     *
+     * @param {string} peerId The peer id.
+     * @param {Peer.Instance} peer The connection that ended.
+     */
+    #handlePeerEnded( peerId, peer ) {
+        if ( this.#peers[ peerId ] !== peer ) {
+            return;
+        }
+
+        this.removePeer( peerId );
+
+        // Not stored through #storeMessage: its caps would drop this message with the peer gone.
+        this.#data[ peerId ] = this.#data[ peerId ] ?? [];
+        this.#data[ peerId ].push( { type: 'disconnect', payload: { peerId: peerId } } );
+        this.#pendingMessageCount++;
+        this.#onDataReceivedFn();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Frees one slot by removing the oldest peer that is not connected.  Connected peers are never
+     * removed, so a raid in progress is not hurt.
+     *
+     * @returns {boolean} True when a peer was removed.
+     */
+    #evictOldestUnconnectedPeer() {
+        for ( const peerId of Object.keys( this.#peers ) ) {
+            if ( !this.isPeerConnected( peerId ) ) {
+                const peer = this.#peers[ peerId ];
+                this.removePeer( peerId );
+                peer.destroy();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Writes one server log line for a message that was dropped or cut short, at most one per peer
+     * per minute.  Only the reason and sizes are logged, never message contents or names.
+     *
+     * @param {string} peerId The peer id of the connection that sent the message.
+     * @param {string} reason Fixed text saying why.
+     * @param {string} details Sizes involved.
+     */
+    #reportDroppedMessage( peerId, reason, details ) {
+        const now = Date.now();
+        const state = this.#dropLogStates.get( peerId );
+
+        if ( state !== undefined && now - state.loggedAt < dropLogIntervalMs ) {
+            state.suppressedCount++;
+            return;
+        }
+
+        const suppressedText = state !== undefined && state.suppressedCount > 0 ? ` (${state.suppressedCount} more since the last report)` : '';
+        serverLog( `Message from a peer was dropped: ${reason} (${details}).${suppressedText}`, 'yellow' );
+        this.#dropLogStates.set( peerId, { loggedAt: now, suppressedCount: 0 } );
+    }
+
+
+
+
+
+
+
+
+
 
     /**
      * Executes the given function on peer connected.
@@ -354,6 +598,21 @@ class LogSync {
      * @param {string|undefined} offerId The offer id.
      */
     createPeer( otherPeerId, offer, offerId ) {
+        if ( cleanPeerId( otherPeerId ) === undefined ) {
+            return undefined;
+        }
+
+        if ( Object.keys( this.#peers ).length >= maxPeerCount && !this.#evictOldestUnconnectedPeer() ) {
+            const now = Date.now();
+
+            if ( now - this.#lastPeerCapWarningAt >= peerCapWarningIntervalMs ) {
+                this.#lastPeerCapWarningAt = now;
+                serverLog( 'Too many peers, a new connection was refused.', 'yellow' );
+            }
+
+            return undefined;
+        }
+
         serverLog( `Creating peer to ${otherPeerId}` );
         const peer = new Peer( {
             initiator: offer == undefined,
@@ -408,22 +667,37 @@ class LogSync {
              * @param {string} data The data received.
              */
             ( data ) => {
-                serverLog( `Data received from ${otherPeerId}` );
-                let m = JSON.parse( data );
+                // The connection's own peer id is the only sender identity trusted from here on.
+                const m = parsePeerMessage( data, otherPeerId, ( reason, details ) => {
+                    this.#reportDroppedMessage( otherPeerId, reason, details );
+                } );
 
-                this.#data[ otherPeerId ] = this.#data[ otherPeerId ] ?? [];
-                this.#data[ otherPeerId ].push( m );
+                if ( m === undefined ) {
+                    return;
+                }
 
-                if ( m?.type == 'disconnect' ) {
+                this.#storeMessage( otherPeerId, m );
+
+                if ( m.type === 'disconnect' ) {
                     this.removePeer( otherPeerId );
+
+                    // Already removed above, so the close event that follows is ignored.
+                    if ( !peer.destroyed ) {
+                        peer.destroy();
+                    }
                 }
 
                 this.#onDataReceivedFn();
-                
+
             } );
 
         peer.on( 'error', error => {
             nagException( `(peer-to-peer.js) ${error}` );
+            this.#handlePeerEnded( otherPeerId, peer );
+        } );
+
+        peer.on( 'close', () => {
+            this.#handlePeerEnded( otherPeerId, peer );
         } );
 
         this.addPeer( otherPeerId, peer );
@@ -454,8 +728,10 @@ function createChatRoomLink( chatRoomId ) {
  * @param {string} link The chat room link.
  */
 function parseChatRoomLink( link ) {
-    let match = link.match( /{NAG:p2p\/(.*)}/ );
-    return match ? match[ 1 ] : undefined;
+    // Example: {NAG:p2p/abcd1234} gives abcd1234.  The id goes into request URLs, so only plain
+    // ids pass.
+    const match = typeof link === 'string' ? link.match( /{NAG:p2p\/(.*)}/ ) : null;
+    return match ? cleanPeerId( match[ 1 ] ) : undefined;
 }
 
 module.exports = {
