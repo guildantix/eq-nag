@@ -23,7 +23,7 @@
             (keydown)="onKeyDown( $event, box )">
             <span class="box-label" [style.font-size.px]="labelFontSize">{{resizeReadout( box ) || box.overlay.name}}</span>
             <ng-container *ngFor="let handle of resizeHandles">
-                <span class="resize-handle" *ngIf="hasResizeHandle( box, handle )" [ngClass]="'handle-' + handle" [attr.data-handle]="handle" aria-hidden="true"></span>
+                <span class="map-resize-handle" *ngIf="hasResizeHandle( box, handle )" [ngClass]="'handle-' + handle" [attr.data-handle]="handle" aria-hidden="true"></span>
             </ng-container>
         </div>
         <div class="snap-guide vertical" *ngIf="verticalGuide !== null" aria-hidden="true"
