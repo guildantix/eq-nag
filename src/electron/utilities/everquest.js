@@ -66,6 +66,15 @@ const getEverQuestClassAbbreviation = ( value ) => {
     }
 }
 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
 /**
  * Returns the full class name for the given class abbreviation.
  * 
@@ -118,9 +127,37 @@ const getEverQuestClassName = ( classAbbreviation ) => {
 
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * Returns the icon filename for a class name or abbreviation.
+ *
+ * @param {string} value The class name or abbreviation.
+ * @returns {string} The class icon filename.
+ */
 const getEverQuestClassIcon = ( value ) => {
-    return `${getEverQuestClassAbbreviation(value)}-icon.png`;
+    return `${getEverQuestClassAbbreviation( value )}-icon.webp`;
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 const getEverQuestClassColor = ( value ) => {
     if ( !value ) {

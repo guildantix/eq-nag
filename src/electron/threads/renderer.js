@@ -1182,7 +1182,7 @@ function renderDpsItems( characterName ) {
 
         // Create a new DPS item dom.
         let model = {
-            iconImage: `${imagesPath}/${getEverQuestClassIcon( classAbbr )}`,
+            iconImage: `${imagesPath}/eq-class-icons/${getEverQuestClassIcon( classAbbr )}`,
             label: dpsItem.hasPets ? `${dpsItem.name} + pet(s)` : `${dpsItem.name}`,
             value: `${NumberUtilities.toShorthandString( damageDone )} (${NumberUtilities.toShorthandString( dpsDone )}, ${pctDone}%)`,
             damage: NumberUtilities.toShorthandString( damageDone ),
@@ -1209,25 +1209,13 @@ function renderDpsItems( characterName ) {
         topBorder.style.background = `linear-gradient(to right, transparent, ${borderColor})`;
         bottomBorder.style.background = `linear-gradient(to right, transparent, ${borderColor})`;
         
-        if ( dpsItem.classIsDefined ) {
-            
-            /** @type {HTMLSpanElement} */
-            let placeholderSpan = dpsItem.dom.querySelector( '.dps-item-icon-placeholder' );
-            placeholderSpan != null && ( placeholderSpan.style.display = 'none' );
-
+        if ( !dpsItem.classIsDefined ) {
             /** @type {HTMLImageElement} */
             let iconImg = dpsItem.dom.querySelector( '.dps-item-icon' );
-            iconImg != null && ( iconImg.style.display = 'inline' );
-
-        } else {
-
-            /** @type {HTMLSpanElement} */
-            let placeholderSpan = dpsItem.dom.querySelector( '.dps-item-icon-placeholder' );
-            placeholderSpan != null && ( placeholderSpan.style.display = 'inline' );
-
-            /** @type {HTMLImageElement} */
-            let iconImg = dpsItem.dom.querySelector( '.dps-item-icon' );
-            iconImg != null && ( iconImg.style.display = 'none' );
+            if ( iconImg !== null ) {
+                iconImg.src = `${imagesPath}/eq-class-icons/UNK-icon.webp`;
+                iconImg.style.display = 'inline';
+            }
         }
 
         if ( ( damageDone ) > 0 ) {
