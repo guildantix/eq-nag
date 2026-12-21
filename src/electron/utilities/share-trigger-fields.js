@@ -64,10 +64,15 @@ const emptyCapturePhraseCode = 'emptyCapturePhrase';
  *
  * @typedef {object} RepairTally
  * @property {number} repairCount How many changes were made, reported or not.
- * @property {{ field: string, reason: string, code?: string }[]} [reports] The changes worth
- * reporting. Leave it out where nothing is reported, such as overlays.
- * @property {string} [currentField] The name of the field being cleaned, set by cleanKnownFields.
- * @property {string[]} [scope] The kinds of entry the cleaning is inside, such as 'Action'.
+ * @property {{ field: string, reason: string, code?: string, shape: string,
+ * repeatCount: number }[]} [reports] The changes worth reporting. Leave it out where nothing is
+ * reported, such as overlays. field is the path of the first value, such as 'actions[3].flash'.
+ * shape is the same path with the list positions left out. repeatCount counts the same flaw in
+ * other entries.
+ * @property {string} [currentField] The key of the field being cleaned, set by cleanKnownFields.
+ * @property {string} [parentPath] The path of the object that holds the field, such as
+ * 'actions[3]'.
+ * @property {number} [currentIndex] The position of the entry being cleaned in a list of text.
  * @property {string} [skipReason] Why the trigger was skipped, set by cleanTrigger.
  */
 /**
@@ -538,70 +543,16 @@ const shareFieldAllowlists = {
 
 
 /**
- * The words shown for a field in the report when the plain spelling of its name would read badly.
- * Any other field is shown by its name split into words (displayText becomes 'Display text').
- */
-const reportFieldLabels = {
-    duration: 'Timer duration',
-    timerIcon: 'Timer icon',
-    timerIconDef: 'Timer icon',
-    phrase: 'Capture phrase',
-    useRegEx: 'Use regular expression',
-    allakhazamUrl: 'Allakhazam URL',
-    onlyUseAaBeneficialFocus: 'Only use AA beneficial focus',
-    skipBenCastingTimeFocus: 'Skip beneficial casting time focus',
-};
-
-
-
-
-
-
-
-
-
-
-/** What each list of objects holds, shown in front of the field of an entry ('Action: Name'). */
-const reportEntryLabels = {
-    capturePhrases: 'Capture phrase',
-    actions: 'Action',
-    conditions: 'Condition',
-    classLevels: 'Class level',
-    hotkeys: 'Hotkey',
-    hideConditions: 'Hide condition',
-    endingSoonSubActions: 'Ending soon sub-action',
-    endedSubActions: 'Ended sub-action',
-    excludeTargets: 'Exclude target',
-    endEarlyPhrases: 'End early phrase',
-    resetCounterPhrases: 'Counter reset phrase',
-    variableValues: 'Variable value',
-};
-
-
-
-
-
-
-
-
-
-
-/**
- * Returns a field name as words for the report: 'endingSoonText' becomes 'Ending soon text'.
+ * Returns the path of a key inside its parent path: 'actions[3]' and 'flash' give
+ * 'actions[3].flash'. A key at the top has no parent, so it stays as it is.
  *
- * @returns {string} The words.
+ * @returns {string} The path.
  *
- * @param {string} fieldName The field name in camel case.
+ * @param {string | undefined} parentPath The path of the object that holds the key.
+ * @param {string} key The key of the field.
  */
-function describeFieldName( fieldName ) {
-    if ( hasOwnKey( reportFieldLabels, fieldName ) ) {
-        return reportFieldLabels[ fieldName ];
-    }
-
-    // Many fields name a variable with 'VarName', which reads better in full.
-    const words = fieldName.replace( /([a-z0-9])([A-Z])/g, '$1 $2' ).toLowerCase().replace( /\bvar name$/, 'variable name' );
-
-    return words.charAt( 0 ).toUpperCase() + words.slice( 1 );
+function joinPath( parentPath, key ) {
+    return parentPath ? `${parentPath}.${key}` : key;
 }
 
 
@@ -614,24 +565,73 @@ function describeFieldName( fieldName ) {
 
 
 /**
- * Returns the label the report shows for the field that is being cleaned. When the field is
- * inside a list, the label starts with the kind of entry ('Action: Timer duration').
+ * Returns a short phrase for what a value is, to say in a report what an author wrote where
+ * another kind of value belongs.
  *
- * @returns {string} The label.
+ * @returns {string} The phrase, such as 'null', 'a list' or 'text'.
  *
- * @param {{ currentField?: string, scope?: string[] }} tally The tally of the trigger being
- * cleaned.
+ * @param {any} value The value to describe.
  */
-function describeCurrentField( tally ) {
-    const scope = tally.scope ?? [];
-    const fieldName = tally.currentField ?? '';
-
-    // The text of a capture phrase is the capture phrase itself, so the label is not doubled.
-    if ( scope.length > 0 && fieldName === 'phrase' ) {
-        return scope.join( ': ' );
+function describeValueKind( value ) {
+    if ( value === null ) {
+        return 'null';
     }
 
-    return scope.concat( [ describeFieldName( fieldName ) ] ).join( ': ' );
+    if ( value === undefined ) {
+        return 'missing';
+    }
+
+    if ( Array.isArray( value ) ) {
+        return 'a list';
+    }
+
+    if ( typeof value === 'object' ) {
+        return 'an object';
+    }
+
+    if ( typeof value === 'string' ) {
+        return 'text';
+    }
+
+    if ( typeof value === 'number' ) {
+        return Number.isFinite( value ) ? 'a number' : 'a number that is not finite';
+    }
+
+    if ( typeof value === 'boolean' ) {
+        return 'true or false';
+    }
+
+    return 'a value of an unknown kind';
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns the path of the value that is being cleaned, in the form of the JSON the author wrote:
+ * 'actions[0].phrases[1]'. The report shows it, so the author can go straight to the value.
+ * Nag builds the path here, and not for every field, because only a reported change needs it.
+ *
+ * @returns {string} The path.
+ *
+ * @param {{ currentField?: string, parentPath?: string, currentIndex?: number }} tally The tally
+ * of the trigger being cleaned.
+ */
+function describeCurrentPath( tally ) {
+    const fieldName = tally.currentField ?? '';
+    let path = fieldName === '' ? ( tally.parentPath ?? '' ) : joinPath( tally.parentPath, fieldName );
+
+    if ( tally.currentIndex !== undefined ) {
+        path = `${path}[${tally.currentIndex}]`;
+    }
+
+    return path;
 }
 
 
@@ -645,26 +645,170 @@ function describeCurrentField( tally ) {
 
 /**
  * Counts a change that was made to the data. A change that matters to the user is also kept, with
- * the field it was made to and why, so the install can report it.
+ * the path of the value and why, so the install can report it.
  *
  * @param {RepairTally} tally Counts each change made, and keeps the ones to report.
  * @param {string} reason Why the change was made, as a short sentence. Leave it out for a change
  * that keeps the meaning of the data, which is not reported.
  * @param {string} [code] A name for the kind of change, for the places that need to find it again.
+ * @param {string} [childKey] A key inside the current value, such as 'x' in a position.
  */
-function recordRepair( tally, reason, code ) {
+function recordRepair( tally, reason, code, childKey ) {
     tally.repairCount++;
 
     if ( reason === undefined || !Array.isArray( tally.reports ) ) {
         return;
     }
 
-    const field = describeCurrentField( tally );
+    const path = childKey === undefined ? describeCurrentPath( tally ) : joinPath( describeCurrentPath( tally ), childKey );
 
-    // A list of fifty actions with the same flaw is one finding, not fifty.
-    if ( !tally.reports.some( report => report.field === field && report.reason === reason ) ) {
-        tally.reports.push( { field: field, reason: reason, code: code } );
+    // A list of fifty actions with the same flaw is one finding, not fifty. The comparison ignores
+    // the list positions. The report shows the first path.
+    const shape = path.replace( /\[\d+\]/g, '[]' );
+    const sameFlaw = tally.reports.find( report => report.shape === shape && report.reason === reason );
+
+    if ( sameFlaw !== undefined ) {
+        sameFlaw.repeatCount++;
+        return;
     }
+
+    tally.reports.push( { field: path, reason: reason, code: code, shape: shape, repeatCount: 0 } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns the reason of a report, with the number of other entries that have the same flaw.
+ *
+ * @returns {string} The reason, such as 'The value was text, not true or false. Nag removed it.
+ * Also in 2 other entries.'
+ *
+ * @param {{ reason: string, repeatCount: number }} report The report of one flaw.
+ */
+function describeReportReason( report ) {
+    if ( report.repeatCount === 0 ) {
+        return report.reason;
+    }
+
+    return `${report.reason} Also in ${report.repeatCount} other ${report.repeatCount === 1 ? 'entry' : 'entries'}.`;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * What each list of objects holds, to name an entry in the reason it was removed. A list that is
+ * not here has its entries called 'entry'.
+ */
+const removedEntryNames = {
+    conditions: 'condition',
+    hideConditions: 'condition',
+    classLevels: 'class level',
+    hotkeys: 'hotkey',
+    endingSoonSubActions: 'sub-action',
+    endedSubActions: 'sub-action',
+    variableValues: 'variable value',
+};
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns why an entry of a list was removed when it was not an object, or was not valid.
+ *
+ * @returns {string} The reason, as a short sentence.
+ *
+ * @param {any} entry The entry as the author wrote it.
+ * @param {string} entryName What the entry is, such as 'action'.
+ */
+function describeRemovedEntry( entry, entryName ) {
+    if ( !isPlainObject( entry ) ) {
+        return `The ${entryName} was ${describeValueKind( entry )}, not an object. Nag removed it.`;
+    }
+
+    return `The ${entryName} was not valid. Nag removed it.`;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns why a phrase was removed.
+ *
+ * @returns {string} The reason, as a short sentence.
+ *
+ * @param {any} entry The phrase as the author wrote it.
+ */
+function describeRemovedPhrase( entry ) {
+    return isPlainObject( entry ) ? 'The phrase had no text. Nag removed it.' : describeRemovedEntry( entry, 'phrase' );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns why an action was removed. A reader of the report needs to know what the action type
+ * was, because that is what the author has to fix.
+ *
+ * @returns {string} The reason, as a short sentence.
+ *
+ * @param {any} entry The action as the author wrote it.
+ */
+function describeRemovedAction( entry ) {
+    if ( !isPlainObject( entry ) ) {
+        return describeRemovedEntry( entry, 'action' );
+    }
+
+    const actionType = entry.actionType;
+
+    if ( actionType === undefined ) {
+        return 'The action has no actionType (it is missing). Nag removed it.';
+    }
+
+    if ( actionType === null ) {
+        return 'The action has no actionType (it is null). Nag removed it.';
+    }
+
+    // Nag reads a number written as text as a number. The reason leaves the number out, so actions
+    // with different wrong numbers join into one line. The author sees the number at the path.
+    const isNumberText = typeof actionType === 'string' && actionType.trim() !== '' && Number.isFinite( Number( actionType ) );
+
+    if ( isNumberText || ( typeof actionType === 'number' && Number.isFinite( actionType ) ) ) {
+        return 'The actionType is not a known number. Nag removed the action.';
+    }
+
+    return `The actionType was ${describeValueKind( actionType )}, not a number. Nag removed the action.`;
 }
 
 
@@ -765,7 +909,7 @@ function cleanText( value, tally, limits ) {
     }
 
     if ( typeof value === 'string' ) {
-        recordRepair( tally, `The text was longer than ${formatLimit( limits.maxTextLength )} characters and was cut.` );
+        recordRepair( tally, `The text was longer than ${formatLimit( limits.maxTextLength )} characters. Nag cut it.` );
         return value.slice( 0, limits.maxTextLength );
     }
 
@@ -775,7 +919,7 @@ function cleanText( value, tally, limits ) {
         return String( value );
     }
 
-    recordRepair( tally, 'The value was not text and was removed.' );
+    recordRepair( tally, `The value was ${describeValueKind( value )}, not text. Nag removed it.` );
 
     return dropField;
 }
@@ -802,7 +946,9 @@ function cleanIcon( value, tally, limits ) {
         return value;
     }
 
-    recordRepair( tally, typeof value === 'string' ? 'The icon was too large to share and was removed.' : 'The icon was not valid and was removed.' );
+    recordRepair( tally, typeof value === 'string'
+        ? 'The icon was too large to share. Nag removed it.'
+        : `The icon was ${describeValueKind( value )}, not text. Nag removed it.` );
 
     return dropField;
 }
@@ -854,7 +1000,7 @@ function cleanNumber( value, tally ) {
         return Number( value );
     }
 
-    recordRepair( tally, 'The value was not a number and was removed.' );
+    recordRepair( tally, `The value was ${describeValueKind( value )}, not a number. Nag removed it.` );
 
     return dropField;
 }
@@ -888,7 +1034,7 @@ function cleanBoolean( value, tally ) {
         return writtenValue === 'true' || writtenValue === '1';
     }
 
-    recordRepair( tally, 'The value was not true or false and was removed.' );
+    recordRepair( tally, `The value was ${describeValueKind( value )}, not true or false. Nag removed it.` );
 
     return dropField;
 }
@@ -912,7 +1058,7 @@ function cleanRectangle( value, tally ) {
     const rectangleKeys = [ 'x', 'y', 'width', 'height' ];
 
     if ( !isPlainObject( value ) ) {
-        recordRepair( tally, 'The position was not valid and was removed.' );
+        recordRepair( tally, `The position was ${describeValueKind( value )}, not an object. Nag removed it.` );
         return dropField;
     }
 
@@ -922,7 +1068,7 @@ function cleanRectangle( value, tally ) {
         if ( rectangleKeys.includes( key ) && typeof value[ key ] === 'number' && Number.isFinite( value[ key ] ) ) {
             rectangle[ key ] = value[ key ];
         } else if ( rectangleKeys.includes( key ) ) {
-            recordRepair( tally, `The position value "${key}" was not a number and was removed.` );
+            recordRepair( tally, `The value was ${describeValueKind( value[ key ] )}, not a number. Nag removed it.`, undefined, key );
         } else {
             recordRepair( tally );
         }
@@ -949,22 +1095,28 @@ function cleanRectangle( value, tally ) {
  */
 function cleanTextList( value, tally, limits ) {
     if ( !Array.isArray( value ) ) {
-        recordRepair( tally, 'The list was not valid and was cleared.' );
+        recordRepair( tally, `The value was ${describeValueKind( value )}, not a list. Nag cleared it.` );
         return [];
     }
 
     const cleanedList = [];
 
     if ( value.length > maxListEntries ) {
-        recordRepair( tally, `The list had more than ${formatLimit( maxListEntries )} entries, so the rest were removed.` );
+        recordRepair( tally, `The list had more than ${formatLimit( maxListEntries )} entries. Nag removed the rest.` );
     }
 
-    value.slice( 0, maxListEntries ).forEach( entry => {
+    // The position is the one in the list the author wrote, so it still matches after Nag removes
+    // an entry.
+    value.slice( 0, maxListEntries ).forEach( ( entry, entryIndex ) => {
+        tally.currentIndex = entryIndex;
+
         const cleanedEntry = cleanText( entry, tally, limits );
         if ( cleanedEntry !== dropField ) {
             cleanedList.push( cleanedEntry );
         }
     } );
+
+    tally.currentIndex = undefined;
 
     return cleanedList;
 }
@@ -987,27 +1139,32 @@ function cleanTextList( value, tally, limits ) {
  * @param {RepairTally} tally Counts each change made.
  * @param {{ maxTextLength: number, maxIconLength: number }} limits The size caps to apply.
  * @param {number} [maxEntries] The most entries that are kept.
- * @param {string} [removedEntryReason] Why an entry the cleaner drops is reported as removed.
+ * @param {( entry: any ) => string} [describeRemovedReason] Returns why an entry the cleaner drops
+ * is reported as removed. Left out, the reason names the entry after the list it is in.
  */
-function cleanObjectList( value, cleanEntry, tally, limits, maxEntries = maxListEntries, removedEntryReason = 'An entry was not valid and was removed.' ) {
+function cleanObjectList( value, cleanEntry, tally, limits, maxEntries = maxListEntries, describeRemovedReason = undefined ) {
     if ( !Array.isArray( value ) ) {
-        recordRepair( tally, 'The list was not valid and was cleared.' );
+        recordRepair( tally, `The value was ${describeValueKind( value )}, not a list. Nag cleared it.` );
         return [];
     }
 
     const cleanedList = [];
     const listField = tally.currentField;
+    const entryName = hasOwnKey( removedEntryNames, listField ) ? removedEntryNames[ listField ] : 'entry';
+    const outerParentPath = tally.parentPath;
+    const isReporting = Array.isArray( tally.reports );
+    const listPath = isReporting ? joinPath( outerParentPath, listField ) : '';
 
     if ( value.length > maxEntries ) {
-        recordRepair( tally, `The list had more than ${formatLimit( maxEntries )} entries, so the rest were removed.` );
+        recordRepair( tally, `The list had more than ${formatLimit( maxEntries )} entries. Nag removed the rest.` );
     }
 
-    value.slice( 0, maxEntries ).forEach( entry => {
-        // The fields of an entry are named after the kind of entry they are in, such as 'Action'.
-        const hasEntryLabel = Array.isArray( tally.scope ) && hasOwnKey( reportEntryLabels, listField );
-
-        if ( hasEntryLabel ) {
-            tally.scope.push( reportEntryLabels[ listField ] );
+    value.slice( 0, maxEntries ).forEach( ( entry, entryIndex ) => {
+        // The report shows the fields of an entry under the entry, such as 'actions[3]'. The
+        // position is the one in the list the author wrote, so it still matches after Nag removes
+        // an entry.
+        if ( isReporting ) {
+            tally.parentPath = `${listPath}[${entryIndex}]`;
         }
 
         let cleanedEntry = null;
@@ -1015,16 +1172,21 @@ function cleanObjectList( value, cleanEntry, tally, limits, maxEntries = maxList
         try {
             cleanedEntry = cleanEntry( entry, tally, limits );
         } finally {
-            if ( hasEntryLabel ) {
-                tally.scope.pop();
-            }
+            tally.parentPath = outerParentPath;
             tally.currentField = listField;
         }
 
         if ( cleanedEntry === null ) {
-            // A trigger left with no capture phrase at all is not reported for it. The code on this
-            // report lets Nag find it later and remove it again.
-            recordRepair( tally, removedEntryReason, listField === 'capturePhrases' ? emptyCapturePhraseCode : undefined );
+            // Nag does not report a trigger left with no capture phrase at all. The code on this
+            // report lets Nag find the report later and remove it again.
+            const removedReason = describeRemovedReason === undefined
+                ? describeRemovedEntry( entry, entryName )
+                : describeRemovedReason( entry );
+            const removedCode = listField === 'capturePhrases' ? emptyCapturePhraseCode : undefined;
+
+            tally.currentIndex = entryIndex;
+            recordRepair( tally, removedReason, removedCode );
+            tally.currentIndex = undefined;
         } else {
             cleanedList.push( cleanedEntry );
         }
@@ -1073,10 +1235,13 @@ function cleanFieldValue( fieldType, value, tally, limits ) {
         return cleanTextList( value, tally, limits );
     }
     if ( fieldType === 'phraseList' ) {
-        return cleanObjectList( value, cleanPhrase, tally, limits, maxListEntries, 'The phrase had no text and was removed.' );
+        // A capture phrase with no text would match every log line, so Nag checks only these.
+        const cleanPhraseEntry = tally.currentField === 'capturePhrases' ? cleanCapturePhrase : cleanPhrase;
+
+        return cleanObjectList( value, cleanPhraseEntry, tally, limits, maxListEntries, describeRemovedPhrase );
     }
     if ( fieldType === 'actionList' ) {
-        return cleanObjectList( value, cleanAction, tally, limits, maxActionsPerTrigger, 'The action had an unknown type and was removed.' );
+        return cleanObjectList( value, cleanAction, tally, limits, maxActionsPerTrigger, describeRemovedAction );
     }
     if ( fieldType === 'conditionList' ) {
         return cleanObjectList( value, cleanCondition, tally, limits );
@@ -1116,8 +1281,10 @@ function cleanFieldValue( fieldType, value, tally, limits ) {
  * @param {Record<string, string>} fieldTypes The known fields and their type names.
  * @param {RepairTally} tally Counts each change made.
  * @param {{ maxTextLength: number, maxIconLength: number }} limits The size caps to apply.
+ * @param {string} [unreportedKey] A key whose problems are not reported, because the caller
+ * reports what happens to the whole object instead.
  */
-function cleanKnownFields( source, fieldTypes, tally, limits ) {
+function cleanKnownFields( source, fieldTypes, tally, limits, unreportedKey = undefined ) {
     if ( !isPlainObject( source ) ) {
         return null;
     }
@@ -1145,11 +1312,26 @@ function cleanKnownFields( source, fieldTypes, tally, limits ) {
 
         tally.currentField = key;
 
-        const cleanedValue = cleanFieldValue( fieldTypes[ key ], value, tally, limits );
+        const reports = tally.reports;
+        let cleanedValue = dropField;
+
+        try {
+            if ( key === unreportedKey ) {
+                tally.reports = undefined;
+            }
+
+            cleanedValue = cleanFieldValue( fieldTypes[ key ], value, tally, limits );
+        } finally {
+            tally.reports = reports;
+        }
+
+        // A nested object changes the current field. Nag sets it back, so a later report names
+        // this field again.
+        tally.currentField = key;
 
         // Ids are used as keys of plain objects, so a name like __proto__ is never an id.
         if ( key.endsWith( 'Id' ) && isForbiddenId( cleanedValue ) ) {
-            recordRepair( tally, 'The id was not valid and was removed.' );
+            recordRepair( tally, 'The id was not valid. Nag removed it.' );
             return;
         }
 
@@ -1189,6 +1371,33 @@ function cleanPhrase( phrase, tally, limits ) {
     if ( typeof cleaned.phraseId !== 'string' || cleaned.phraseId === '' ) {
         cleaned.phraseId = nagId();
         recordRepair( tally );
+    }
+
+    return cleaned;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Cleans one capture phrase. Nag drops a phrase that is only blank, because it would match every
+ * log line. Nag drops it here, and not later, to keep its position in the list the author wrote.
+ *
+ * @param {any} phrase The capture phrase to clean.
+ * @param {RepairTally} tally Counts each change made.
+ * @param {{ maxTextLength: number, maxIconLength: number }} limits The size caps to apply.
+ */
+function cleanCapturePhrase( phrase, tally, limits ) {
+    const cleaned = cleanPhrase( phrase, tally, limits );
+
+    if ( cleaned === null || cleaned.phrase.trim() === '' ) {
+        return null;
     }
 
     return cleaned;
@@ -1313,7 +1522,8 @@ function cleanVariableAssignment( assignment, tally, limits ) {
  * @param {{ maxTextLength: number, maxIconLength: number }} limits The size caps to apply.
  */
 function cleanAction( action, tally, limits ) {
-    const cleaned = cleanKnownFields( action, actionFieldTypes, tally, limits );
+    // Nag removes an action with an action type that is not a number. The report names the action.
+    const cleaned = cleanKnownFields( action, actionFieldTypes, tally, limits, 'actionType' );
 
     if ( cleaned !== null && cleaned.actionType === legacyPushRecapActionType ) {
         cleaned.actionType = ActionTypes.Features;
@@ -1389,19 +1599,9 @@ function cleanTrigger( trigger, tally, limits ) {
     cleaned.capturePhrases = cleaned.capturePhrases ?? [];
     cleaned.actions = cleaned.actions ?? [];
 
-    // An empty phrase would match every log line.
-    const usablePhrases = cleaned.capturePhrases.filter( capturePhrase => capturePhrase.phrase.trim() !== '' );
-
-    if ( usablePhrases.length < cleaned.capturePhrases.length ) {
-        tally.currentField = 'capturePhrases';
-        recordRepair( tally, 'The phrase had no text and was removed.', emptyCapturePhraseCode );
-    }
-
-    cleaned.capturePhrases = usablePhrases;
-
     // A trigger whose phrases were all empty is the same as a divider with none. The author lost
     // nothing, so the trigger is not reported.
-    if ( usablePhrases.length === 0 ) {
+    if ( cleaned.capturePhrases.length === 0 ) {
         tally.reports = tally.reports.filter( report => report.code !== emptyCapturePhraseCode );
     }
 
@@ -1564,7 +1764,7 @@ function normalizeSharedTriggers( triggers, limits = serverShareLimits, folderPa
         }
 
         triggers.slice( 0, maxSharedTriggers ).forEach( trigger => {
-            const tally = { repairCount: 0, reports: [], scope: [], currentField: '', skipReason: '' };
+            const tally = { repairCount: 0, reports: [], parentPath: '', currentField: '', currentIndex: undefined, skipReason: '' };
             let cleaned = null;
 
             try {
@@ -1604,7 +1804,7 @@ function normalizeSharedTriggers( triggers, limits = serverShareLimits, folderPa
                     triggerName: limitReportText( cleaned.name.trim(), maxReportedNameLength ),
                     folderPath: describeFolderPath( cleaned.folderId, folderPathById ),
                     field: report.field,
-                    reason: report.reason,
+                    reason: describeReportReason( report ),
                 } ) );
             }
         } );

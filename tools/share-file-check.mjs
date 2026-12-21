@@ -247,6 +247,34 @@ try {
 
     expectThat( readBuffer( Buffer.alloc( 0 ), 'empty.nag' ).code === 'damaged', 'an empty file is damaged' );
 
+    // A file from a newer version warns only about keys and action types this version lacks. Keys
+    // that the import allowlist keeps must not be listed, because they work.
+    const buildNewerPayload = actions => ( {
+        quickShares: [ {
+            model: {
+                triggers: [ { triggerId: 'trig-new', name: 'Soandso newer check', folderId: 'fold-1', actions: actions, capturePhrases: [] } ],
+                folders: [ { folderId: 'fold-1', name: 'Soandso folder', children: [] } ],
+            },
+        } ],
+        files: [],
+    } );
+    const knownNewerResult = readBuffer(
+        shareFile.buildShareBuffer( buildNewerPayload( [ { actionId: 'act-known', actionType: 0, useCustomColor: true, restartOnDuplicate: true, phraseId: 'phrase-1' } ] ), '9.0.0' ),
+        'newer-known.nag'
+    );
+    const knownNewerWarning = knownNewerResult.ok ? knownNewerResult.warnings.find( warning => warning.code === 'newerVersion' ) : undefined;
+    expectThat( knownNewerResult.ok === true && knownNewerWarning !== undefined, 'a newer file still gives the newer version warning' );
+    expectThat( knownNewerWarning?.unknownCount === 0 && knownNewerWarning?.unknownKeys?.length === 0, `useCustomColor, restartOnDuplicate and phraseId are not unknown (${knownNewerWarning?.unknownKeys})` );
+
+    const unknownNewerResult = readBuffer(
+        shareFile.buildShareBuffer( buildNewerPayload( [ { actionId: 'act-future', actionType: 0, useCustomColor: true, futureSetting: 1 }, { actionId: 'act-future-type', actionType: 99 } ] ), '9.0.0' ),
+        'newer-unknown.nag'
+    );
+    const unknownNewerWarning = unknownNewerResult.ok ? unknownNewerResult.warnings.find( warning => warning.code === 'newerVersion' ) : undefined;
+    expectThat( unknownNewerWarning?.unknownKeys?.includes( 'futureSetting' ) === true, 'a made-up action key is still reported' );
+    expectThat( unknownNewerWarning?.unknownKeys?.includes( 'actionType 99' ) === true, 'an unknown action type is still reported' );
+    expectThat( unknownNewerWarning?.unknownCount === 2, `only the two unknown entries are counted (${unknownNewerWarning?.unknownCount})` );
+
     // An old zip library: load a second copy of the reader with a stubbed adm-zip version.
     const zipLibraryPackagePath = require.resolve( 'adm-zip/package.json' );
     const shareFilePath = require.resolve( path.join( repositoryRoot, 'src/electron/utilities/share-file.js' ) );

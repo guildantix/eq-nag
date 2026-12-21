@@ -424,7 +424,14 @@ function findUnknownActionKeys( payload ) {
                 ...Object.values( ActionTypes ).filter( value => typeof value === 'number' ),
                 legacyPushRecapActionType,
             ] );
-            knownActionModel = { keys: new Set( Object.keys( new TriggerAction() ) ), types: knownTypes };
+            // The model lacks some fields that import keeps (such as useCustomColor). Counting
+            // them as unknown would show a false warning, so the import allowlist adds them.
+            const { shareFieldAllowlists } = require( './share-trigger-fields' );
+            const knownKeys = new Set( [
+                ...Object.keys( new TriggerAction() ),
+                ...Object.keys( shareFieldAllowlists.action ),
+            ] );
+            knownActionModel = { keys: knownKeys, types: knownTypes };
         } catch ( error ) {
             knownActionModel = null;
         }

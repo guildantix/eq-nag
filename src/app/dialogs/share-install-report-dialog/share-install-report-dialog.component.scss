@@ -70,9 +70,17 @@ mat-dialog-actions {
         color: #f06969;
     }
 
+    // The tag holds a JSON path, so its letters keep their case and it breaks at any place.
     &.tag-corrected {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 60%;
         background: rgba(255, 205, 80, .15);
         color: #ffcd50;
+        font-family: Consolas, monospace;
+        text-transform: none;
+        letter-spacing: 0;
+        overflow-wrap: anywhere;
     }
 }
 

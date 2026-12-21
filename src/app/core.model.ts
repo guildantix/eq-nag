@@ -1596,7 +1596,7 @@ export class ShareReportItem {
     public triggerName: string = '';
     /** The folders the trigger is in, such as 'Raid / Stage 2'. */
     public folderPath: string = '';
-    /** The field that was corrected, in words the user knows. */
+    /** The JSON path of the value that Nag corrected, such as 'actions[0].flash'. */
     public field?: string;
     /** Why the trigger or sound was skipped, or what was wrong with the field. */
     public reason: string = '';
