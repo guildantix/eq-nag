@@ -12,6 +12,7 @@ const path = require( "path" );
 const ElectronUtilities = require( "./utilities/electron" );
 const CharacterDatabaseStore = require( "./data/character-database" );
 const { RenderTokenModel } = require( "./data/models/renderer" );
+const { parseKeepVisibleProgramNames, isProgramKeptVisible, decideOverlayVisibility, overlayHideDelayMs } = require( './utilities/overlay-visibility' );
 
 /** 
  * We will occassionally need to disable the 'force on top' of the renderer, so 
@@ -73,6 +74,21 @@ class WindowManager {
 
     /** @type {BrowserWindow[]} */
     #openOverlayEditors = [];
+
+    /** True while the overlay window is hidden because EverQuest is not in front. */
+    #areOverlaysHiddenByFocus = false;
+
+    /** @type {number | null} When the program in front stopped keeping the overlays on screen. */
+    #notInFrontSinceMs = null;
+
+    /** True while the Arrange Overlays dialog is open, so the overlays stay on screen. */
+    #isArrangingOverlays = false;
+
+    /** The list text last turned into matchers, so the list is parsed only when it changes. */
+    #parsedProgramNames = null;
+
+    /** @type {string[]} */
+    #programMatchers = [];
 
     #dirname;
 
@@ -436,6 +452,7 @@ class WindowManager {
         );
 
         ipcMain.on( 'renderer:arrange-overlays', ( event ) => {
+            this.#isArrangingOverlays = true;
             this.#renderer.webContents.send( 'renderer:arrange-overlays' );
 
             if ( rendererOnTopId ) {
@@ -450,6 +467,7 @@ class WindowManager {
         } );
 
         ipcMain.on( 'renderer:end-arrange-overlays', ( event ) => {
+            this.#isArrangingOverlays = false;
             this.#renderer.webContents.send( 'renderer:end-arrange-overlays' );
 
             if ( rendererOnTopId ) {
@@ -459,6 +477,10 @@ class WindowManager {
                 if ( this.#renderer?.isDestroyed() !== false ) {
                     clearInterval( rendererOnTopId );
                     rendererOnTopId = null;
+                    return;
+                }
+                if ( this.#areOverlaysHiddenByFocus ) {
+                    // Raising a hidden window could bring it back on screen.
                     return;
                 }
                 this.#renderer.setAlwaysOnTop( true, "screen-saver" );
@@ -581,8 +603,12 @@ class WindowManager {
                 overlayMoveDialog.setAlwaysOnTop( true, "screen-saver" );
             }, 500 );
 
-            overlayMoveDialog.on( 'close', function () {
+            overlayMoveDialog.on( 'close', () => {
                 clearInterval( moveInterval );
+
+                // Alt+F4 closes the dialog without its end message, so the overlays must not stay
+                // forced visible.
+                this.#isArrangingOverlays = false;
             } );
 
             overlayMoveDialog.once( "ready-to-show", () => {
@@ -1056,6 +1082,8 @@ class WindowManager {
                 preload: path.join( __dirname, '/preloaders/renderer.js' ),
                 contextIsolation: true,
                 sandbox: false,
+                // The overlay timers must keep running while the window is hidden.
+                backgroundThrottling: false,
             },
             skipTaskbar: true,
             maximizable: false,
@@ -1113,6 +1141,10 @@ class WindowManager {
             if ( this.#renderer?.isDestroyed() !== false ) {
                 clearInterval( rendererOnTopId );
                 rendererOnTopId = null;
+                return;
+            }
+            if ( this.#areOverlaysHiddenByFocus ) {
+                // Raising a hidden window could bring it back on screen.
                 return;
             }
             this.#renderer.setAlwaysOnTop( true, "screen-saver" );
@@ -1924,6 +1956,68 @@ class WindowManager {
                 window.webContents.send( 'overlay:event:bounds-changed', payload );
             }
         } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Hides the overlay window while EverQuest is not in front and shows it again when EverQuest,
+     * Nag or an overlay editor is in front. Runs on each active window check, so the work with
+     * the setting off is one property read.
+     *
+     * @param {WinInfo | undefined} activeWindowInfo The program in front, from the active window
+     *      check in main.js (its owner name, owner path and process id).
+     */
+    updateOverlayVisibility( activeWindowInfo ) {
+        const isFeatureEnabled = this.#userPrefDb.hideOverlaysWhenUnfocused;
+        if ( !isFeatureEnabled && !this.#areOverlaysHiddenByFocus ) {
+            return;
+        }
+        // unload() sets the renderer to null, and the checks keep running until the app exits.
+        if ( !this.#renderer || this.#renderer.isDestroyed() ) {
+            return;
+        }
+
+        const programNames = this.#userPrefDb.keepOverlaysVisibleProgramNames;
+        if ( programNames !== this.#parsedProgramNames ) {
+            this.#parsedProgramNames = programNames;
+            this.#programMatchers = parseKeepVisibleProgramNames( programNames ).matchers;
+        }
+
+        // Every window of Nag belongs to the one main process, so this covers all of them.
+        const isNagInFront = activeWindowInfo?.processId === process.pid;
+        const ownerPath = activeWindowInfo?.ownerPath ?? '';
+        const fileName = ownerPath.substring( Math.max( ownerPath.lastIndexOf( '\\' ), ownerPath.lastIndexOf( '/' ) ) + 1 );
+        const isInFront = isNagInFront || isProgramKeptVisible( this.#programMatchers, [ activeWindowInfo?.ownerName, fileName ] );
+
+        const previousState = { isHidden: this.#areOverlaysHiddenByFocus, notInFrontSinceMs: this.#notInFrontSinceMs };
+        const openEditorCount = this.#openOverlayEditors.filter( editor => !editor.isDestroyed() ).length;
+        const nextState = decideOverlayVisibility( previousState, {
+            isFeatureEnabled: isFeatureEnabled,
+            isInFront: isInFront,
+            isForcedVisible: this.#isArrangingOverlays || openEditorCount > 0,
+            nowMs: Date.now(),
+            hideDelayMs: overlayHideDelayMs,
+        } );
+
+        this.#notInFrontSinceMs = nextState.notInFrontSinceMs;
+        if ( nextState.isHidden === previousState.isHidden ) {
+            return;
+        }
+        this.#areOverlaysHiddenByFocus = nextState.isHidden;
+        if ( nextState.isHidden ) {
+            this.#renderer.hide();
+        } else {
+            // showInactive keeps the focus on the program in front.
+            this.#renderer.showInactive();
+        }
     }
 
 

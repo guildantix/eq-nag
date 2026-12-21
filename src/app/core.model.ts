@@ -68,6 +68,8 @@ export enum SettingsKeys {
     allowPrerelease = 'allowPrerelease',
     voiceIndex = 'voiceIndex',
     enableCheckWindowPosition = 'enableCheckWindowPosition',
+    hideOverlaysWhenUnfocused = 'hideOverlaysWhenUnfocused',
+    keepOverlaysVisibleProgramNames = 'keepOverlaysVisibleProgramNames',
     sharedTriggerPermissions = 'sharedTriggerPermissions',
     speechVolume = 'speechVolume',
     audioVolume = 'audioVolume',

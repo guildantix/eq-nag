@@ -1383,8 +1383,26 @@ ipcMain.on( 'main:active-window:unsubscribe', ( event ) => {
     }
 } );
 
+/** True once a failure was logged, so a problem that repeats every 100 ms is logged once. */
+let hasLoggedActiveWindowFailure = false;
+
+/** True once an overlay visibility failure was logged, for the same reason. */
+let hasLoggedOverlayVisibilityFailure = false;
+
 const checkActiveWindow = async () => {
-    let data = await activeWindow();
+    let data = undefined;
+    try {
+        data = await activeWindow();
+    } catch ( error ) {
+        // The loop must go on, and this tick must not decide anything. With no answer, the
+        // overlays keep their state. They do not hide because "no program is in front".
+        if ( !hasLoggedActiveWindowFailure ) {
+            hasLoggedActiveWindowFailure = true;
+            log.error( 'Could not read the active window.', error );
+        }
+        setTimeout( checkActiveWindow, 100 );
+        return;
+    }
 
     if ( nagProcessId == undefined && (data?.owner?.name === 'Electron' || data?.owner?.name === 'EQ Nag') && data?.title === 'Nag' ) {
         nagProcessId = data?.owner?.processId;
@@ -1400,6 +1418,16 @@ const checkActiveWindow = async () => {
             } else {
                 activeWindowSubscribers.splice( i, 1 );
             }
+        }
+    }
+
+    try {
+        winManager.updateOverlayVisibility( activeWinInfo );
+    } catch ( error ) {
+        // A failure here must not stop the active window checks that the DPS meter also relies on.
+        if ( !hasLoggedOverlayVisibilityFailure ) {
+            hasLoggedOverlayVisibilityFailure = true;
+            log.error( 'Could not update the overlay visibility.', error );
         }
     }
 

@@ -17,6 +17,7 @@ const log = require( 'electron-log' );
 const { DpsMeterSettings } = require( "./models/combat-parser" );
 const { migrateUserPreferencesData } = require( "./migrations/user-preferences-database-migration" );
 const { FileReadDelays } = require( "./models/core" );
+const { defaultKeepVisibleProgramNames, parseKeepVisibleProgramNames } = require( '../utilities/overlay-visibility' );
 
 const possibleEqFolders = [
     '\\users\\public\\Everquest',
@@ -80,6 +81,12 @@ class UserPreferencesStore extends Store {
      * @type {UserPreferencesStoreModel}
      */
     #data;
+
+    /** The saved program list last checked, so the list is validated once, not on every read. */
+    #checkedProgramNames = undefined;
+
+    /** The result of checking #checkedProgramNames: the list, or the default when it is invalid. */
+    #validProgramNames = defaultKeepVisibleProgramNames;
 
     /** @type {booleana} This will only be true when the user preferences database file is not found.  This is set by having the default for the user preferences. */
     get setup() {
@@ -642,6 +649,102 @@ class UserPreferencesStore extends Store {
         this.#data.enableCheckWindowPosition = val === true;
         this.storeDataFile( this.#data );
     }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Whether the overlays hide while EverQuest is not in front. Off unless the player turns it
+     * on, so a file without the value reads as off. Migration 12 adds the value to older files.
+     *
+     * @type {boolean}
+     */
+    get hideOverlaysWhenUnfocused() {
+        return this.#data.hideOverlaysWhenUnfocused === true;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves whether the overlays hide while EverQuest is not in front.
+     *
+     * @param {boolean} val True to hide them.
+     */
+    set hideOverlaysWhenUnfocused( val ) {
+        this.#data.hideOverlaysWhenUnfocused = val === true;
+        this.storeDataFile( this.#data );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The names of the programs that keep the overlays on screen, separated by |. A saved list
+     * that is not valid falls back to the default. The check runs only when the saved text
+     * changes, because the overlay visibility check reads this every 100 ms.
+     *
+     * @type {string}
+     */
+    get keepOverlaysVisibleProgramNames() {
+        const savedNames = this.#data.keepOverlaysVisibleProgramNames;
+        if ( savedNames !== this.#checkedProgramNames ) {
+            const isSavedListValid = typeof savedNames === 'string' && parseKeepVisibleProgramNames( savedNames ).isValid;
+            this.#checkedProgramNames = savedNames;
+            this.#validProgramNames = isSavedListValid ? savedNames : defaultKeepVisibleProgramNames;
+        }
+        return this.#validProgramNames;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the names of the programs that keep the overlays on screen. A wrong list is dropped,
+     * so the last valid list stays in use.
+     *
+     * @param {string} val The names separated by |.
+     */
+    set keepOverlaysVisibleProgramNames( val ) {
+        if ( !parseKeepVisibleProgramNames( val ).isValid ) {
+            return;
+        }
+        this.#data.keepOverlaysVisibleProgramNames = val.trim();
+        this.storeDataFile( this.#data );
+    }
+
+
+
+
+
+
+
+
+
 
     /** @type {SharedTriggerPermissions} */
     get sharedTriggerPermissions() {
