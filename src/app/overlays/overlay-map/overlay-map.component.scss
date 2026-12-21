@@ -71,6 +71,29 @@
         z-index: 3;
     }
 
+    // The box holds the pointer during a resize, so its own cursor has to match the handle.
+    &.resizing-n, &.resizing-s { cursor: ns-resize; }
+    &.resizing-e, &.resizing-w { cursor: ew-resize; }
+    &.resizing-ne, &.resizing-sw { cursor: nesw-resize; }
+    &.resizing-nw, &.resizing-se { cursor: nwse-resize; }
+
+    // Invisible grab areas along the inside of the border. Corners come last so they sit on top
+    // of the edges where the two meet.
+    .resize-handle {
+        position: absolute;
+        z-index: 1;
+
+        &.handle-n, &.handle-s { left: 0; right: 0; height: 6px; cursor: ns-resize; }
+        &.handle-e, &.handle-w { top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+        &.handle-n, &.handle-ne, &.handle-nw { top: 0; }
+        &.handle-s, &.handle-se, &.handle-sw { bottom: 0; }
+        &.handle-e, &.handle-ne, &.handle-se { right: 0; }
+        &.handle-w, &.handle-nw, &.handle-sw { left: 0; }
+        &.handle-ne, &.handle-nw, &.handle-se, &.handle-sw { width: 10px; height: 10px; z-index: 2; }
+        &.handle-ne, &.handle-sw { cursor: nesw-resize; }
+        &.handle-nw, &.handle-se { cursor: nwse-resize; }
+    }
+
     .box-label {
         font-size: 12px;
         line-height: 1.2;

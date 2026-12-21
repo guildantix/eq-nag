@@ -2232,15 +2232,18 @@ export class IpcService {
 
 
     /**
-     * Moves an overlay to a position on a display, as dropped on the overlay map.
+     * Moves an overlay to a position on a display, and resizes it when a size is given, as done on
+     * the overlay map.
      * 
      * @param overlayId The id of the overlay to move.
      * @param displayId The id of the display the overlay is dropped on.
      * @param x The new left edge, relative to the display.
      * @param y The new top edge, relative to the display.
+     * @param width The new width, when the overlay was resized; left out to keep its size.
+     * @param height The new height, when the overlay was resized; left out to keep its size.
      */
-    public moveOverlayTo( overlayId: string, displayId: number, x: number, y: number ): void {
-        window.api.ipc.send( 'overlay:move-to', { overlayId: overlayId, displayId: displayId, x: x, y: y } );
+    public moveOverlayTo( overlayId: string, displayId: number, x: number, y: number, width?: number, height?: number ): void {
+        window.api.ipc.send( 'overlay:move-to', { overlayId: overlayId, displayId: displayId, x: x, y: y, width: width, height: height } );
     }
 
 

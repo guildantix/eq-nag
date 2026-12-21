@@ -288,16 +288,18 @@ export class OverlaysComponent implements OnInit, OnDestroy {
 
     
     /**
-     * Moves an overlay after it was dragged on the map.
+     * Moves or resizes an overlay after it was dragged on the map.
      * 
-     * @param move The overlay, display and position it was dropped at.
+     * @param move The overlay, display and position it was dropped at, and its size after a resize.
      * @param move.overlayId The id of the moved overlay.
      * @param move.displayId The id of the display it was dropped on.
      * @param move.x The new left edge, relative to the display.
      * @param move.y The new top edge, relative to the display.
+     * @param move.width The new width; left out when the overlay was only moved.
+     * @param move.height The new height; left out when the overlay was only moved.
      */
-    moveOverlay( move: { overlayId: string, displayId: number, x: number, y: number } ): void {
-        this.ipcService.moveOverlayTo( move.overlayId, move.displayId, move.x, move.y );
+    moveOverlay( move: { overlayId: string, displayId: number, x: number, y: number, width?: number, height?: number } ): void {
+        this.ipcService.moveOverlayTo( move.overlayId, move.displayId, move.x, move.y, move.width, move.height );
     }
 
 
