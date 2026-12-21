@@ -11,16 +11,23 @@ div.loading-gina {
     align-items: center;
 }
 
-.creator-actions {
-    display:flex;
+.package-action-bar {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
     flex-direction: row;
-    padding:15px;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 8px 15px;
+    background-color: #1a1a1a;
+    border-bottom: 1px solid #ffffff1e;
 
     .spacer {
         display: flex;
         flex: 1 0 auto;
     }
-    
+
     button {
         mat-icon {
             margin-top: -4px;
@@ -28,9 +35,39 @@ div.loading-gina {
     }
 }
 
+.package-body {
+    padding: 0 25px 25px 25px;
+
+    h1 {
+        overflow-wrap: anywhere;
+    }
+}
+
+.package-title-details {
+    opacity: .7;
+    margin-bottom: 12px;
+}
+
+.history-title {
+    margin: 1em 0 0 0;
+    padding-top: .5em;
+}
+
+.markdown-text {
+    overflow-wrap: anywhere;
+
+    ::ng-deep > :first-child {
+        margin-top: 0;
+    }
+
+    ::ng-deep > :last-child {
+        margin-bottom: 0;
+    }
+}
+
 .update-record {
     margin-top: 9px;
-    
+
     .timestamp {
         font-size: 14px;
     }
@@ -39,6 +76,5 @@ div.loading-gina {
         opacity: .8;
         padding-left: 25px;
         display: block;
-        white-space: pre-wrap;
     }
 }
