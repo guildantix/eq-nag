@@ -537,6 +537,23 @@ function buildTrigger( triggerId, name, capturePhrases ) {
     expectThat( reasonByField.get( 'actions[0].endedSubActions' ) === 'The value was text, not a list. Nag cleared it.', 'a list that is not a list is reported at the list path' );
 }
 
+// 7j. A value inside a position, a forbidden id, and a flaw after a nested value have exact paths.
+{
+    const trigger = buildTrigger( 'rectangle', 'Soandso rectangle', [ { phraseId: 'p', phrase: 'hi' } ] );
+
+    // The position comes before the id and the flash, so the field name must reset after it.
+    trigger.actions = [ { actionType: 0, staticPosition: { x: 'left', y: 5 }, actionId: '__proto__', flash: 'yes' } ];
+
+    const result = cleanShare( [ trigger ] );
+    const reasonByField = new Map( result.items.map( item => [ item.field, item.reason ] ) );
+
+    expectThat( reasonByField.has( 'actions[0].staticPosition.x' ), 'a bad value inside a position is named by the path of the value' );
+    expectThat( !reasonByField.has( 'actions[0].staticPosition.y' ), 'a good value inside a position is not reported' );
+    expectThat( reasonByField.get( 'actions[0].actionId' ) === 'The id was not valid. Nag removed it.', 'a forbidden id is reported at its path' );
+    expectThat( reasonByField.has( 'actions[0].flash' ), 'a flaw after a nested value is named by its own key' );
+    expectThat( result.items.length === 3, 'each of the three flaws is reported once' );
+}
+
 // 8. The app's own message code: the wording of the message, and the users of a skipped sound.
 {
     const coreModel = loadAppFile( 'src/app/core.model.ts', 'core-model.cjs' );

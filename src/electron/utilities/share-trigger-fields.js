@@ -615,8 +615,8 @@ function describeValueKind( value ) {
 
 /**
  * Returns the path of the value that is being cleaned, in the form of the JSON the author wrote:
- * 'actions[0].phrases[1]'. The report shows it, so the author can go straight to the value. The
- * path is built here and not for every field, because only a change that is reported needs it.
+ * 'actions[0].phrases[1]'. The report shows it, so the author can go straight to the value.
+ * Nag builds the path here, and not for every field, because only a reported change needs it.
  *
  * @returns {string} The path.
  *
@@ -662,8 +662,8 @@ function recordRepair( tally, reason, code, childKey ) {
 
     const path = childKey === undefined ? describeCurrentPath( tally ) : joinPath( describeCurrentPath( tally ), childKey );
 
-    // A list of fifty actions with the same flaw is one finding, not fifty. The list positions are
-    // left out of the comparison, and the first path is the one that is shown.
+    // A list of fifty actions with the same flaw is one finding, not fifty. The comparison ignores
+    // the list positions. The report shows the first path.
     const shape = path.replace( /\[\d+\]/g, '[]' );
     const sameFlaw = tally.reports.find( report => report.shape === shape && report.reason === reason );
 
@@ -800,7 +800,7 @@ function describeRemovedAction( entry ) {
         return 'The action has no actionType (it is null). Nag removed it.';
     }
 
-    // A number written as text is read as a number. The reason leaves the number out, so actions
+    // Nag reads a number written as text as a number. The reason leaves the number out, so actions
     // with different wrong numbers join into one line. The author sees the number at the path.
     const isNumberText = typeof actionType === 'string' && actionType.trim() !== '' && Number.isFinite( Number( actionType ) );
 
@@ -1105,7 +1105,8 @@ function cleanTextList( value, tally, limits ) {
         recordRepair( tally, `The list had more than ${formatLimit( maxListEntries )} entries. Nag removed the rest.` );
     }
 
-    // The position is the one in the list the author wrote, so it still matches after a removal.
+    // The position is the one in the list the author wrote, so it still matches after Nag removes
+    // an entry.
     value.slice( 0, maxListEntries ).forEach( ( entry, entryIndex ) => {
         tally.currentIndex = entryIndex;
 
@@ -1159,8 +1160,9 @@ function cleanObjectList( value, cleanEntry, tally, limits, maxEntries = maxList
     }
 
     value.slice( 0, maxEntries ).forEach( ( entry, entryIndex ) => {
-        // The fields of an entry are reported under the entry, such as 'actions[3]'. The position
-        // is the one in the list the author wrote, so it still matches after an entry is removed.
+        // The report shows the fields of an entry under the entry, such as 'actions[3]'. The
+        // position is the one in the list the author wrote, so it still matches after Nag removes
+        // an entry.
         if ( isReporting ) {
             tally.parentPath = `${listPath}[${entryIndex}]`;
         }
@@ -1175,8 +1177,8 @@ function cleanObjectList( value, cleanEntry, tally, limits, maxEntries = maxList
         }
 
         if ( cleanedEntry === null ) {
-            // A trigger left with no capture phrase at all is not reported for it. The code on this
-            // report lets Nag find it later and remove it again.
+            // Nag does not report a trigger left with no capture phrase at all. The code on this
+            // report lets Nag find the report later and remove it again.
             const removedReason = describeRemovedReason === undefined
                 ? describeRemovedEntry( entry, entryName )
                 : describeRemovedReason( entry );
@@ -1227,21 +1229,13 @@ function cleanFieldValue( fieldType, value, tally, limits ) {
         return cleanRectangle( value, tally );
     }
     if ( fieldType === 'textOverflow' ) {
-        const outerParentPath = tally.parentPath;
-
-        tally.parentPath = joinPath( outerParentPath, tally.currentField );
-
-        const cleanedOverflow = cleanKnownFields( value, textOverflowFieldTypes, tally, limits ) ?? dropField;
-
-        tally.parentPath = outerParentPath;
-
-        return cleanedOverflow;
+        return cleanKnownFields( value, textOverflowFieldTypes, tally, limits ) ?? dropField;
     }
     if ( fieldType === 'textList' ) {
         return cleanTextList( value, tally, limits );
     }
     if ( fieldType === 'phraseList' ) {
-        // A capture phrase with no text would match every log line, so only these are checked.
+        // A capture phrase with no text would match every log line, so Nag checks only these.
         const cleanPhraseEntry = tally.currentField === 'capturePhrases' ? cleanCapturePhrase : cleanPhrase;
 
         return cleanObjectList( value, cleanPhraseEntry, tally, limits, maxListEntries, describeRemovedPhrase );
@@ -1319,16 +1313,20 @@ function cleanKnownFields( source, fieldTypes, tally, limits, unreportedKey = un
         tally.currentField = key;
 
         const reports = tally.reports;
+        let cleanedValue = dropField;
 
-        if ( key === unreportedKey ) {
-            tally.reports = undefined;
+        try {
+            if ( key === unreportedKey ) {
+                tally.reports = undefined;
+            }
+
+            cleanedValue = cleanFieldValue( fieldTypes[ key ], value, tally, limits );
+        } finally {
+            tally.reports = reports;
         }
 
-        const cleanedValue = cleanFieldValue( fieldTypes[ key ], value, tally, limits );
-
-        tally.reports = reports;
-
-        // A nested object changes the field. A later report is about this field again.
+        // A nested object changes the current field. Nag sets it back, so a later report names
+        // this field again.
         tally.currentField = key;
 
         // Ids are used as keys of plain objects, so a name like __proto__ is never an id.
@@ -1388,8 +1386,8 @@ function cleanPhrase( phrase, tally, limits ) {
 
 
 /**
- * Cleans one capture phrase. A phrase that is only blank is dropped, because it would match every
- * log line. Dropping it here, and not later, keeps its position in the list the author wrote.
+ * Cleans one capture phrase. Nag drops a phrase that is only blank, because it would match every
+ * log line. Nag drops it here, and not later, to keep its position in the list the author wrote.
  *
  * @param {any} phrase The capture phrase to clean.
  * @param {RepairTally} tally Counts each change made.
@@ -1524,7 +1522,7 @@ function cleanVariableAssignment( assignment, tally, limits ) {
  * @param {{ maxTextLength: number, maxIconLength: number }} limits The size caps to apply.
  */
 function cleanAction( action, tally, limits ) {
-    // An action type that is not a number removes the action, and that is reported for the action.
+    // Nag removes an action with an action type that is not a number. The report names the action.
     const cleaned = cleanKnownFields( action, actionFieldTypes, tally, limits, 'actionType' );
 
     if ( cleaned !== null && cleaned.actionType === legacyPushRecapActionType ) {
