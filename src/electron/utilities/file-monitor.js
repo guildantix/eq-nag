@@ -4,6 +4,7 @@ const { ipcRenderer } = require( 'electron' );
 // const { sendMsg, sendException } = require( './thread-comms' );
 const ThreadUtilities = require( './threading' );
 const { nagLog } = require( './nag-console' );
+const perf = require( './perf' );
 const fsp = fs.promises;
 const chunkSize = 1024 * 1024 * 384; // Max chunk possible is 512MB, but we'll use 384MB to be safe.
 const backfindChunkSize = 1024 * 1024 * 16;
@@ -405,7 +406,7 @@ class FileMonitor {
             let emptyReadCount = 0;
             let readCount = 0;
 
-            const parse = async () => {
+            const readNewLines = async () => {
 
                 let exists = fs.existsSync( this.filePath );
 
@@ -453,6 +454,7 @@ class FileMonitor {
                 }
 
                 try {
+                    const perfReadStart = perf.enabled ? perf.now() : 0;
                     let data = await file.read( Buffer.alloc( readSize ), 0, readSize, position );
                     let bytesRead = data.bytesRead;
 
@@ -481,6 +483,11 @@ class FileMonitor {
                     }
                     
                     let lines = read.split( /\r\n|\r|\n/gmi ).filter( l => l?.length > 0 );
+
+                    // Stops before onChunkRead: the per-line work has its own taps.
+                    if ( perf.enabled ) {
+                        perf.record( 'file-monitor: log read and split', perfReadStart );
+                    }
                     
                     if ( lines.length > 0 ) {
 
@@ -551,6 +558,8 @@ class FileMonitor {
                 
 
             };
+
+            const parse = readNewLines;
 
             setTimeout( () => parse(), readDelayMs );
 

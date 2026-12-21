@@ -13,6 +13,7 @@ const ElectronUtilities = require( "./utilities/electron" );
 const CharacterDatabaseStore = require( "./data/character-database" );
 const { RenderTokenModel } = require( "./data/models/renderer" );
 const { parseKeepVisibleProgramNames, isProgramKeptVisible, decideOverlayVisibility, overlayHideDelayMs } = require( './utilities/overlay-visibility' );
+const perf = require( './utilities/perf' );
 
 /** 
  * We will occassionally need to disable the 'force on top' of the renderer, so 
@@ -483,8 +484,12 @@ class WindowManager {
                     // Raising a hidden window could bring it back on screen.
                     return;
                 }
+                const perfStart = perf.enabled ? perf.now() : 0;
                 this.#renderer.setAlwaysOnTop( true, "screen-saver" );
                 this.raiseOverlayEditors();
+                if ( perf.enabled ) {
+                    perf.record( 'window-manager: keep overlays on top', perfStart );
+                }
             }, 1000 );
         } );
 
@@ -1148,10 +1153,14 @@ class WindowManager {
                 // Raising a hidden window could bring it back on screen.
                 return;
             }
+            const perfStart = perf.enabled ? perf.now() : 0;
             this.#renderer.setAlwaysOnTop( true, "screen-saver" );
             this.#renderer.setVisibleOnAllWorkspaces( true );
             this.#renderer.setFullScreenable( false );
             this.raiseOverlayEditors();
+            if ( perf.enabled ) {
+                perf.record( 'window-manager: keep overlays on top', perfStart );
+            }
         }, 1000 );
 
         renderer.once( 'closed', () => {
@@ -1166,16 +1175,22 @@ class WindowManager {
         // processes even with nothing on screen.
         let lastCursor = null;
         let lastCursorSent = 0;
+        // The cursor poll runs about 30 times a second, so only 1 call in 10 is timed (scaled up).
+        let perfCursorPolls = 0;
         rendererCursorId = setInterval( () => {
             if ( this.#renderer?.isDestroyed() !== false ) {
                 return;
             }
+            const perfStart = perf.enabled && ++perfCursorPolls % 10 === 0 ? perf.now() : 0;
             const cursor = screen.getCursorScreenPoint();
             const now = Date.now();
             if ( cursor.x !== lastCursor?.x || cursor.y !== lastCursor?.y || now - lastCursorSent >= rendererCursorResendMs ) {
                 lastCursor = cursor;
                 lastCursorSent = now;
                 this.#renderer.webContents.send( 'renderer:cursor', cursor );
+            }
+            if ( perfStart > 0 ) {
+                perf.record( 'window-manager: cursor poll', perfStart, 10 );
             }
         }, rendererCursorPollMs );
 

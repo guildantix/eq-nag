@@ -2962,7 +2962,9 @@ function parseLogEntries( raw, simulating, padTime ) {
                     }
                     
                 } );
-                perfTriggers && perf.record( trigger._perfName ??= `trigger: ${trigger.name}`, perfStart, 10 );
+                if ( perfTriggers ) {
+                    perf.record( trigger._perfName ??= `trigger: ${trigger.triggerId}`, perfStart, 10 );
+                }
             }
             
         } );
