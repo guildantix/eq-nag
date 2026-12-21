@@ -1187,11 +1187,7 @@
     <!-- =========================== -->
     <template id="dpsWindowItemTemplate">
         <div class="dps-item-label">
-            {{#if (if_neq iconImage '/assets/images/-icon.png')}}
-                <img class="dps-item-icon" src="{{iconImage}}" />
-            {{else}}
-                <span class="dps-item-icon-placeholder"><i class="fa-solid fa-question"></i></span>
-            {{/if}}
+            <img class="dps-item-icon" src="{{iconImage}}" />
             <span class="dps-item-name">{{label}}</span>
             <span class="spacer"></span>
             <span class="dps-line-item damage">{{damage}}</span>
