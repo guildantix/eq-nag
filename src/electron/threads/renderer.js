@@ -1154,8 +1154,10 @@ function renderDpsItems( characterName ) {
             dpsItem.damage += pDps.damage + ( pDps.pets?.length > 0 ? pDps.pets.reduce( ( a, b ) => a + b.damage, 0 ) : 0 );
             dpsItem.time += pDps.time;
             dpsItem.hasPets = dpsItem.hasPets || pDps.pets.length > 0;
-            dpsItem.classIsDefined = dpsItem.classIsDefined || pDps.class != null;
-            dpsItem.className = dpsItem.className ?? pDps.class;
+            // An anonymous player has an empty class. The row then shows the unknown-class icon.
+            const hasClass = pDps.class !== null && pDps.class !== undefined && pDps.class !== '';
+            dpsItem.classIsDefined = dpsItem.classIsDefined || hasClass;
+            dpsItem.className = dpsItem.className || pDps.class;
         } );
 
         dpsItem.dps = dpsItem.damage / ( dpsItem.time > 0 ? dpsItem.time : 1 );
