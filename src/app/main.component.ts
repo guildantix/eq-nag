@@ -653,6 +653,13 @@ export class MainComponent implements OnInit {
                                                     },
                                                     complete: () => {
                                                         if ( !hasInstallResult ) {
+                                                            // The player cancelled the overlay
+                                                            // choice. Later checks skip this
+                                                            // version, so the question does not
+                                                            // come back every few minutes. The
+                                                            // next start of Nag asks again.
+                                                            const cancelledId = pkg.triggerPackageId;
+                                                            this.skippedPackageVersions[ cancelledId ] = latestVersionIds[ cancelledId ];
                                                             failedCount += 1;
                                                             installNext();
                                                         }
