@@ -142,10 +142,15 @@ export class TriggerLibraryWindowComponent implements OnInit {
      */
     private listenForMissingPackageOverlay(): void {
         this.ipcService.missingPackageOverlayFound().subscribe( packageOverlay => {
+            this.libraryService.setInstallStepForAll( 'Waiting for overlay choice…' );
             this.dialogService.showMapPackageOverlayDialog( packageOverlay ).subscribe( overlay => {
                 if ( overlay ) {
+                    this.libraryService.setInstallStepForAll( 'Saving package' );
                     this.ipcService.packageOverlayMapped( packageOverlay.overlayId, overlay.overlayId );
                 } else {
+                    // The main process answers the cancel, and the install ends without a message
+                    // of its own, so the warning below is the only one.
+                    this.ipcService.packageOverlayCancelled( packageOverlay.overlayId );
                     this.dialogService.showWarningDialog( 'Package Install Cancelled', [ 'No overlay selected.', 'The package has not been installed!' ] );
                 }
             } );

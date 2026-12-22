@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, of, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 import * as _ from 'lodash-es';
 import { environment } from 'src/environments/environment';
 import { PackageFileModel, TriggerPackageListModel, TriggerPackageMetaModel, TriggerPackageModel, TriggerPackageTransferModel, TriggerPackageVersionInfoModel } from '../core.model';
@@ -8,13 +8,150 @@ import { catchError, map, tap } from 'rxjs/operators';
 import { DialogService } from '../dialogs/dialog.service';
 import { IpcService } from '../ipc.service';
 
+/**
+ * What a package is busy with: an install or a removal, and the step it is on.
+ */
+export interface PackageBusyState {
+    operation: 'install' | 'remove';
+    stepText: string;
+}
+
 @Injectable()
 export class TriggerLibraryService {
 
     private readonly packageDetailsCache: Record<string, TriggerPackageMetaModel> = {};
+    private readonly busyPackages: Record<string, PackageBusyState> = {};
+    private readonly busyEndedSubject: Subject<string> = new Subject<string>();
+
+    /**
+     * Emits the id of a package when its install or removal ends. A details view that was
+     * rebuilt during the operation uses it to read the installed state again.
+     */
+    public readonly busyEnded: Observable<string> = this.busyEndedSubject.asObservable();
 
     constructor( private httpClient: HttpClient, private dialogService: DialogService, private ipcService: IpcService ) { }
     
+
+
+
+
+
+
+
+
+
+    /**
+     * Marks a package as busy. The service lives as long as the library window, but the package
+     * details view is recreated for each package. Keeping the state here lets an install go on
+     * after the user goes back to the list, and the reopened view still shows it.
+     *
+     * @param packageId The id of the package that starts the operation.
+     * @param operation The operation that starts.
+     */
+    public startBusy( packageId: string, operation: 'install' | 'remove' ): void {
+        this.busyPackages[ packageId ] = { operation, stepText: '' };
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Changes the step text that is shown for a busy package.
+     *
+     * @param packageId The id of the busy package.
+     * @param stepText The text of the new step.
+     */
+    public setBusyStep( packageId: string, stepText: string ): void {
+        const busyState = this.busyPackages[ packageId ];
+        if ( busyState !== undefined ) {
+            busyState.stepText = stepText;
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Changes the step text of every install in progress. The overlay choice dialog does not know
+     * which package asked for the overlay, and only one install can run at a time.
+     *
+     * @param stepText The text of the new step.
+     */
+    public setInstallStepForAll( stepText: string ): void {
+        Object.keys( this.busyPackages ).forEach( packageId => {
+            if ( this.busyPackages[ packageId ].operation === 'install' ) {
+                this.busyPackages[ packageId ].stepText = stepText;
+            }
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Clears the busy state of a package. Every end of an operation must call this, or the
+     * buttons of the package stay disabled.
+     *
+     * @param packageId The id of the package whose operation ended.
+     */
+    public endBusy( packageId: string ): void {
+        delete this.busyPackages[ packageId ];
+        this.busyEndedSubject.next( packageId );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the busy state of a package, or undefined when the package is not busy.
+     *
+     * @param packageId The id of the package.
+     */
+    public getBusyState( packageId: string ): PackageBusyState | undefined {
+        return this.busyPackages[ packageId ];
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns true when any package is busy. The install and remove replies of the main process
+     * do not name the package, so two operations at the same time could get each other's reply.
+     */
+    public isAnyPackageBusy(): boolean {
+        return Object.keys( this.busyPackages ).length > 0;
+    }
+
 
 
 

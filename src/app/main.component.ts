@@ -359,6 +359,8 @@ export class MainComponent implements OnInit {
                 if ( overlay ) {
                     this.ipcService.packageOverlayMapped( packageOverlay.overlayId, overlay.overlayId );
                 } else {
+                    // The main process answers the cancel, so the install does not wait for ever.
+                    this.ipcService.packageOverlayCancelled( packageOverlay.overlayId );
                     this.dialogService.showWarningDialog( 'Package Install Cancelled', [ 'No overlay selected.', 'The package has not been installed!' ] );
                 }
             } );
@@ -634,9 +636,27 @@ export class MainComponent implements OnInit {
 
                                                 // Missing package overlays are caught in the
                                                 // main component's ngInit event.
-                                                this.ipcService.installTriggerPackage( pkg ).subscribe( installResult => {
-                                                    ShareInstallResult.addSoundItems( installResult, soundItems );
-                                                    installNext( installResult, pkg.name );
+                                                // A cancel ends the install with no result.
+                                                // The next package must still start.
+                                                let hasInstallResult = false;
+                                                this.ipcService.installTriggerPackage( pkg ).subscribe( {
+                                                    next: installResult => {
+                                                        hasInstallResult = true;
+                                                        ShareInstallResult.addSoundItems( installResult, soundItems );
+                                                        installNext( installResult, pkg.name );
+                                                    },
+                                                    error: error => {
+                                                        console.error( 'Could not install a package update.', error );
+                                                        failedCount += 1;
+                                                        this.snackBar.open( 'Install failed. Try again.', 'dismiss', { duration: 10000 } );
+                                                        installNext();
+                                                    },
+                                                    complete: () => {
+                                                        if ( !hasInstallResult ) {
+                                                            failedCount += 1;
+                                                            installNext();
+                                                        }
+                                                    },
                                                 } );
                                             }, error => {
                                                 // Move on to the next package, so the checks

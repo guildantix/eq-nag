@@ -602,13 +602,25 @@ class TriggerDatabaseStore extends Store {
             sendTick();
         } );
 
+        // A throw must still answer. Without a reply, the window waits and its buttons stay off.
         ipcMain.on( 'pkg:install', ( event, pkg ) => {
-            this.installTriggerPkg( pkg, event );
+            try {
+                this.installTriggerPkg( pkg, event );
+            } catch ( error ) {
+                this.#replyInstallFailed( event, error );
+                return;
+            }
             this.emitInstalledIds();
         } );
 
         ipcMain.on( 'pkg:uninstall', ( event, packageId ) => {
-            event.sender.send( 'pkg:uninstall', this.uninstallTriggerPkg( packageId ) );
+            try {
+                this.uninstallTriggerPkg( packageId );
+                event.sender.send( 'pkg:uninstall', true );
+            } catch ( error ) {
+                log.error( 'Could not uninstall a trigger package.', error );
+                event.sender.send( 'pkg:uninstall', false );
+            }
         } );
 
         ipcMain.on( 'pkg:isInstalled', ( event, packageId ) => {
@@ -1589,9 +1601,12 @@ class TriggerDatabaseStore extends Store {
      * @param {(overlayMap: Record<string, string>) => void} callback The callback function executed after all overlay maps have been completed.
      * @param {{ maxTextLength: number, maxIconLength: number }} [limits] The size caps for the
      * overlay values, the server caps when left out.
+     * @param {() => void} [onCancelled] Runs when the user cancels the overlay choice. The install
+     * stops and nothing is saved. Without it, a cancel is not sent and the install waits forever.
      */
     installPackagedOverlays(
-        packageId, packageOverlays, defaultOverlayIds, packagePrimaryDisplaySize, event, callback, limits = serverShareLimits
+        packageId, packageOverlays, defaultOverlayIds, packagePrimaryDisplaySize, event, callback, limits = serverShareLimits,
+        onCancelled = null
     ) {
         // The overlays come from a share, so every value is checked before it is used.
         const cleanedOverlayInput = normalizeSharedOverlayInput( packageOverlays, defaultOverlayIds, packagePrimaryDisplaySize, limits );
@@ -1647,10 +1662,25 @@ class TriggerDatabaseStore extends Store {
 
                 if ( i < missingOverlays.length ) {
                     // If we still have more overlays to process, then send that to the sender.
-                    ipcMain.once( `trigger:missing-overlay:${missingOverlays[ i ].overlayId}`, ( event, userOverlayId ) => {
+                    // Each listener removes the other. A cancelled install then leaves no listener.
+                    // A later install of the same overlay cannot get a wrong answer.
+                    const mappedChannel = `trigger:missing-overlay:${missingOverlays[ i ].overlayId}`;
+                    const cancelChannel = `trigger:missing-overlay-cancel:${missingOverlays[ i ].overlayId}`;
+                    const onOverlayMapped = ( event, userOverlayId ) => {
+                        ipcMain.removeListener( cancelChannel, onOverlayCancelled );
                         overlayMap[ missingOverlays[ i ].overlayId ] = userOverlayId;
                         installOverlay( i + 1 );
-                    } );
+                    };
+                    const onOverlayCancelled = () => {
+                        ipcMain.removeListener( mappedChannel, onOverlayMapped );
+                        if ( onCancelled !== null ) {
+                            onCancelled();
+                        }
+                    };
+                    ipcMain.once( mappedChannel, onOverlayMapped );
+                    if ( onCancelled !== null ) {
+                        ipcMain.once( cancelChannel, onOverlayCancelled );
+                    }
 
                     if ( packagePrimaryDisplaySize ) {
                         // Because the origin of the renderer is at the top left 
@@ -1798,7 +1828,9 @@ class TriggerDatabaseStore extends Store {
             textOverlayId: pkg.model.textOverlayId,
         };
 
-        this.installPackagedOverlays( pkg.triggerPackageId, pkg.model.packageOverlays, defaultOverlayIds, pkg.model.primaryDisplaySize, event, overlayMap => {
+        this.installPackagedOverlays(
+            pkg.triggerPackageId, pkg.model.packageOverlays, defaultOverlayIds, pkg.model.primaryDisplaySize, event,
+            this.#guardInstallStep( event, overlayMap => {
 
             let triggerVersion = this.#data.installedPackages.find( f => f.packageId === pkg.triggerPackageId );
 
@@ -1877,8 +1909,55 @@ class TriggerDatabaseStore extends Store {
             this.storeDataFile( this.#data );
             
             event.sender.send( 'pkg:install', true, repairReport );
-        } );
+        } ), serverShareLimits, () => event.sender.send( 'pkg:install', false, repairReport ) );
 
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Wraps a step of a package install that runs after the user answers an overlay prompt. That
+     * step runs from an IPC listener, so a throw there would not reach the handler of the install.
+     *
+     * @param {Electron.IpcMainEvent} event The event args of the install request.
+     * @param {(overlayMap: Record<string, string>) => void} installStep The step to protect.
+     */
+    #guardInstallStep( event, installStep ) {
+        return ( overlayMap ) => {
+            try {
+                installStep( overlayMap );
+            } catch ( error ) {
+                this.#replyInstallFailed( event, error );
+            }
+        };
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Logs a failed package install and answers the window without a report. The window reads the
+     * missing report as a failure, so it can stop its busy state.
+     *
+     * @param {Electron.IpcMainEvent} event The event args of the install request.
+     * @param {unknown} error The error that stopped the install.
+     */
+    #replyInstallFailed( event, error ) {
+        log.error( 'Could not install a trigger package.', error );
+        event.sender.send( 'pkg:install', false, null );
     }
 
 
