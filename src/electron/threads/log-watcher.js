@@ -20,6 +20,7 @@ const ArrayUtilities = require( '../utilities/arrays' );
 const FileMonitor = require( '../utilities/file-monitor' );
 const { parseConditionValues } = require( '../utilities/condition-values' );
 const perf = require( '../utilities/perf' );
+const { shouldReplaceValue, pickValueToStore } = require( '../utilities/store-variable-value' );
 const TriggerPrefilter = require( '../utilities/trigger-prefilter' );
 const { detectPersonaClassCode, detectOwnWhoClassCode } = require( '../utilities/persona-class' );
 const captureZoneTriggerId = require( '../data/predefined-triggers/capture-zone.json' ).triggerId;
@@ -3052,11 +3053,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         if ( action.variableStorageType === 'persistentDictionary' ) {
             savePersistentDictionary( action.variableName, res, timestamp, action, deltaTime, trigger );
         } else {
-            if ( res.result.length === 1 ) {
-                saveVariable( action.variableName, res.result[ 0 ], action.onlyStoreUsedValues );
-            } else {
-                saveVariable( action.variableName, res.result[ 1 ], action.onlyStoreUsedValues );
-            }
+            storeLocalVariableValue( res, action, trigger._conditionResults, deltaTime );
         }
 
     } else if ( action.actionType === ActionTypes.ClearVariable ) {
@@ -4675,18 +4672,82 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
  * @param {number} deltaTime The change in time, in milliseconds, since the previous sequential capture.
  */
 function sendToClipboard( res, action, conditionResults, deltaTime ) {
-    let clipboardText = action.displayText;
-
-    clipboardText = StringUtilities.parseShortCodeValuesToLiteral(
-        clipboardText, characterName, action.duration,
-        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
-    clipboardText = StringUtilities.parseStoredVariablesToLiteral( clipboardText, storedVariables );
-    clipboardText = StringUtilities.parseConditionResultsToLiteral( clipboardText, conditionResults );
-    clipboardText = StringUtilities.parseMatchesToLiteral( clipboardText, res.result, deltaTime );
-    clipboardText = StringUtilities.parseCountersToLiteral( clipboardText, counters );
+    const clipboardText = renderActionText( action.displayText, res, action, conditionResults, deltaTime );
 
     ipcRenderer.send( 'clipboard:writeText', clipboardText );
 
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Replaces the shortcodes, stored variables, condition results, matches and counters in the text
+ * of an action. The Clipboard action and the Store Variable action use this one chain, so both
+ * read the same placeholders. A placeholder that has no value stays as literal text.
+ * 
+ * @param {string} text The text with placeholders.
+ * @param {PhraseParse} res The information from the parsed phrase.
+ * @param {TriggerAction} action The action that owns the text.
+ * @param {Record<string, string>} conditionResults The values of the conditions when the trigger
+ *        was parsed.
+ * @param {number} deltaTime The change in time, in milliseconds, since the previous sequential
+ *        capture.
+ * @returns {string}
+ */
+function renderActionText( text, res, action, conditionResults, deltaTime ) {
+    let renderedText = text;
+
+    renderedText = StringUtilities.parseShortCodeValuesToLiteral(
+        renderedText, characterName, action.duration,
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
+    renderedText = StringUtilities.parseStoredVariablesToLiteral( renderedText, storedVariables );
+    renderedText = StringUtilities.parseConditionResultsToLiteral( renderedText, conditionResults );
+    renderedText = StringUtilities.parseMatchesToLiteral( renderedText, res.result, deltaTime );
+    renderedText = StringUtilities.parseCountersToLiteral( renderedText, counters );
+
+    return renderedText;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Stores the value of a Store Variable action in a local variable. The Store Variable branch and
+ * the loop-back search both use this, so the two paths choose the value in the same way.
+ * 
+ * @param {PhraseParse} res The information from the parsed phrase.
+ * @param {TriggerAction} action The Store Variable action.
+ * @param {Record<string, string>} conditionResults The values of the conditions when the trigger
+ *        was parsed.
+ * @param {number} deltaTime The change in time, in milliseconds, since the previous sequential
+ *        capture.
+ */
+function storeLocalVariableValue( res, action, conditionResults, deltaTime ) {
+    const valueToStore = pickValueToStore(
+        res.result, action, text => renderActionText( text, res, action, conditionResults, deltaTime ) );
+
+    if ( !valueToStore.shouldStore ) {
+        // A value text such as {S2} renders empty when its capture group matches no text.
+        if ( enableLogging ) {
+            sendInformationToLog( `Value text of [${action.variableName}] is empty, nothing stored`, 12 );
+        }
+        return;
+    }
+
+    saveVariable( action.variableName, valueToStore.value, action.onlyStoreUsedValues, shouldReplaceValue( action ) );
 }
 
 
@@ -4870,8 +4931,9 @@ function loadCachedStoredVariables( callback ) {
  * @param {string} key The key of the stored variable.
  * @param {any} value The value to store.
  * @param {boolean} restricted If true, the value must be used as a condition in a trigger before being saved.
+ * @param {boolean} [replace] If true, the new value replaces all earlier values of the variable.
  */
-function saveVariable( key, value, restricted ) {
+function saveVariable( key, value, restricted, replace ) {
     let storeValue = true;
     
     if ( restricted ) {
@@ -4881,8 +4943,12 @@ function saveVariable( key, value, restricted ) {
     }
 
     if ( storeValue ) {
-        storedVariables[ key ] = storedVariables[ key ]?.length > 0 ? storedVariables[ key ] : [];
-        storedVariables[ key ].push( value );
+        if ( replace === true ) {
+            storedVariables[ key ] = [ value ];
+        } else {
+            storedVariables[ key ] = storedVariables[ key ]?.length > 0 ? storedVariables[ key ] : [];
+            storedVariables[ key ].push( value );
+        }
         variableChanged( key );
 
         enableLogging && sendInformationToLog( `Storing value [${value}] into [${key}]`, 12 );
@@ -5459,8 +5525,7 @@ async function backfind() {
 
                                         if ( action.loopBackForValue && action.variableName && !valueExists( action.variableName ) ) {
 
-                                            const v = res.result.length === 1 ? res.result[ 0 ] : res.result[ 1 ];
-                                            saveVariable( action.variableName, v, action.onlyStoreUsedValues );
+                                            storeLocalVariableValue( res, action, trigger._conditionResults, undefined );
             
                                             logHistoryMgr.addSuccessfulTriggerParsedEvent(
                                                 log,

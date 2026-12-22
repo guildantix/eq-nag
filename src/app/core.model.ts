@@ -819,6 +819,8 @@ export class TriggerActionProperties {
     public repeatCount: number = null;
     public variableName: string = null;
     public storeLiteralDefinition: string = null;
+    public storeValueText: string = null;
+    public alwaysReplaceValue: boolean = false;
     public onlyStoreUsedValues: boolean = false;
     public loopBackForValue: boolean = false;
     public restartBehavior: TimerRestartBehaviors = null;
