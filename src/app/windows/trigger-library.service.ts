@@ -8,13 +8,135 @@ import { catchError, map, tap } from 'rxjs/operators';
 import { DialogService } from '../dialogs/dialog.service';
 import { IpcService } from '../ipc.service';
 
+/**
+ * The install or removal in progress, and the step it is on. The user can cancel it, and leave the
+ * package view, only while isCancellable is true.
+ */
+export interface PackageBusyState {
+    operation: 'install' | 'remove';
+    stepText: string;
+    isCancellable: boolean;
+}
+
 @Injectable()
 export class TriggerLibraryService {
 
     private readonly packageDetailsCache: Record<string, TriggerPackageMetaModel> = {};
+    private busyState: PackageBusyState | undefined;
 
     constructor( private httpClient: HttpClient, private dialogService: DialogService, private ipcService: IpcService ) { }
     
+
+
+
+
+
+
+
+
+
+    /**
+     * Marks an install or a removal as in progress. The state is here because the overlay choice
+     * dialog of the library window also changes the step text. An install starts as cancellable.
+     * A removal is one step in the main process, so the user can not cancel it.
+     *
+     * @param operation The operation that starts.
+     */
+    public startBusy( operation: 'install' | 'remove' ): void {
+        const isInstall = operation === 'install';
+        this.busyState = { operation, stepText: isInstall ? 'Installing…' : 'Removing…', isCancellable: isInstall };
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Changes the step text of the operation in progress.
+     *
+     * @param stepText The text of the new step.
+     */
+    public setBusyStep( stepText: string ): void {
+        if ( this.busyState !== undefined ) {
+            this.busyState.stepText = stepText;
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Starts the step that saves the triggers. The main process can not stop this step, so the
+     * user can not cancel the install from here on.
+     */
+    public startSavingTriggers(): void {
+        if ( this.busyState !== undefined ) {
+            this.busyState.isCancellable = false;
+            this.busyState.stepText = 'Saving triggers…';
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Clears the busy state. Every end of an operation must call this, or the buttons stay
+     * disabled.
+     */
+    public endBusy(): void {
+        this.busyState = undefined;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the operation in progress, or undefined when there is none.
+     */
+    public getBusyState(): PackageBusyState | undefined {
+        return this.busyState;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns true when the user must stay on the package view, because the operation in progress
+     * can not be cancelled.
+     */
+    public isLeaveLocked(): boolean {
+        return this.busyState !== undefined && !this.busyState.isCancellable;
+    }
+
 
 
 
