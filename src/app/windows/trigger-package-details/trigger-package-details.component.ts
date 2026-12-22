@@ -6,8 +6,8 @@ import { IpcService } from 'src/app/ipc.service';
 import * as _ from 'lodash-es';
 import { PackageBusyState, TriggerLibraryService } from '../trigger-library.service';
 import { SettingsService } from 'src/app/settings/settings-http.service';
-import { forkJoin, Observable, of, Subscription, timer } from 'rxjs';
-import { catchError, finalize, switchMap, tap } from 'rxjs/operators';
+import { concat, Observable, of, Subscription, timer } from 'rxjs';
+import { catchError, finalize, switchMap, tap, toArray } from 'rxjs/operators';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ColoredString } from 'src/app/dialogs/dialog.model';
 import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from 'src/app/utilities/package-file-ids';
@@ -63,9 +63,9 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
 
 
 
-    /** What this package is busy with, or undefined. The service keeps the state. */
+    /** The install or removal in progress, or undefined. */
     public get busyState(): PackageBusyState | undefined {
-        return this.libraryService.getBusyState( this.packageId );
+        return this.libraryService.getBusyState();
     }
 
 
@@ -77,7 +77,7 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
 
 
 
-    /** True while the package installs or uninstalls. The state stays when the view is rebuilt. */
+    /** True while a package installs or uninstalls. */
     public get isBusy(): boolean {
         return this.busyState !== undefined;
     }
@@ -91,10 +91,19 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
 
 
 
-    /** True while any package installs or uninstalls. Two operations must not run together. */
-    public get isAnyPackageBusy(): boolean {
-        return this.libraryService.isAnyPackageBusy();
+    /** True while the user can not go back, because the operation can not be cancelled. */
+    public get isLeaveLocked(): boolean {
+        return this.libraryService.isLeaveLocked();
     }
+
+
+
+
+
+
+
+
+
 
     public authorId: string;
     public trustedAuthor: boolean = false;
@@ -102,7 +111,7 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
     @Output() public backRequested: EventEmitter<void> = new EventEmitter<void>();
     @Output() public onPackageDeleted: EventEmitter<void> = new EventEmitter<void>();
     @ViewChild( 'newTriggersTable', { static: true } ) newTriggersTable: MatTable<PackageTrigger>;
-    private busyEndedSubscription: Subscription;
+    private installSubscription: Subscription;
 
     constructor(
         private ipcService: IpcService,
@@ -114,8 +123,6 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
     ) { }
 
     ngOnInit() {
-        this.watchForBusyEnd();
-
         this.ipcService.getAuthor().subscribe( author => {
             if ( author ) {
                 this.authorId = author.authorId;
@@ -135,7 +142,8 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
     }
 
     ngOnDestroy() {
-        this.busyEndedSubscription?.unsubscribe();
+        // The user left the view, with Back or a category.
+        this.cancelInstall();
     }
 
 
@@ -148,16 +156,35 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
 
     
     /**
-     * Reads the installed state again when an install or removal of this package ends. The user
-     * can go back and open the package again while the operation runs. The view that started the
-     * operation is then gone, so the current view must read the new state itself.
+     * Cancels an install that did not yet start to save the triggers. It aborts the download and
+     * stops the sound imports that did not start. Sounds that are saved stay.
      */
-    private watchForBusyEnd(): void {
-        this.busyEndedSubscription = this.libraryService.busyEnded.subscribe( endedPackageId => {
-            if ( endedPackageId === this.packageId ) {
-                this.ipcService.isPackageInstalled( endedPackageId ).subscribe( installed => this.isInstalled = installed );
-            }
-        } );
+    private cancelInstall(): void {
+        if ( this.busyState?.isCancellable !== true ) {
+            return;
+        }
+        this.installSubscription.unsubscribe();
+        this.libraryService.endBusy();
+        this.snackBar.open( 'Install cancelled.', 'dismiss', { duration: 5000 } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Reads the installed state again after a failure, because the main process may have changed
+     * some data before it failed.
+     *
+     * @param packageId The id of the package.
+     */
+    private readInstalledState( packageId: string ): void {
+        this.ipcService.isPackageInstalled( packageId ).subscribe( installed => this.isInstalled = installed );
     }
 
 
@@ -389,15 +416,14 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
             'Are you sure you want to uninstall this package?', 'Click "Yes" to uninstall this package', 'Click "No" to close this modal without uninstalling the trigger package.',
             confirmed => {
                 if ( confirmed ) {
-                    // The id is kept, because the view can show another package before the reply.
                     const removedPackageId = this.package.triggerPackageId;
-                    this.libraryService.startBusy( removedPackageId, 'remove' );
+                    this.libraryService.startBusy( 'remove' );
                     this.ipcService
                         .uninstallTriggerPackage( removedPackageId )
-                        .pipe( finalize( () => this.libraryService.endBusy( removedPackageId ) ) )
+                        .pipe( finalize( () => this.libraryService.endBusy() ) )
                         .subscribe( completed => {
                             if ( completed === false ) {
-                                // The main process may have removed some triggers before it failed.
+                                this.readInstalledState( removedPackageId );
                                 this.snackBar.open( 'Remove failed. Try again.', 'dismiss', { duration: 5000 } );
                                 return;
                             }
@@ -406,6 +432,7 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
                             this.isInstalled = false;
                         }, error => {
                             console.error( 'Could not remove a package.', error );
+                            this.readInstalledState( removedPackageId );
                             this.snackBar.open( 'Remove failed. Try again.', 'dismiss', { duration: 5000 } );
                         } );
                 }
@@ -429,15 +456,15 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
         // Cloned because the install remaps audio file ids in place,
         // and a reinstall must start from the server copy.
         const triggerPackage = _.cloneDeep( this.package );
-        this.libraryService.startBusy( triggerPackage.triggerPackageId, 'install' );
-        this.libraryService
+        this.libraryService.startBusy( 'install' );
+        this.installSubscription = this.libraryService
             .getPackageFiles( triggerPackage.triggerPackageId )
             .subscribe( packageFiles => {
                 this.installTriggerPackage( triggerPackage, packageFiles );
             }, error => {
                 // The files are fetched before anything is saved, so no change was made.
                 console.error( 'Could not get the files of a package.', error );
-                this.libraryService.endBusy( triggerPackage.triggerPackageId );
+                this.libraryService.endBusy();
                 this.snackBar.open( 'Install failed. Nothing was changed. Try again.', 'dismiss', { duration: 5000 } );
             } );
         
@@ -462,7 +489,7 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
         const packageId = triggerPackage.triggerPackageId;
         const sizeProblem = findSoundTotalProblem( packageFiles );
         if ( sizeProblem ) {
-            this.libraryService.endBusy( packageId );
+            this.libraryService.endBusy();
             this.snackBar.open( `${sizeProblem} The package was not installed.`, 'dismiss', { duration: 8000 } );
             return;
         }
@@ -470,18 +497,18 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
         // Adding a timer makes the following easier and I'm being lazy today.
         let importTasks: Observable<any>[] = [ timer( 1 ) ];
 
-        // The sounds are saved one by one, so the step text can count them.
+        // The sounds are saved one by one, so a cancel stops the imports that did not start.
         const soundCount = packageFiles?.length ?? 0;
         let savedSoundCount = 0;
         if ( soundCount > 0 ) {
-            this.libraryService.setBusyStep( packageId, `Saving sounds 0 of ${soundCount}` );
+            this.libraryService.setBusyStep( `Saving sounds 0 of ${soundCount}` );
         }
 
         packageFiles?.forEach( file => {
             const skipOnError = catchError( error => of( toSkippedSound( file, error ) ) );
             const countSavedSound = tap( () => {
                 savedSoundCount++;
-                this.libraryService.setBusyStep( packageId, `Saving sounds ${savedSoundCount} of ${soundCount}` );
+                this.libraryService.setBusyStep( `Saving sounds ${savedSoundCount} of ${soundCount}` );
             } );
             importTasks.push( this.ipcService.importPackageFile( file ).pipe( skipOnError, countSavedSound ) );
         } );
@@ -490,10 +517,11 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
         // starts, and an install failure can happen after the main process changed some data.
         let isSavingSounds = true;
 
-        forkJoin( importTasks ).pipe(
+        this.installSubscription = concat( ...importTasks ).pipe(
+            toArray(),
             switchMap( results => {
                 isSavingSounds = false;
-                this.libraryService.setBusyStep( packageId, 'Saving package' );
+                this.libraryService.startSavingTriggers();
 
                 // The users of a skipped sound are found before the remap clears its id from them.
                 const soundItems = buildSkippedSoundItems( getSkippedSounds( results.slice( 1 ) ), triggerPackage.model?.triggers );
@@ -512,7 +540,7 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
                         this.isInstalled = installResult.installComplete;
                     } ) );
             } ),
-            finalize( () => this.libraryService.endBusy( packageId ) )
+            finalize( () => this.libraryService.endBusy() )
         ).subscribe( {
             error: error => {
                 if ( isSavingSounds ) {
@@ -522,6 +550,7 @@ export class TriggerPackageDetailsComponent implements OnInit, OnChanges, OnDest
                 }
                 // Data may have changed before the failure, so the message does not say otherwise.
                 console.error( 'Could not install a package.', error );
+                this.readInstalledState( packageId );
                 this.snackBar.open( 'Install failed. Try again.', 'dismiss', { duration: 5000 } );
             }
         } );

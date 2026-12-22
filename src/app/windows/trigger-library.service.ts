@@ -1,6 +1,6 @@
 import { Injectable } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, of, Subject, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import * as _ from 'lodash-es';
 import { environment } from 'src/environments/environment';
 import { PackageFileModel, TriggerPackageListModel, TriggerPackageMetaModel, TriggerPackageModel, TriggerPackageTransferModel, TriggerPackageVersionInfoModel } from '../core.model';
@@ -9,25 +9,20 @@ import { DialogService } from '../dialogs/dialog.service';
 import { IpcService } from '../ipc.service';
 
 /**
- * What a package is busy with: an install or a removal, and the step it is on.
+ * The install or removal in progress, and the step it is on. The user can cancel it, and leave the
+ * package view, only while isCancellable is true.
  */
 export interface PackageBusyState {
     operation: 'install' | 'remove';
     stepText: string;
+    isCancellable: boolean;
 }
 
 @Injectable()
 export class TriggerLibraryService {
 
     private readonly packageDetailsCache: Record<string, TriggerPackageMetaModel> = {};
-    private readonly busyPackages: Record<string, PackageBusyState> = {};
-    private readonly busyEndedSubject: Subject<string> = new Subject<string>();
-
-    /**
-     * Emits the id of a package when its install or removal ends. A details view that was
-     * rebuilt during the operation uses it to read the installed state again.
-     */
-    public readonly busyEnded: Observable<string> = this.busyEndedSubject.asObservable();
+    private busyState: PackageBusyState | undefined;
 
     constructor( private httpClient: HttpClient, private dialogService: DialogService, private ipcService: IpcService ) { }
     
@@ -41,15 +36,15 @@ export class TriggerLibraryService {
 
 
     /**
-     * Marks a package as busy. The service lives as long as the library window, but the package
-     * details view is recreated for each package. Keeping the state here lets an install go on
-     * after the user goes back to the list, and the reopened view still shows it.
+     * Marks an install or a removal as in progress. The state is here because the overlay choice
+     * dialog of the library window also changes the step text. An install starts as cancellable.
+     * A removal is one step in the main process, so the user can not cancel it.
      *
-     * @param packageId The id of the package that starts the operation.
      * @param operation The operation that starts.
      */
-    public startBusy( packageId: string, operation: 'install' | 'remove' ): void {
-        this.busyPackages[ packageId ] = { operation, stepText: '' };
+    public startBusy( operation: 'install' | 'remove' ): void {
+        const isInstall = operation === 'install';
+        this.busyState = { operation, stepText: isInstall ? 'Installing…' : 'Removing…', isCancellable: isInstall };
     }
 
 
@@ -62,15 +57,13 @@ export class TriggerLibraryService {
 
 
     /**
-     * Changes the step text that is shown for a busy package.
+     * Changes the step text of the operation in progress.
      *
-     * @param packageId The id of the busy package.
      * @param stepText The text of the new step.
      */
-    public setBusyStep( packageId: string, stepText: string ): void {
-        const busyState = this.busyPackages[ packageId ];
-        if ( busyState !== undefined ) {
-            busyState.stepText = stepText;
+    public setBusyStep( stepText: string ): void {
+        if ( this.busyState !== undefined ) {
+            this.busyState.stepText = stepText;
         }
     }
 
@@ -84,17 +77,14 @@ export class TriggerLibraryService {
 
 
     /**
-     * Changes the step text of every install in progress. The overlay choice dialog does not know
-     * which package asked for the overlay, and only one install can run at a time.
-     *
-     * @param stepText The text of the new step.
+     * Starts the step that saves the triggers. The main process can not stop this step, so the
+     * user can not cancel the install from here on.
      */
-    public setInstallStepForAll( stepText: string ): void {
-        Object.keys( this.busyPackages ).forEach( packageId => {
-            if ( this.busyPackages[ packageId ].operation === 'install' ) {
-                this.busyPackages[ packageId ].stepText = stepText;
-            }
-        } );
+    public startSavingTriggers(): void {
+        if ( this.busyState !== undefined ) {
+            this.busyState.isCancellable = false;
+            this.busyState.stepText = 'Saving triggers…';
+        }
     }
 
 
@@ -107,14 +97,11 @@ export class TriggerLibraryService {
 
 
     /**
-     * Clears the busy state of a package. Every end of an operation must call this, or the
-     * buttons of the package stay disabled.
-     *
-     * @param packageId The id of the package whose operation ended.
+     * Clears the busy state. Every end of an operation must call this, or the buttons stay
+     * disabled.
      */
-    public endBusy( packageId: string ): void {
-        delete this.busyPackages[ packageId ];
-        this.busyEndedSubject.next( packageId );
+    public endBusy(): void {
+        this.busyState = undefined;
     }
 
 
@@ -127,12 +114,10 @@ export class TriggerLibraryService {
 
 
     /**
-     * Returns the busy state of a package, or undefined when the package is not busy.
-     *
-     * @param packageId The id of the package.
+     * Returns the operation in progress, or undefined when there is none.
      */
-    public getBusyState( packageId: string ): PackageBusyState | undefined {
-        return this.busyPackages[ packageId ];
+    public getBusyState(): PackageBusyState | undefined {
+        return this.busyState;
     }
 
 
@@ -145,11 +130,11 @@ export class TriggerLibraryService {
 
 
     /**
-     * Returns true when any package is busy. The install and remove replies of the main process
-     * do not name the package, so two operations at the same time could get each other's reply.
+     * Returns true when the user must stay on the package view, because the operation in progress
+     * can not be cancelled.
      */
-    public isAnyPackageBusy(): boolean {
-        return Object.keys( this.busyPackages ).length > 0;
+    public isLeaveLocked(): boolean {
+        return this.busyState !== undefined && !this.busyState.isCancellable;
     }
 
 

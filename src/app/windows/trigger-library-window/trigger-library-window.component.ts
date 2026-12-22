@@ -136,16 +136,15 @@ export class TriggerLibraryWindowComponent implements OnInit {
 
     /**
      * Opens the overlay mapping dialog whenever an install needs an overlay the user does not have.
-     * Lives in the window, not the package details view, because that view is recreated per package
-     * and an install in progress must still get its dialog after the user goes back to the list.
+     * Lives in the window, so one listener serves every install, whichever package view started it.
      * The window lives as long as the subscription, so it is never unsubscribed.
      */
     private listenForMissingPackageOverlay(): void {
         this.ipcService.missingPackageOverlayFound().subscribe( packageOverlay => {
-            this.libraryService.setInstallStepForAll( 'Waiting for overlay choice…' );
+            this.libraryService.setBusyStep( 'Waiting for overlay choice…' );
             this.dialogService.showMapPackageOverlayDialog( packageOverlay ).subscribe( overlay => {
                 if ( overlay ) {
-                    this.libraryService.setInstallStepForAll( 'Saving package' );
+                    this.libraryService.setBusyStep( 'Saving triggers…' );
                     this.ipcService.packageOverlayMapped( packageOverlay.overlayId, overlay.overlayId );
                 } else {
                     // The main process answers the cancel, and the install ends without a message
@@ -319,10 +318,14 @@ export class TriggerLibraryWindowComponent implements OnInit {
 
     /**
      * Selects the given category, allowing the fitler to remove packages not in the category.
+     * A category click leaves the package view, so it does nothing while that view is locked.
      * 
      * @param category The category to select.
      */
     selectCategory( category: string ) {
+        if ( this.libraryService.isLeaveLocked() ) {
+            return;
+        }
         this._tagOptions = null;
         this.category = this.panel === LibraryPanels.browse && this.isCategorySelected( category ) ? null : category;
         this.panel = LibraryPanels.browse;
