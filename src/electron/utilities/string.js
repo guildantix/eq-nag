@@ -1017,6 +1017,172 @@ function getCurrentClockTime() {
 
 
 /**
+ * @type {Intl.NumberFormat | null} The formatter of the .number modifier. Created on first use,
+ *       because a new formatter is slow and most triggers never use the modifier.
+ */
+let shortCodeNumberFormatter = null;
+/** @type {string | undefined} The locale tag of the player's Windows region setting. */
+let shortCodeNumberLocale = undefined;
+/**
+ * Finds a short code with 1 to 3 modifiers.  The code is S, S1, N, N1, C or TS, with up to 3
+ * digits.  The pattern is bounded, so it cannot run for a long time on odd text.  A plain {S1}
+ * has no dot and never matches.  Example: in "{S1.lower.capitalize} is slowed" the code is
+ * "S1" and the modifiers are ".lower.capitalize".
+ */
+const shortCodeModifierPattern = /\{(S[0-9]{0,3}|N[0-9]{0,3}|C|TS)((?:\.(?:number|upper|lower|capitalize)){1,3})\}/gi;
+/** Matches a whole number, with optional sign and decimals, like -1234 or 1234.5. */
+const shortCodeNumberTextPattern = /^-?[0-9]+(?:\.[0-9]+)?$/;
+
+
+
+
+
+
+
+
+
+
+/**
+ * Sets the locale that the .number short code modifier uses for its digit groups.  The main
+ * process reads the Windows region setting, because the log watcher window cannot read it.
+ *
+ * @param {string | undefined} localeTag A locale tag like en-US.  An unknown tag selects the
+ *        default locale.
+ */
+function setShortCodeNumberLocale( localeTag ) {
+    shortCodeNumberLocale = localeTag || undefined;
+    shortCodeNumberFormatter = null;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Formats a captured number with digit group separators and no decimals, for the .number modifier.
+ * Text that is not a number stays as it is. A number with more than 15 digits uses BigInt,
+ * because a normal number would lose its last digits.
+ *
+ * @param {string} text The captured value, like 1234567.
+ * @returns {string} The formatted value, like 1,234,567 in the en-US locale.
+ */
+function formatShortCodeNumber( text ) {
+    const trimmedText = text.trim();
+    if ( !shortCodeNumberTextPattern.test( trimmedText ) ) {
+        return text;
+    }
+
+    if ( shortCodeNumberFormatter === null ) {
+        try {
+            shortCodeNumberFormatter = new Intl.NumberFormat( shortCodeNumberLocale, { maximumFractionDigits: 0 } );
+        } catch ( error ) {
+            shortCodeNumberFormatter = new Intl.NumberFormat( undefined, { maximumFractionDigits: 0 } );
+        }
+    }
+
+    const dotIndex = trimmedText.indexOf( '.' );
+    const wholeText = dotIndex === -1 ? trimmedText : trimmedText.substring( 0, dotIndex );
+    const wholeDigitCount = wholeText.startsWith( '-' ) ? wholeText.length - 1 : wholeText.length;
+    if ( wholeDigitCount > 15 ) {
+        // Round half away from zero, the same as Intl does for the normal path.
+        let wholeValue = BigInt( wholeText );
+        if ( dotIndex !== -1 && trimmedText.charCodeAt( dotIndex + 1 ) >= 53 ) {
+            wholeValue += wholeText.startsWith( '-' ) ? -1n : 1n;
+        }
+        return shortCodeNumberFormatter.format( wholeValue );
+    }
+
+    const number = Number( trimmedText );
+    // Without this, -0.4 would show as "-0".
+    return shortCodeNumberFormatter.format( Math.abs( number ) < 0.5 ? 0 : number );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Applies the modifiers of a short code to its value, from left to right.
+ *
+ * @param {string} value The value the plain short code gives.
+ * @param {string} modifierText The modifiers with their dots, like .lower.capitalize.
+ * @returns {string} The changed value.
+ */
+function applyShortCodeModifiers( value, modifierText ) {
+    const modifiers = modifierText.toLowerCase().split( '.' );
+    for ( const modifier of modifiers ) {
+        if ( modifier === 'number' ) {
+            value = formatShortCodeNumber( value );
+        } else if ( modifier === 'upper' ) {
+            value = value.toUpperCase();
+        } else if ( modifier === 'lower' ) {
+            value = value.toLowerCase();
+        } else if ( modifier === 'capitalize' ) {
+            value = value.charAt( 0 ).toUpperCase() + value.substring( 1 );
+        }
+    }
+
+    return value;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Replaces short codes that have modifiers, like {S1.upper}, with their changed values.
+ * It runs before the {L} code is inserted, so a log line that contains such text stays as typed.
+ *
+ * @param {string} value The string literal.
+ * @param {string} characterName The name of the current character.
+ * @param {number} duration The duration in seconds.
+ * @param {Record<string, string>} groups The named groups dictionary.
+ * @returns {string} The string with the modified short codes replaced.
+ */
+function parseShortCodeModifiersToLiteral( value, characterName, duration, groups ) {
+    return value.replace( shortCodeModifierPattern, ( token, code, modifierText ) => {
+        code = code.toUpperCase();
+        let plainValue;
+        if ( code === 'C' ) {
+            plainValue = characterName;
+        } else if ( code === 'TS' ) {
+            plainValue = getDurationLabel( duration );
+        } else if ( groups && code in groups ) {
+            plainValue = groups[ code ];
+        } else {
+            // The group is not in this match, so the code stays as typed.
+            return token;
+        }
+
+        return applyShortCodeModifiers( plainValue === undefined || plainValue === null ? '' : String( plainValue ), modifierText );
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Transforms the given string so that the matched short code values are rendered into the string.
  * 
  * @param {string} value The string literal.
@@ -1030,6 +1196,10 @@ function getCurrentClockTime() {
  */
 function parseShortCodeValuesToLiteral( value, characterName, duration, groups, logEntry, logTime ) {
     if ( value ) {
+        // A dot is needed for a modifier, so most texts skip this step.
+        if ( value.indexOf( '.' ) !== -1 ) {
+            value = parseShortCodeModifiersToLiteral( value, characterName, duration, groups );
+        }
         value = value.replace( /{TS}/gi, getDurationLabel( duration ) );
         value = value.replace( /{C}/gi, characterName );
         // Before {L}, so a "{LOGTIME}" typed inside the log line stays as typed.
@@ -1672,6 +1842,7 @@ let StringUtilities = {
     parseSequentialGroups: parseSequentialGroups,
     parsePhoneticTransformsToLiteral: parsePhoneticTransformsToLiteral,
     parseShortCodeValuesToLiteral: parseShortCodeValuesToLiteral,
+    setShortCodeNumberLocale: setShortCodeNumberLocale,
     getEscapedString: getEscapedString,
     parseShortCodesToRegex: parseShortCodesToRegex,
     fillCharacterName: fillCharacterName,

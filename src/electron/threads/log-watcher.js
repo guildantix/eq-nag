@@ -942,6 +942,11 @@ function LogWatcher(character, logPosition) {
 
     ipcRenderer.send( 'settings:get:persistent-storage', null );
 
+    ipcRenderer.on( 'app:get:system-locale', ( e, localeTag ) => {
+        StringUtilities.setShortCodeNumberLocale( localeTag );
+    } );
+    ipcRenderer.send( 'app:get:system-locale', null );
+
     speechSynthesis.onvoiceschanged = () => {
         voiceOptions = speechSynthesis.getVoices();
     };

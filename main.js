@@ -754,6 +754,12 @@ ipcMain.on( 'app:log:info', ( event, data ) => {
     log.info( data );
 } );
 
+// The log watcher window cannot read the Windows region setting, so it asks for it here.
+// The {S1.number} short code uses it for digit groups.
+ipcMain.on( 'app:get:system-locale', ( event ) => {
+    event.sender.send( 'app:get:system-locale', app.getSystemLocale() );
+} );
+
 var quitCalled = false;
 ipcMain.on( 'app:quit', async ( event, forceQuit ) => {
     if ( forceQuit === true || !logBootstrap.isBackupProcessing ) {
