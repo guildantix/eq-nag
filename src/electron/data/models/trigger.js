@@ -339,6 +339,10 @@ class TriggerAction {
     variableName = null;
     /** @type {string} */
     storeLiteralDefinition = null;
+    /** @type {string} */
+    storeValueText = null;
+    /** @type {boolean} */
+    alwaysReplaceValue = false;
     /** @type {boolean} */
     onlyStoreUsedValues = false;
     /** @type {boolean} */
