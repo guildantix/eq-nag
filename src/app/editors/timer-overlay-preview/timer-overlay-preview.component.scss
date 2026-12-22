@@ -1,5 +1,5 @@
 // Mirrors the Timer overlay in the overlay window (src/electron/threads/renderer.html). Copy
-// changes to its .dot-text, .progress and .mob-dot-group styles here.
+// changes to its .dot-text, .progress, .grouped-mobs and .mob-dot-group styles here.
 :host {
     display: block;
     width: 70%;
@@ -28,6 +28,11 @@
         justify-content: flex-end;
     }
 
+    .timer-groups {
+        // Without groups, the one group acts as the whole list.
+        display: contents;
+    }
+
     .timer-group {
         display: flex;
         flex-flow: column nowrap;
@@ -37,9 +42,33 @@
         flex-flow: column-reverse nowrap;
     }
 
+    &.grouped .timer-groups {
+        // As in the overlay: groups sit side by side while they fit, and wrap when they do not.
+        display: grid;
+        grid-template-columns: repeat( auto-fit, minmax( var( --item-min-width ), 1fr ) );
+        grid-auto-rows: min-content;
+        grid-gap: 5px;
+    }
+
     &.grouped .timer-group {
         // Added to the icon column padding, as in the overlay.
         margin-left: 25px;
+    }
+
+    &.reverse.grouped .timer-groups,
+    &.reverse.grouped .timer-group {
+        // The overlay turns the grid and then each group by 180 degrees. Thus the groups fill from
+        // the bottom right, and the text in each group stays upright. Without this, the preview
+        // shows the groups in the opposite order.
+        transform: rotate( 180deg );
+    }
+
+    &.reverse.grouped .timer-group {
+        direction: ltr;
+    }
+
+    &.grouped .timer-item {
+        min-width: var( --item-min-width );
     }
 
     .timer-group-header {
