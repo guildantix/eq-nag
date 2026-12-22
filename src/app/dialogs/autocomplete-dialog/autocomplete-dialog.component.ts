@@ -46,7 +46,27 @@ export class AutoCompleteDialogComponent implements OnInit {
 
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Finds the options that match the text in the input. The search finds nothing for empty
+     * text, so the dialog can ask for all options in that case.
+     *
+     * @param value The text in the input.
+     * @returns The options to show in the list.
+     */
     private _filter( value: string ): string[] {
+        if ( this.data.showAllOptionsWhenEmpty && ( value ?? '' ).trim() === '' ) {
+            return this.options;
+        }
+
         const fuseConfig = {
             includeScore: true
         };
