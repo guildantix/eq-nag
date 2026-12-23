@@ -636,7 +636,7 @@ export class CombatStatisticsComponent implements OnInit {
             return;
         }
         this.dialogService
-            .showAutocompleteDialog( 'Select Player Class', [], CharacterClassNames, undefined, `Select the class for ${name}` )
+            .showAutocompleteDialog( 'Select Player Class', [], CharacterClassNames, undefined, `Select the class for ${name}`, true )
             .subscribe( className => {
                 if ( CharacterClassNames.includes( className ) ) {
                     player.className = className;

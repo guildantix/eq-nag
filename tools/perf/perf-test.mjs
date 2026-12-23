@@ -206,6 +206,7 @@ async function seedProfile( profile ) {
 
     // Triggers that fire often in raids: overlay text and timers.
     await trigger( 'Holy light', '^{S} is surrounded by a holy light\\.$', text( '<span style="color: gold">{S}</span> holy light', 3 ) );
+    await trigger( 'Formatted name', '^{S} is surrounded by a holy light\\.$', text( '{S.upper} {S.lower.capitalize}', 3 ) );
     await trigger( 'Lethal', '^{S} becomes lethal\\.$', timer( '{S} lethal', 30 ) );
     await trigger( 'Struck by magic', '^{S} is struck by magic\\.$', timer( 'Magic on {S}', 18 ) );
     await trigger( 'Big hit', '^You \\w+ {S} for {N>=150000} points of damage\\.', text( 'BIG {N}', 2 ) );

@@ -736,8 +736,11 @@ export class DialogService {
      * @param options The available options.
      * @param label Placeholder/label for the input.
      * @param hint Any additional information related to the request and how to fulfill it.
+     * @param showAllOptionsWhenEmpty Shows all options while the input is empty.
+     * @returns The text that the user confirmed, or null after a cancel.
      */
-    public showAutocompleteDialog( title: string, message: string | string[], options: string[], label?: string, hint?: string, ): Observable<string> {
+    public showAutocompleteDialog( title: string, message: string | string[], options: string[], label?: string, hint?: string,
+        showAllOptionsWhenEmpty: boolean = false ): Observable<string> {
         let data: AutocompleteDialogModel = new AutocompleteDialogModel();
         
         data.title = title;
@@ -745,6 +748,7 @@ export class DialogService {
         data.label = label;
         data.hint = hint;
         data.options = options;
+        data.showAllOptionsWhenEmpty = showAllOptionsWhenEmpty;
 
         return this.dialog.open<AutoCompleteDialogComponent, any, string>( AutoCompleteDialogComponent, {
             width: '450px',
