@@ -11,13 +11,26 @@
 
 <ng-template [ngIf]="package != null">
     <div class="package-action-bar">
-        <button mat-button class="color-green" (click)="backRequested.emit()"><mat-icon>chevron_left</mat-icon> Back</button>
+        <button mat-button class="color-green" [disabled]="isLeaveLocked" (click)="backRequested.emit()"><mat-icon>chevron_left</mat-icon> Back</button>
         <span class="spacer"></span>
-        <button mat-button color="accent" *ngIf="isAuthor" (click)="onUpdatePackageClick()"><mat-icon class="material-icons-outlined">edit</mat-icon> Update Package</button>
+        <button mat-button color="accent" *ngIf="isAuthor" [disabled]="isBusy" (click)="onUpdatePackageClick()"><mat-icon class="material-icons-outlined">edit</mat-icon> Update Package</button>
         <button mat-button class="color-blue" (click)="copyQuickSharePackage()"><mat-icon class="material-icons-outlined">publish</mat-icon> Copy Quick Share Code</button>
-        <button mat-button color="warn" *ngIf="isAuthor" (click)="deletePackage()"><mat-icon class="material-icons-outlined">clear</mat-icon> Delete Package</button>
-        <button mat-button color="warn" (click)="uninstallPackage()" *ngIf="isInstalled"><mat-icon class="material-icons-outlined">clear</mat-icon> Remove</button>
-        <button mat-button color="accent" (click)="installPackage()" *ngIf="!isInstalled"><mat-icon class="material-icons-outlined">cloud_download</mat-icon> Install</button>
+        <button mat-button color="warn" *ngIf="isAuthor" [disabled]="isBusy" (click)="deletePackage()"><mat-icon class="material-icons-outlined">clear</mat-icon> Delete Package</button>
+        <button mat-button color="warn" (click)="uninstallPackage()" *ngIf="isInstalled" [disabled]="isBusy">
+            <mat-spinner *ngIf="busyState?.operation === 'remove'" class="busy-spinner" [diameter]="18" color="warn"></mat-spinner>
+            <mat-icon *ngIf="busyState?.operation !== 'remove'" class="material-icons-outlined">clear</mat-icon>
+            {{ busyState?.operation === 'remove' ? 'Removing…' : 'Remove' }}
+        </button>
+        <button mat-button color="accent" (click)="installPackage()" *ngIf="!isInstalled" [disabled]="isBusy">
+            <mat-spinner *ngIf="busyState?.operation === 'install'" class="busy-spinner" [diameter]="18" color="accent"></mat-spinner>
+            <mat-icon *ngIf="busyState?.operation !== 'install'" class="material-icons-outlined">cloud_download</mat-icon>
+            {{ busyState?.operation === 'install' ? 'Installing…' : 'Install' }}
+        </button>
+    </div>
+
+    <div class="busy-status" *ngIf="isBusy">
+        <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+        <div class="busy-step">{{ busyState.stepText }}</div>
     </div>
 
     <div class="package-body">

@@ -7,6 +7,7 @@ import * as _ from 'lodash-es';
 import { TriggerLibraryService } from '../trigger-library.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { forkJoin, Observable, Observer } from 'rxjs';
+import { finalize, tap } from 'rxjs/operators';
 import { MatChipInputEvent } from '@angular/material/chips';
 import { getPackageImportProperties } from 'src/app/core.decorators';
 import { ColoredString } from 'src/app/dialogs/dialog.model';
@@ -36,6 +37,8 @@ export class NewTriggerPackageComponent implements OnInit {
     public deletedTriggerIds: string[] = [];
     public categories: string[] = TriggerPackageCategories;
     public editName: boolean = false;
+    /** True from the moment the save starts until it ends. The footer buttons use it. */
+    public isSaving: boolean = false;
 
     private _selectedCategory: string = null;
     @Input() public set selectedCategory( value: string ) {
@@ -1039,6 +1042,9 @@ export class NewTriggerPackageComponent implements OnInit {
             
             if ( cont ) {
 
+                // The folder dialog can be cancelled, so the busy state starts only after it.
+                this.isSaving = true;
+
                 // Grab all of the files used.  They are only kept on the package once the sizes
                 // are accepted.
                 const packageFiles = this.package.files ? this.package.files.slice() : [];
@@ -1051,7 +1057,11 @@ export class NewTriggerPackageComponent implements OnInit {
                     this.ipcService.getPrimaryDisplay(),
                 ];
         
-                forkJoin( dataObservables ).subscribe( ( [ audioFiles, detrimentalOverlayId, beneficialOverlayId, textOverlayId, overlays, primaryDisplay ]: [ PackageFileModel[], string, string, string, OverlayWindowModel[], Electron.Display ] ) => {
+                // The work runs in tap, so a throw in it becomes an error and the save ends.
+                forkJoin( dataObservables ).pipe( tap( (
+                    [ audioFiles, detrimentalOverlayId, beneficialOverlayId, textOverlayId, overlays, primaryDisplay ]:
+                    [ PackageFileModel[], string, string, string, OverlayWindowModel[], Electron.Display ]
+                ) => {
             
                     this.package.model.packageOverlays = [];
             
@@ -1094,6 +1104,7 @@ export class NewTriggerPackageComponent implements OnInit {
                     // A package is limited in the size of each sound and of all sounds together.
                     const sizeProblem = findSoundSizeProblem( packageFiles );
                     if ( sizeProblem ) {
+                        this.isSaving = false;
                         this.snackBar.open( `${sizeProblem} Remove it from the package or use a smaller sound.`, 'dismiss', { duration: 8000 } );
                         return;
                     }
@@ -1104,6 +1115,12 @@ export class NewTriggerPackageComponent implements OnInit {
 
                     this.savePackage();
 
+                } ) ).subscribe( {
+                    error: error => {
+                        console.error( 'Could not prepare a package for saving.', error );
+                        this.isSaving = false;
+                        this.snackBar.open( 'The package could not be saved. Try again.', 'dismiss', { duration: 5000 } );
+                    }
                 } );
             
             }
@@ -1126,29 +1143,39 @@ export class NewTriggerPackageComponent implements OnInit {
      */
     savePackage(): void {
         if ( this._pkgId != null ) {
-            this.libraryService.updatePackage( this.authorId, this.package, this.notes ).subscribe( pkg => {
-                if ( pkg ) {
-                    this.snackBar.open( `Update successful!  ${this.iconWarning}`.trim(), 'dismiss', { duration: this.iconWarning ? 15000 : 5000 } );
-                    this.triggerPackage.emit( pkg );
-                    this.package = new TriggerPackageMetaModel();
-                    this.package.category = this._selectedCategory;
-                } else {
-                    this.dialogService.showErrorDialog( 'Sync Error', 'Could not update the package' );
-                }
-            } );
-        } else {
-            this.libraryService.createPackage( this.authorId, this.package, this.notes ).subscribe( pkg => {
-                if ( pkg ) {
-                    if ( this.iconWarning ) {
-                        this.snackBar.open( `Package created.  ${this.iconWarning}`, 'dismiss', { duration: 15000 } );
+            this.libraryService.updatePackage( this.authorId, this.package, this.notes )
+                .pipe( finalize( () => this.isSaving = false ) )
+                .subscribe( pkg => {
+                    if ( pkg ) {
+                        this.snackBar.open( `Update successful!  ${this.iconWarning}`.trim(), 'dismiss', { duration: this.iconWarning ? 15000 : 5000 } );
+                        this.triggerPackage.emit( pkg );
+                        this.package = new TriggerPackageMetaModel();
+                        this.package.category = this._selectedCategory;
+                    } else {
+                        this.dialogService.showErrorDialog( 'Sync Error', 'Could not update the package' );
                     }
-                    this.triggerPackage.emit( pkg );
-                    this.package = new TriggerPackageMetaModel();
-                    this.package.category = this._selectedCategory;
-                } else {
-                    this.dialogService.showErrorDialog( 'Sync Error', 'Could not create the package' );
-                }
-            } );
+                }, error => {
+                    // The library service already showed the error dialog.
+                    console.error( 'Could not update a package.', error );
+                } );
+        } else {
+            this.libraryService.createPackage( this.authorId, this.package, this.notes )
+                .pipe( finalize( () => this.isSaving = false ) )
+                .subscribe( pkg => {
+                    if ( pkg ) {
+                        if ( this.iconWarning ) {
+                            this.snackBar.open( `Package created.  ${this.iconWarning}`, 'dismiss', { duration: 15000 } );
+                        }
+                        this.triggerPackage.emit( pkg );
+                        this.package = new TriggerPackageMetaModel();
+                        this.package.category = this._selectedCategory;
+                    } else {
+                        this.dialogService.showErrorDialog( 'Sync Error', 'Could not create the package' );
+                    }
+                }, error => {
+                    // The library service already showed the error dialog.
+                    console.error( 'Could not create a package.', error );
+                } );
         }
     }
 

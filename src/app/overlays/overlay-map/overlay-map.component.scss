@@ -78,8 +78,9 @@
     &.resizing-nw, &.resizing-se { cursor: nwse-resize; }
 
     // Invisible grab areas along the inside of the border. Corners come last so they sit on top
-    // of the edges where the two meet.
-    .resize-handle {
+    // of the edges where the two meet. The name is not "resize-handle", because a global style
+    // with that name paints the editor handles white and would cover the overlay names.
+    .map-resize-handle {
         position: absolute;
         z-index: 1;
 

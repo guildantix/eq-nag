@@ -359,6 +359,14 @@ const playerWhoRgx = whoLineRegex;
 // Sample: "[60 Warlord (Warrior)] Soandso (Group: 3)"
 const playerWhoRaidRgx = /^(OFFLINEMODE)?\[(?<level>\d+)\s(?<classTitleOrName>.+?)\s\((?<classRealName>[^()]+?)\)\]\s(?<player>\S+)\s\(Group:\s(?<group>\d+|None)\)/i;
 
+// /who and raid filter output of a player who uses /anon or /role.  The line has no level, class
+// or race that Nag can use, so only the name is captured.  An EverQuest name is one capitalised
+// word of letters.  The race, the guild and the raid group are optional.  Samples:
+// "[ANONYMOUS] Soandso <Some Guild>"
+// "[ANONYMOUS] Soandso (Gnome) <Some Guild> ZONE: tutorial"
+// "[ANONYMOUS] Soandso (Group: 2)"
+const playerWhoAnonymousRgx = /^(?:OFFLINEMODE)?\[ANONYMOUS\]\s(?<player>[A-Z][a-z]+)(?:\s\([^()]+\))?(?:\s<[^<>]+>)?(?:\s|$)/;
+
 
 
 
@@ -1556,12 +1564,19 @@ class CombatParser {
                 }
             }
 
-            const playerWho = executCombatRgx( playerWhoRaidRgx, lines[ i ] ) ?? executCombatRgx( this._playerWhoRgx, lines[ i ] );
+            // The anonymous pattern is tried last, so normal lines never pay for it.
+            const playerWho = executCombatRgx( playerWhoRaidRgx, lines[ i ] ) ?? executCombatRgx( this._playerWhoRgx, lines[ i ] ) ??
+                executCombatRgx( playerWhoAnonymousRgx, lines[ i ] );
             if ( playerWho !== null && playerWho.groups != null && playerWho.groups.player != null ) {
+                // Only the anonymous pattern has no level group.
+                const isAnonymousWho = playerWho.groups.level === undefined;
                 const playerName = playerWho.groups.player;
-                const playerClassName = playerWho.groups.classAbbrv ?
-                    getEverQuestClassName( playerWho.groups.classAbbrv ) :
-                    ( playerWho.groups.classRealName ?? getEverQuestClassFromTitle( playerWho.groups.classTitleOrName ) );
+                let playerClassName = '';
+                if ( isAnonymousWho === false ) {
+                    playerClassName = playerWho.groups.classAbbrv ?
+                        getEverQuestClassName( playerWho.groups.classAbbrv ) :
+                        ( playerWho.groups.classRealName ?? getEverQuestClassFromTitle( playerWho.groups.classTitleOrName ) );
+                }
 
                 if ( this._verifiedPlayers.indexOf( playerName ) === -1 ) {
                     this._verifiedPlayers.push( playerName );
@@ -1572,12 +1587,14 @@ class CombatParser {
                 }
 
                 if ( this._playerInfos[ playerName ] == null ) {
+                    // An unknown value is 0 or an empty text, as the Combat Statistics screen
+                    // expects: its class search calls text methods on the class name.
                     this._playerInfos[ playerName ] = {
-                        level: +playerWho.groups.level,
+                        level: isAnonymousWho ? 0 : +playerWho.groups.level,
                         className: playerClassName,
-                        raceName: playerWho.groups.raceName,
+                        raceName: isAnonymousWho ? '' : playerWho.groups.raceName,
                     };
-                } else {
+                } else if ( isAnonymousWho === false ) {
                     this._playerInfos[ playerName ].level = +playerWho.groups.level;
                     this._playerInfos[ playerName ].className = playerClassName;
                     this._playerInfos[ playerName ].raceName = playerWho.groups.raceName;
@@ -1586,7 +1603,7 @@ class CombatParser {
                 // If the player is in the character list and their class doesn't match their
                 // profile, save the class that the /who line shows.
                 const myCharacter = this._myCharacters.find( f => f.name === playerName && f.server === this._serverName );
-                if ( myCharacter !== null && myCharacter !== undefined && this.reportClassChanges === true ) {
+                if ( isAnonymousWho === false && myCharacter !== null && myCharacter !== undefined && this.reportClassChanges === true ) {
                     const playerClassAbbr = getEverQuestClassAbbreviation( this._playerInfos[ playerName ].className );
                     if ( myCharacter.class !== playerClassAbbr ) {
                         ipcRenderer.send( 'character:update:class', {

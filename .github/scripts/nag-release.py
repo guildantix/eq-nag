@@ -103,10 +103,16 @@ def release_source():
 
 def change_lines( since, until ):
     """One line per commit that changed the app (src/ or main.js)."""
-    log = run( 'git', 'log', '--no-merges', '--reverse', '--format=%s%x1f%an', f'{since}..{until}', '--', 'src', 'main.js' )
+    log = run( 'git', 'log', '--no-merges', '--reverse', '--format=%s%x1f%an%x1e', f'{since}..{until}', '--', 'src', 'main.js' )
     lines = []
-    for entry in log.splitlines():
+    # Each commit ends with \x1e, not a line break: a pull request title pasted on
+    # Windows can put a carriage return inside the subject, and Python reads it as one.
+    for entry in log.split( '\x1e' ):
+        if not entry.strip():
+            continue
         subject, author = entry.split( '\x1f' )
+        subject = ' '.join( subject.split() )
+        author = author.strip()
         lines.append( f'- {subject}' + ( '' if author == THIS_REPO_AUTHOR else f' ({author})' ) )
     return lines
 

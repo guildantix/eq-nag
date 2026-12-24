@@ -2,7 +2,7 @@ import { Injectable, NgZone } from '@angular/core';
 import * as Electron from 'electron';
 import { UpdateInfo } from 'electron-updater';
 import { Observable, Observer, ReplaySubject, Subject } from 'rxjs';
-import { map, catchError } from 'rxjs/operators';
+import { map, catchError, timeout } from 'rxjs/operators';
 import { DataTickModel, DkpEntryModel, TriggerModel, OverlayWindowModel, ActionTypes, FocusEffectSettings, CharacterModel, BasicError, TriggerFolder, FileModel, Tag, AuthorModel, PackageFileModel, TriggerPackageMetaModel, TriggerPackageVersion, FctStylesModel, OverlayBoundsChangedEventArgs, DialogEventArgs, QuickShareMetaModel, LogFileLocation, IpcMessage, DeathRecapPreferences, QuickShareAuthorListTypes, Progress, QuitFailureData, DuplicateTriggerAction, ScrapedSpell, ScrapedClickEffect, TriggerParseHistoryModel, SimulationProgress, FctCombatGroup, CombatTypes, StylePropertiesModel, CombatAnimations, TriggersProfileModel, ConsoleMessageModel, LogTypes, ServerCombatModel, ProgressModel, ServerConsoleMessage, ChatRoomLinkReceivedEventArgs, RenderTokenModel, TokenChangeModel, ShareInstallReport, ShareInstallResult, SanitizedQuickShare, PushRecapPreferences, ShareFilePayload, ShareFileReadResult, ShareFileSaveResult, PushRecapSummary, PushScanProgress, PushScanStatus, PushTabView, PushScanPickedFile } from './core.model';
 import { GinaConfiguration, GinaTriggerGroups } from './gina.model';
 import { ColorUtility } from './utilities';
@@ -70,6 +70,10 @@ export class IpcService {
     private _onShareFilePathReceived: Observer<string>[] = [];
     private _onOrphanedTriggerWarning: Observer<boolean>[] = [];
     private _onMissingPackageOverlay: Observer<OverlayWindowModel>[] = [];
+    /** Tells a running install that the user answered the overlay choice. True means cancelled. */
+    private readonly overlayChoiceFinished: Subject<boolean> = new Subject<boolean>();
+    /** How long the main process may stay silent before an install or a removal fails. */
+    private readonly packageReplyTimeoutMilliseconds: number = 120000;
     private _onQuitFalure: Observer<QuitFailureData>[] = [];
     private _onBackupProgress: Observer<Progress>[] = [];
     private _simProgress: Record<string, Observer<SimulationProgress>[]> = {};
@@ -648,6 +652,27 @@ export class IpcService {
 
     public packageOverlayMapped( packageOverlayId: string, mappedOverlayId: string ): void {
         this.bridge.ipc.send( `trigger:missing-overlay:${packageOverlayId}`, mappedOverlayId );
+        this.overlayChoiceFinished.next( false );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the main process that the user cancelled the overlay choice, so it stops the install
+     * and answers. Without this message the install waits for the choice forever.
+     *
+     * @param packageOverlayId The id of the overlay the user did not choose.
+     */
+    public packageOverlayCancelled( packageOverlayId: string ): void {
+        this.overlayChoiceFinished.next( true );
+        this.bridge.ipc.send( `trigger:missing-overlay-cancel:${packageOverlayId}`, null );
     }
 
     public orphanedTriggersFound(): Observable<boolean> {
@@ -2339,26 +2364,81 @@ export class IpcService {
 
     /**
      * Installs the given trigger package. The result says which of its triggers were skipped or
-     * corrected, and why.
+     * corrected, and why. The observable ends without a value when the user cancels the overlay
+     * choice, and with an error when the install fails or the main process stays silent.
+     * The time spent in the overlay choice does not count, because the user needs time to choose.
      * 
      * @param triggerPackage The trigger package to install.
      */
     public installTriggerPackage( triggerPackage: TriggerPackageMetaModel ): Observable<ShareInstallResult> {
         const obs: Observable<ShareInstallResult> = new Observable<ShareInstallResult>( ( observer: Observer<ShareInstallResult> ) => {
 
+            let wasCancelled = false;
+            let timeoutHandle: ReturnType<typeof setTimeout> = null;
+
+            const stopWaiting = (): void => {
+                if ( timeoutHandle !== null ) {
+                    clearTimeout( timeoutHandle );
+                    timeoutHandle = null;
+                }
+            };
+
+            const startWaiting = (): void => {
+                stopWaiting();
+                timeoutHandle = setTimeout( () => {
+                    this.ngZone.run( () => observer.error( new Error( 'The install did not finish in time.' ) ) );
+                }, this.packageReplyTimeoutMilliseconds );
+            };
+
+            const promptSubscription = this.missingPackageOverlayFound().subscribe( () => stopWaiting() );
+            const answerSubscription = this.overlayChoiceFinished.subscribe( cancelled => {
+                wasCancelled = cancelled;
+                startWaiting();
+            } );
+
             this.bridge.ipc.once( 'pkg:install', ( e, installComplete: boolean, repairReport: ShareInstallResult ) => {
+                stopWaiting();
                 this.ngZone.run( () => {
-                    observer.next( Object.assign( new ShareInstallResult(), repairReport, { installComplete: installComplete } ) );
-                    observer.complete();
+                    if ( wasCancelled ) {
+                        observer.complete();
+                    } else if ( repairReport === null || repairReport === undefined ) {
+                        // The main process sends no report when the install itself threw an error.
+                        observer.error( new Error( 'The install failed in the main process.' ) );
+                    } else {
+                        observer.next( Object.assign( new ShareInstallResult(), repairReport, { installComplete: installComplete } ) );
+                        observer.complete();
+                    }
                 } );
             } );
+            startWaiting();
             this.bridge.ipc.send( 'pkg:install', triggerPackage );
+
+            return () => {
+                stopWaiting();
+                promptSubscription.unsubscribe();
+                answerSubscription.unsubscribe();
+            };
 
         } );
 
         return obs;
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Removes the given trigger package. The observable emits false when the removal failed, and
+     * ends with an error when the main process stays silent.
+     *
+     * @param packageId The id of the package to remove.
+     */
     public uninstallTriggerPackage( packageId: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
 
@@ -2372,7 +2452,7 @@ export class IpcService {
 
         } );
 
-        return obs;
+        return obs.pipe( timeout( this.packageReplyTimeoutMilliseconds ) );
     }
 
     public isPackageInstalled( packageId: string ): Observable<boolean> {

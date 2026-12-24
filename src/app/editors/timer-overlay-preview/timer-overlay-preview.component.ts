@@ -22,14 +22,120 @@ const sampleSeedSecondsRemaining = [ 1, 5, 9 ];
 
 
 
+/** How many different targets the sample timers use, so the grouped preview shows two groups. */
+const sampleTargetCount = 2;
+
+
+
+
+
+
+
+
+
+
+/** How many different spell names the sample timers cycle through. */
+const sampleSpellCount = 3;
+
+
+
+
+
+
+
+
+
+
+/** Target names the preview picks from. They are EverQuest NPC names, so the preview looks real. */
+const sampleTargetNames: string[] = [
+    'a bat', 'a skeleton', 'a spectre', 'a spider', 'Ambassador D`Vinn', 'Ancient Cyclops', 'Ankhefenmut',
+    'Basher Sklama', 'Bilge Farfathom', 'Bixie Drone', 'Bouncer Hurd', 'Brownie Noble', 'Captain Krasnok', 'Cazel',
+    'Choon', 'Cragbeast Queen', 'Dorn B\'Dynn', 'Emperor Crush', 'Fippy Darkpaw', 'Greater Werewolf', 'Grimfeather',
+    'Jetsam', 'Kizdean Gix', 'Lockjaw', 'Meldrath the Malignant', 'Minotaur Lord', 'Peg Leg', 'Pixie Trickster',
+    'Pyzjn', 'Quillmane', 'Sandgiant Hadden', 'Sergeant Slate', 'Terrorantula',
+];
+
+
+
+
+
+
+
+
+
+
+/** Damage over time spell names the preview picks from, so the bars look like real DoT timers. */
+const sampleSpellNames: string[] = [
+    'Asphyxiate', 'Asystole', 'Bane of Nife', 'Boil Blood', 'Bond of Death', 'Breath of Ro', 'Cascading Darkness',
+    'Cessation of Cor', 'Chords of Dissonance', 'Clinging Darkness', 'Creeping Crud', 'Devouring Darkness',
+    'Disease Cloud', 'Dooming Darkness', 'Drifting Death', 'Drones of Doom', 'Engulfing Darkness', 'Envenomed Bolt',
+    'Flame Lick', 'Funeral Pyre of Kelador', 'Heat Blood', 'Ignite Blood', 'Immolate', 'Plague', 'Pox of Bertoxxulous',
+    'Pyrocruor', 'Scourge', 'Splurt', 'Stinging Swarm', 'Venom of the Snake', 'Vexing Mordinia', 'Winged Death',
+];
+
+
+
+
+
+
+
+
+
+
+/**
+ * Picks different random names from a list, so one preview never shows the same name twice.
+ *
+ * @param names The names to pick from.
+ * @param count How many names to pick.
+ */
+function pickRandomNames( names: string[], count: number ): string[] {
+    const remainingNames = [ ...names ];
+    const pickedNames: string[] = [];
+
+    while ( pickedNames.length < count && remainingNames.length > 0 ) {
+        const index = Math.floor( Math.random() * remainingNames.length );
+        pickedNames.push( remainingNames.splice( index, 1 )[ 0 ] );
+    }
+
+    return pickedNames;
+}
+
+
+
+
+
+
+
+
+
+
 /** A sample timer that is running. */
 interface SampleTimerState {
     /** Counts up from one, so a row keeps its identity while it moves in the list. */
     id: number;
-    /** The sample name shown on the bar, such as "Dot 01". */
+    /** The spell name shown on the bar. */
     name: string;
+    /** The target the sample timer runs on. */
+    target: string;
     /** When the sample timer started, in milliseconds since the epoch. */
     startedAt: number;
+}
+
+
+
+
+
+
+
+
+
+
+/** The sample timers of one target, shown under one header. */
+interface SampleGroupView {
+    /** The target name, or null when the overlay does not group by target. */
+    target: string | null;
+    /** The sample timers of this group, in the order the sort option picks. */
+    timers: SampleTimerView[];
 }
 
 
@@ -45,8 +151,10 @@ interface SampleTimerState {
 interface SampleTimerView {
     /** The id of the sample timer this row belongs to. */
     id: number;
-    /** The sample name shown on the bar. */
+    /** The spell name shown on the bar. */
     name: string;
+    /** The target the sample timer runs on. */
+    target: string;
     /** The width of the bar, from 0 to 1. */
     fraction: number;
     /** The "(4s) " text before the name. */
@@ -90,11 +198,13 @@ export class TimerOverlayPreviewComponent implements OnInit, OnDestroy {
     /** The group header font size in pixels, already limited to fit the preview. */
     @Input() public groupHeaderSize: number = 16;
 
-    /** The bars shown right now, ordered like the overlay lists them. */
-    public sampleTimers: SampleTimerView[] = [];
+    /** The bars shown now: one group per target, or one group for all bars when not grouped. */
+    public sampleGroups: SampleGroupView[] = [];
 
     private _sampleTimerLoopId: number = null;
     private _sampleTimers: SampleTimerState[] = [];
+    private _sampleTargets: string[] = [];
+    private _sampleSpellNames: string[] = [];
     private _nextSampleStartAt: number = 0;
     private _sampleStartCount: number = 0;
     private _destroyed: boolean = false;
@@ -105,6 +215,9 @@ export class TimerOverlayPreviewComponent implements OnInit, OnDestroy {
     ) { }
 
     ngOnInit() {
+        // Picked once per preview, so the names do not change on every tick or option change.
+        this._sampleTargets = pickRandomNames( sampleTargetNames, sampleTargetCount );
+        this._sampleSpellNames = pickRandomNames( sampleSpellNames, sampleSpellCount );
         this.startSampleTimerLoop();
     }
 
@@ -174,6 +287,25 @@ export class TimerOverlayPreviewComponent implements OnInit, OnDestroy {
 
 
     /**
+     * Keeps the group elements in place between ticks, so a group header does not redraw.
+     *
+     * @param index The position of the group in the list.
+     * @param group The group of sample timers.
+     */
+    public trackSampleGroup( index: number, group: SampleGroupView ): string | null {
+        return group.target;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Starts the sample timers, so the preview moves like the real overlay. It runs outside the
      * zone so a tick redraws only this component, not the whole editor.
      */
@@ -226,7 +358,8 @@ export class TimerOverlayPreviewComponent implements OnInit, OnDestroy {
 
 
     /**
-     * Adds one sample timer, named in a cycle of three so the names stay unique while visible.
+     * Adds one sample timer. The spell names cycle in three and the targets alternate, so the
+     * names stay unique while visible and every target has timers.
      *
      * @param startedAt When the sample timer started, in milliseconds.
      */
@@ -234,7 +367,8 @@ export class TimerOverlayPreviewComponent implements OnInit, OnDestroy {
         this._sampleStartCount++;
         this._sampleTimers.push( {
             id: this._sampleStartCount,
-            name: `Dot 0${( ( this._sampleStartCount - 1 ) % 3 ) + 1}`,
+            name: this._sampleSpellNames[ ( this._sampleStartCount - 1 ) % this._sampleSpellNames.length ],
+            target: this._sampleTargets[ ( this._sampleStartCount - 1 ) % this._sampleTargets.length ],
             startedAt,
         } );
     }
@@ -290,6 +424,7 @@ export class TimerOverlayPreviewComponent implements OnInit, OnDestroy {
             return {
                 id: timer.id,
                 name: timer.name,
+                target: timer.target,
                 // A Timer or DoT bar fills up as time passes; only Countdown bars shrink.
                 fraction: 1 - secondsRemaining / sampleTimerSeconds,
                 label: `(${this.getDurationLabel( secondsRemaining )}) `,
@@ -305,7 +440,14 @@ export class TimerOverlayPreviewComponent implements OnInit, OnDestroy {
             views.sort( ( first, second ) => first.fraction - second.fraction );
         }
 
-        this.sampleTimers = views;
+        // The overlay keeps its groups in creation order and sorts only inside a group.
+        if ( this.isGrouped ) {
+            this.sampleGroups = this._sampleTargets
+                .map( target => ( { target, timers: views.filter( view => view.target === target ) } ) )
+                .filter( group => group.timers.length > 0 );
+        } else {
+            this.sampleGroups = [ { target: null, timers: views } ];
+        }
     }
 
 

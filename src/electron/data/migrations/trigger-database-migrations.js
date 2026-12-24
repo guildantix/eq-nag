@@ -13,7 +13,7 @@ const customAlphabet = require( 'nanoid' ).customAlphabet;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
-const currentTriggerDbVersion = 98;
+const currentTriggerDbVersion = 99;
 
 
 
@@ -1032,6 +1032,19 @@ function executeDataMigration( data ) {
         } );
 
         data.version = 98;
+
+    }
+    if ( data.version < 99 ) {
+
+        // Store Variable actions got an optional value text and an "always replace" option.
+        data?.triggers?.forEach( trigger => {
+            trigger?.actions?.forEach( action => {
+                action.alwaysReplaceValue = action.alwaysReplaceValue === true;
+                action.storeValueText = action.storeValueText ?? null;
+            } );
+        } );
+
+        data.version = 99;
 
     }
 

@@ -2260,6 +2260,11 @@ export class TriggersComponent implements OnInit {
                                     ShareInstallResult.addSoundItems( installResult, soundItems );
                                     this.shareInstallReportService.showOutcome( pkg.name, installResult, 'Package install complete!' );
                                     this.ipcService.requestTick();
+                                }, error => {
+                                    // Data may have changed before the failure.
+                                    // So the message does not say "nothing was changed".
+                                    console.error( 'Could not install a package.', error );
+                                    this.snackBar.open( 'Install failed. Try again.', 'dismiss', { duration: 5000 } );
                                 } );
                             }, error => {
                                 console.error( 'Could not save a sound from a package.', error );
