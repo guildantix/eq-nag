@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, screen } = require( "electron" );
 const Store = require( './store' );
+const log = require( 'electron-log' );
 const ForwardRef = require( '../forward-ref' );
 const _ = require( 'lodash' );
 const customAlphabet = require( 'nanoid' ).customAlphabet;
@@ -10,7 +11,7 @@ const { OverlayDimensions, OverlayWindow, OverlayStoreModel, CombatTypes, FctCom
 const { StyleProperties } = require( './models/common' );
 const TriggerDatabaseStore = require( "./trigger-database" );
 const ElectronUtilities = require( "../utilities/electron" );
-const { migrateOverlayData } = require( "./migrations/overlay-database-migration" );
+const { migrateOverlayData, currentOverlayDbVersion: latestOverlayDbVersion } = require( './migrations/overlay-database-migration' );
 const UserPreferencesStore = require( "./user-preferences" );
 const { StylePropertiesModel } = require( "./models/core" );
 /** @type {FctCombatGroup} */
@@ -121,11 +122,51 @@ class OverlayDatabaseStore extends Store {
         this.#data = this.parseDataFile();
 
         app.whenReady().then( () => {
-            migrateOverlayData( this.#data, this.configName, data => {
-                this.#data = data;
+            const migrationPending = !this.#data?.version || this.#data.version < latestOverlayDbVersion;
+
+            // The repair has to run after the migration (which waits for its backup copy) so
+            // the old migration steps still see the original positions and the backup holds
+            // the untouched file.
+            if ( migrationPending ) {
+                migrateOverlayData( this.#data, this.configName, data => {
+                    this.#data = data;
+                    this.#repairDisplayBounds( this.#data?.overlays );
+                    this.storeDataFile( this.#data );
+                } );
+            } else if ( this.#repairDisplayBounds( this.#data?.overlays ) ) {
                 this.storeDataFile( this.#data );
-            } );
+            }
         } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Gives overlays that have no valid display bounds a display.
+     * 
+     * @returns {boolean} Returns true if any overlay was changed.
+     * 
+     * @param {OverlayWindow[]} overlays The overlays to repair.
+     */
+    #repairDisplayBounds( overlays ) {
+        const displays = screen.getAllDisplays();
+        const primaryDisplay = screen.getPrimaryDisplay();
+        let changed = false;
+
+        overlays?.forEach( overlay => {
+            if ( ElectronUtilities.repairOverlayDisplayBounds( overlay, displays, primaryDisplay ) ) {
+                changed = true;
+            }
+        } );
+
+        return changed;
     }
     
 
@@ -151,6 +192,8 @@ class OverlayDatabaseStore extends Store {
 
         // Generate a new id for the overlay.
         overlay.overlayId = overlay.overlayId?.length === 16 ? overlay.overlayId : nanoid();
+
+        this.#repairDisplayBounds( [ overlay ] );
 
         // Add it to the store.
         this.#data.overlays.push( overlay );
@@ -265,6 +308,7 @@ class OverlayDatabaseStore extends Store {
 
         // If the index is valid, then update the found overlay.
         if ( i > -1 && i < this.#data?.overlays?.length ) {
+            this.#repairDisplayBounds( [ overlay ] );
             this.#data.overlays[ i ] = overlay;
 
             // Save changes to the data.
@@ -367,6 +411,47 @@ class OverlayDatabaseStore extends Store {
                 this.storeDataFile( this.#data );
             }
         }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Points every combat group that uses one overlay at another overlay. Used when the first
+     * overlay is deleted, so its floating combat text keeps showing. Nothing moves unless the
+     * target is an existing overlay of the Floating Combat Text type.
+     *
+     * @param {string} fromOverlayId The overlay that is about to be deleted.
+     * @param {string | undefined | null} toOverlayId The overlay that takes over its combat groups.
+     * @returns {number} The number of combat groups that moved.
+     */
+    moveCombatGroupsToOverlay( fromOverlayId, toOverlayId ) {
+        const targetOverlay = toOverlayId ? this.find( toOverlayId ) : undefined;
+        if ( !targetOverlay || targetOverlay.overlayType !== 'FCT' || toOverlayId === fromOverlayId ) {
+            return 0;
+        }
+
+        let movedCount = 0;
+        const combatGroups = this.#data?.fctCombatGroups ?? [];
+        for ( let i = 0; i < combatGroups.length; i++ ) {
+            if ( combatGroups[ i ].overlayId === fromOverlayId ) {
+                combatGroups[ i ].overlayId = toOverlayId;
+                movedCount++;
+            }
+        }
+
+        if ( movedCount > 0 ) {
+            this.storeDataFile( this.#data );
+            this.emitCombatGroupChanges();
+        }
+
+        return movedCount;
     }
 
 
@@ -493,6 +578,7 @@ class OverlayDatabaseStore extends Store {
                 'double_bow_shot',
                 'deadly_strike',
                 'finishing_blow',
+                'slay_undead',
             ];
 
             this.#data.fctCombatGroups.push( group );
@@ -528,6 +614,7 @@ class OverlayDatabaseStore extends Store {
                 'double_bow_shot',
                 'deadly_strike',
                 'finishing_blow',
+                'slay_undead',
             ];
 
             this.#data.fctCombatGroups.push( group );
@@ -563,6 +650,7 @@ class OverlayDatabaseStore extends Store {
                 'double_bow_shot',
                 'deadly_strike',
                 'finishing_blow',
+                'slay_undead',
             ];
 
             this.#data.fctCombatGroups.push( group );
@@ -599,6 +687,7 @@ class OverlayDatabaseStore extends Store {
                 'double_bow_shot',
                 'deadly_strike',
                 'finishing_blow',
+                'slay_undead',
             ];
 
             this.#data.fctCombatGroups.push( group );
@@ -635,6 +724,7 @@ class OverlayDatabaseStore extends Store {
                 'double_bow_shot',
                 'deadly_strike',
                 'finishing_blow',
+                'slay_undead',
             ];
 
             this.#data.fctCombatGroups.push( group );
@@ -671,6 +761,7 @@ class OverlayDatabaseStore extends Store {
                 'double_bow_shot',
                 'deadly_strike',
                 'finishing_blow',
+                'slay_undead',
             ];
 
             this.#data.fctCombatGroups.push( group );
@@ -791,15 +882,33 @@ class OverlayDatabaseStore extends Store {
         //     sendTick();
         // } );
 
-        ipcMain.on( 'overlay:delete', ( event, overlayId ) => {
-            let deleted = this.remove( overlayId );
-            if ( deleted ) {
-                triggerDb.removeOverlayMapping( overlayId );
-            }
-            this.#overlayDeleteHandlers.forEach( fn => fn( overlayId ) );
-            event.sender.send( 'overlay:delete', deleted );
-            sendTick();
-        } );
+        ipcMain.on( 'overlay:delete',
+            /**
+             * Deletes the given overlay, after moving its combat groups to the replacement overlay.
+             *
+             * @param {Electron.IpcMainEvent} event The event args.
+             * @param {{ overlayId: string, replacementOverlayId?: string }} deleteRequest The id of
+             *        the overlay to delete, and the Floating Combat Text overlay that takes over
+             *        its combat groups.
+             */
+            ( event, deleteRequest ) => {
+                if ( deleteRequest === null || deleteRequest === undefined || typeof deleteRequest.overlayId !== 'string' ) {
+                    log.error( 'overlay:delete ignored: the request has no overlay id.' );
+                    // Answer anyway, so the window that asked doesn't wait for a reply forever.
+                    event.sender.send( 'overlay:delete', false );
+                    return;
+                }
+
+                const { overlayId, replacementOverlayId } = deleteRequest;
+                this.moveCombatGroupsToOverlay( overlayId, replacementOverlayId );
+                const deleted = this.remove( overlayId );
+                if ( deleted ) {
+                    triggerDb.removeOverlayMapping( overlayId );
+                }
+                this.#overlayDeleteHandlers.forEach( fn => fn( overlayId ) );
+                event.sender.send( 'overlay:delete', deleted );
+                sendTick();
+            } );
 
         ipcMain.on( 'overlay:get:combatGroups', ( event ) => {
             event.sender.send( 'overlay:get:combatGroups', this.getCombatGroups() );
@@ -850,7 +959,17 @@ class OverlayDatabaseStore extends Store {
                         const display = ElectronUtilities.determineContainingDisplay( d );
 
                         if ( !display ) {
-                            throw `Could not locate display for overlay ${d.overlayId}, dims: ${d.x}, ${d.y}, ${d.windowWidth}, ${d.windowHeight}. displayBounds: ${d.displayBounds}`;
+                            // One offscreen overlay must not stop the rest from saving.
+                            log.warn( `[Overlay:setOverlayDimensions] Could not locate display for overlay ${d.overlayId}, moving it to the primary display.` );
+                            model.displayBounds = null;
+                            model.displayId = null;
+                            model.x = d.x;
+                            model.y = d.y;
+                            model.windowWidth = d.windowWidth;
+                            model.windowHeight = d.windowHeight;
+                            this.#repairDisplayBounds( [ model ] );
+                            this.update( model );
+                            return;
                         }
     
                         model.displayId = display.id;
@@ -988,9 +1107,21 @@ class OverlayDatabaseStore extends Store {
             this.storeDataFile( this.#data );
         }
 
+        // An overlay that already exists here under the same id needs no prompt, e.g. when the
+        // packaged overlays were exported from this profile.
+        packageOverlays?.forEach( packageOverlay => {
+            const isUnmapped = overlayMap[ packageOverlay.overlayId ] === null || overlayMap[ packageOverlay.overlayId ] === undefined;
+            if ( isUnmapped && this.find( packageOverlay.overlayId ) ) {
+                overlayMap[ packageOverlay.overlayId ] = packageOverlay.overlayId;
+            }
+        } );
+
         let missingOverlays = packageOverlays?.filter( f => overlayMap[ f.overlayId ] == null ) ?? [];
         let myDisplaySize = screen.getPrimaryDisplay().size;
-        let sizeRatio = { heightRatio: myDisplaySize.height / packagePrimaryDisplaySize?.height ?? 1, widthRatio: myDisplaySize.width / packagePrimaryDisplaySize?.width ?? 1 };
+        const sizeRatio = {
+            heightRatio: packagePrimaryDisplaySize ? myDisplaySize.height / packagePrimaryDisplaySize.height : 1,
+            widthRatio: packagePrimaryDisplaySize ? myDisplaySize.width / packagePrimaryDisplaySize.width : 1,
+        };
         
         let installOverlay =
             /**
@@ -1022,8 +1153,8 @@ class OverlayDatabaseStore extends Store {
                             // Center the new overlay.
                             missingOverlays[ i ].windowWidth = missingOverlays[ i ].windowWidth * sizeRatio.widthRatio;
                             missingOverlays[ i ].windowHeight = missingOverlays[ i ].windowHeight * sizeRatio.heightRatio;
-                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].x / 2 );
-                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].y / 2 );
+                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].windowWidth / 2 );
+                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].windowHeight / 2 );
 
                         } else {
                             // Position relative to source display.

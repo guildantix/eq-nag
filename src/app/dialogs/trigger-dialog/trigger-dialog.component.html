@@ -4,17 +4,18 @@
             <span>Trigger</span>
             <span class="sub-title">
                 <span class="first">{{fullNamePrefix}}</span>
-                <span class="second">{{fullNameSuffix}}</span>
+                <span class="second"><bdi>{{fullNameSuffix}}</bdi></span>
             </span>
             <span class="spacer"></span>
-            <button mat-icon-button aria-label="Exit application" (click)="closeModal()">
+            <button mat-icon-button aria-label="Close" (click)="closeModal()">
                 <mat-icon>clear</mat-icon>
             </button>
         </mat-toolbar>
     </header>
-    <section class="show-scrollbar">
+    <section class="nag-scrollbar">
         <form #triggerForm="ngForm">
-            <mat-tab-group class="modal-menu" animationDuration="0ms" (selectedIndexChange)="onChangeTabs($event)" [selectedIndex]="0">
+            <button mat-button color="accent" type="button" class="new-action-button" *ngIf="isActionsTabSelected" (click)="addNewAction()"><mat-icon>add</mat-icon>New</button>
+            <mat-tab-group class="modal-menu" animationDuration="0ms" (selectedTabChange)="onChangeTabs($event)" [selectedIndex]="0">
                 <mat-tab label="Capture">
                     <div class="tab-content">
                         
@@ -27,21 +28,17 @@
                             </legend>
                             
                             <mat-form-field>
-                                <mat-label></mat-label>
+                                <mat-label>Trigger name</mat-label>
                                 <input matInput name="txtTriggerName" type="text" [(ngModel)]="model.name" required />
-                                <mat-hint>Trigger Name</mat-hint>
                             </mat-form-field>
         
                             <mat-form-field>
-                                <mat-label></mat-label>
+                                <mat-label>Comments</mat-label>
                                 <textarea matInput name="txtComments" [(ngModel)]="model.comments" rows="5"></textarea>
-                                <mat-hint>Comments</mat-hint>
                             </mat-form-field>
                         </fieldset>
                         
                         <app-conditions [(conditions)]="model.conditions"></app-conditions>
-
-                        <app-trigger-hotkeys [(hotkeys)]="model.hotkeys"></app-trigger-hotkeys>
                         
                         <app-capture-phrases [(capturePhrases)]="model.capturePhrases" [(captureMethod)]="model.captureMethod" [(useCooldown)]="model.useCooldown" [(cooldownDuration)]="model.cooldownDuration"></app-capture-phrases>
     
@@ -63,13 +60,15 @@
 
                         </fieldset>
 
+                        <app-trigger-hotkeys [(hotkeys)]="model.hotkeys"></app-trigger-hotkeys>
+
                     </div>
                 </mat-tab>
                 <mat-tab label="Actions">
                     <ng-template matTabContent>
                         <div class="tab-content">
 
-                            <app-trigger-actions [(actions)]="model.actions" [isDev]="isDev" [predefined]="model.predefined" [capturePhrases]="model.capturePhrases"></app-trigger-actions>
+                            <app-trigger-actions [(actions)]="model.actions" [isDev]="isDev" [predefined]="model.predefined" [capturePhrases]="model.capturePhrases" [showNewButton]="false"></app-trigger-actions>
                             
                         </div>
                     </ng-template>

@@ -134,13 +134,33 @@ class GinaImporter {
 /**
  * Parses the gina config file.
  * 
- * @param {(json: any) => void} onLoaded This method is executed when the config file is loaded and parsed into a json string.
+ * @param {(json: any) => void} onLoaded This method is executed when the config file is loaded and
+ * parsed into a json string, or with null when the file cannot be found, read or parsed, so the
+ * window can tell the user instead of waiting forever.
  */
 function getGinaConfig( onLoaded ) {
     // TODO: This should be done in a thread, with a direct reference to the GINA importer window.
+    if ( !ginaDataPath ) {
+        onLoaded( null );
+        return;
+    }
+
     let ginaConfigPath = path.join( ginaDataPath, ginaConfigFileName );
     fs.readFile( ginaConfigPath, { encoding: 'utf8' }, ( err, data ) => {
-        parseStringPromise( data, { normalize: false, normalizeTags: false, explicitArray: false, ignoreAttrs: true } ).then( result => onLoaded( result ) );
+        if ( err ) {
+            // Only the code is logged, since the error message holds the user's folder path.
+            log.error( `Unable to read the GINA configuration: ${err.code}` );
+            onLoaded( null );
+            return;
+        }
+
+        parseStringPromise( data, { normalize: false, normalizeTags: false, explicitArray: false, ignoreAttrs: true } ).then(
+            result => onLoaded( result ),
+            parseError => {
+                log.error( `Unable to parse the GINA configuration: ${parseError?.message}` );
+                onLoaded( null );
+            }
+        );
     } );
 }
 

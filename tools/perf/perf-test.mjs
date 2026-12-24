@@ -104,9 +104,32 @@ async function replay( lines, start, seconds ) {
 
 // ------------------------------------------------------------------ processes
 
-/** CPU milliseconds per Nag process using the given profile folder. */
-function cpuSnapshot( profile ) {
-    const ps = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename( profile )}*' -and $_.Name -notlike 'node*' -and $_.Name -notlike 'powershell*' } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [pscustomobject]@{ pid = $_.ProcessId; ms = $p.TotalProcessorTime.TotalMilliseconds; type = if ($_.CommandLine -match '--type=([a-z-]+)') { $matches[1] } else { 'main' } } } } | ConvertTo-Json -Compress`;
+/**
+ * PowerShell that lists the process with the given id and all its descendants in $tree.  Only
+ * processes this script started are touched, never ones found by name or command line.
+ *
+ * @param {number} rootPid The process id this script spawned.
+ */
+function processTreeScript( rootPid ) {
+    return `$all = Get-CimInstance Win32_Process; $ids = @( ${rootPid} ); do { $before = $ids.Count; $ids = @( $ids + ( $all | Where-Object { $ids -contains $_.ParentProcessId } | ForEach-Object { $_.ProcessId } ) | Select-Object -Unique ) } while ( $ids.Count -gt $before ); $tree = $all | Where-Object { $ids -contains $_.ProcessId }; `;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * CPU milliseconds per Nag process in the tree of the given process.
+ *
+ * @param {number} rootPid The process id this script spawned.
+ */
+function cpuSnapshot( rootPid ) {
+    const ps = `${processTreeScript( rootPid )}$tree | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [pscustomobject]@{ pid = $_.ProcessId; ms = $p.TotalProcessorTime.TotalMilliseconds; type = if ($_.CommandLine -match '--type=([a-z-]+)') { $matches[1] } else { 'main' } } } } | ConvertTo-Json -Compress`;
     const out = execFileSync( 'powershell', [ '-NoProfile', '-Command', ps ], { encoding: 'utf8' } ).trim();
     const list = out ? [].concat( JSON.parse( out ) ) : [];
     return new Map( list.map( p => [ p.pid, p ] ) );
@@ -121,16 +144,39 @@ function cpuBetween( a, b, seconds ) {
     return { total: rows.reduce( ( s, r ) => s + r.pct, 0 ), rows };
 }
 
-function stopApp( profile ) {
-    const ps = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename( profile )}*' -and $_.Name -notlike 'node*' -and $_.Name -notlike 'powershell*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+
+
+
+
+
+
+
+
+
+/**
+ * Stops the process this script started and its descendants.
+ *
+ * @param {number} rootPid The process id this script spawned.
+ */
+function stopApp( rootPid ) {
+    const ps = `${processTreeScript( rootPid )}$tree | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
     execFileSync( 'powershell', [ '-NoProfile', '-Command', ps ] );
 }
 
 function launch( app, profile, port ) {
     const [ exe, appArgs ] = app === 'dev' ? [ electronExe, [ repo ] ] : [ app, [] ];
+    if ( !fs.existsSync( exe ) ) {
+        console.error( `Can't start Nag: ${exe} does not exist.` );
+        process.exit( 1 );
+    }
     const env = { ...process.env, NAG_DEV: '0' };   // run from source like a normal build (no DevTools)
     const child = spawn( exe, [ ...appArgs, '--perf', `--user-data-dir=${profile}`, `--remote-debugging-port=${port}` ], { stdio: 'ignore', detached: true, env } );
     child.unref();
+    if ( child.pid === undefined ) {
+        console.error( `Can't start Nag: ${exe} did not start.` );
+        process.exit( 1 );
+    }
+    return child.pid;
 }
 
 const readReport = profile => {
@@ -141,7 +187,7 @@ const readReport = profile => {
 
 /** Creates the test profile: two overlays, ~300 raid-style triggers and a character. */
 async function seedProfile( profile ) {
-    launch( 'dev', profile, 9470 );
+    const seedPid = launch( 'dev', profile, 9470 );
     const main = await connect( await waitForTarget( 9470, t => t.url.includes( '#/' ), 120000 ) );
     await sleep( 5000 );
     const call = ( channel, payload ) => main.evaluate( `new Promise( r => { window.api.ipc.once( ${JSON.stringify( channel )}, ( e, v ) => r( v ) ); window.api.ipc.send( ${JSON.stringify( channel )}, ${JSON.stringify( payload )} ); } )` );
@@ -160,6 +206,7 @@ async function seedProfile( profile ) {
 
     // Triggers that fire often in raids: overlay text and timers.
     await trigger( 'Holy light', '^{S} is surrounded by a holy light\\.$', text( '<span style="color: gold">{S}</span> holy light', 3 ) );
+    await trigger( 'Formatted name', '^{S} is surrounded by a holy light\\.$', text( '{S.upper} {S.lower.capitalize}', 3 ) );
     await trigger( 'Lethal', '^{S} becomes lethal\\.$', timer( '{S} lethal', 30 ) );
     await trigger( 'Struck by magic', '^{S} is struck by magic\\.$', timer( 'Magic on {S}', 18 ) );
     await trigger( 'Big hit', '^You \\w+ {S} for {N>=150000} points of damage\\.', text( 'BIG {N}', 2 ) );
@@ -172,7 +219,7 @@ async function seedProfile( profile ) {
     await call( 'character:create', { name: 'Perftest', server: 'server', class: 'Rogue', logFile: testLog } );
     await sleep( 5000 );
     main.close();
-    stopApp( profile );
+    stopApp( seedPid );
     await sleep( 3000 );
     console.log( `Test profile: ${n} triggers, 2 overlays, 1 character` );
 }
@@ -192,6 +239,30 @@ const tapRates = ( before, after, seconds ) => {
     return rows.sort( ( a, b ) => b.msPerSecond - a.msPerSecond );
 };
 
+
+
+
+
+
+
+
+
+
+/**
+ * The counts the processes read (DOM nodes, timers, ...) every 5 seconds, from the last report.
+ *
+ * @param {object} report The parsed perf-report.json.
+ */
+const gaugeRows = report => {
+    const rows = [];
+    for ( const t of report?.taps ?? [] ) {
+        for ( const [ name, g ] of Object.entries( t.gauges ?? {} ) ) {
+            rows.push( { where: t.label, name, last: g.last, average: g.sum / Math.max( g.samples, 1 ), max: g.max } );
+        }
+    }
+    return rows;
+};
+
 const fmt = n => n.toFixed( 1 ).padStart( 6 );
 
 // ------------------------------------------------------------------ run
@@ -204,6 +275,40 @@ const baseLog = fs.readFileSync( testLog );
 const seed = path.join( work, 'profile-seed' );
 await seedProfile( seed );
 
+/**
+ * Maps trigger ids to names by reading the seed profile's own JSON files. Only this script's
+ * made-up test triggers are in there, so the printout can name them; player reports stay id-only.
+ *
+ * @param {string} folder The seed profile folder.
+ * @param {Record<string, string>} found The map to fill.
+ */
+function collectTriggerNames( folder, found ) {
+    for ( const entry of fs.readdirSync( folder, { withFileTypes: true } ) ) {
+        const fullPath = path.join( folder, entry.name );
+        if ( entry.isDirectory() ) {
+            collectTriggerNames( fullPath, found );
+        } else if ( entry.name.endsWith( '.json' ) ) {
+            try {
+                const walk = value => {
+                    if ( Array.isArray( value ) ) {
+                        value.forEach( walk );
+                    } else if ( value && typeof value === 'object' ) {
+                        if ( typeof value.triggerId === 'string' && typeof value.name === 'string' ) {
+                            found[ value.triggerId ] = value.name;
+                        }
+                        Object.values( value ).forEach( walk );
+                    }
+                };
+                walk( JSON.parse( fs.readFileSync( fullPath, 'utf8' ) ) );
+            } catch {
+                // A file that isn't plain JSON has no trigger names to offer.
+            }
+        }
+    }
+    return found;
+}
+const triggerNames = collectTriggerNames( seed, {} );
+
 const results = [];
 for ( const [ index, app ] of apps.entries() ) {
     const label = app === 'dev' ? 'dev (this repository)' : path.basename( app );
@@ -211,27 +316,31 @@ for ( const [ index, app ] of apps.entries() ) {
     fs.cpSync( seed, profile, { recursive: true } );
     fs.writeFileSync( testLog, baseLog );
     console.log( `\n${label}: starting` );
-    launch( app, profile, 9471 + index );
+    const appPid = launch( app, profile, 9471 + index );
     await sleep( 45000 );
 
-    let a = cpuSnapshot( profile );
+    let a = cpuSnapshot( appPid );
     await sleep( idleSeconds * 1000 );
-    const idle = cpuBetween( a, cpuSnapshot( profile ), idleSeconds );
+    const idle = cpuBetween( a, cpuSnapshot( appPid ), idleSeconds );
     console.log( `${label}: idle ${fmt( idle.total )}% of one core` );
 
     const replaying = replay( lines, start, replaySeconds + 15 );
     await sleep( 15000 );
     const reportBefore = readReport( profile );
-    a = cpuSnapshot( profile );
+    a = cpuSnapshot( appPid );
     await sleep( replaySeconds * 1000 );
-    const busy = cpuBetween( a, cpuSnapshot( profile ), replaySeconds );
+    const busy = cpuBetween( a, cpuSnapshot( appPid ), replaySeconds );
     await sleep( 11000 );
-    const taps = tapRates( reportBefore, readReport( profile ), replaySeconds + 11 );
+    const reportAfter = readReport( profile );
+    const taps = tapRates( reportBefore, reportAfter, replaySeconds + 11 );
+    const gauges = gaugeRows( reportAfter );
+    const notes = ( reportAfter?.taps ?? [] ).flatMap( t =>
+        Object.entries( t.notes ?? {} ).map( ( [ name, value ] ) => ( { where: t.label, name, value } ) ) );
     const written = await replaying;
     console.log( `${label}: replay ${fmt( busy.total )}% of one core (${Math.round( written / ( replaySeconds + 15 ) )} lines per second)` );
 
-    results.push( { label, idle, busy, taps } );
-    stopApp( profile );
+    results.push( { label, idle, busy, taps, gauges, notes } );
+    stopApp( appPid );
     await sleep( 3000 );
 }
 
@@ -245,11 +354,18 @@ for ( const r of results ) {
         continue;
     }
     console.log( `\n=== ${r.label}: where the time went during the replay (ms of work per second)` );
-    r.taps.filter( t => !t.name.startsWith( 'trigger: ' ) ).slice( 0, 12 ).forEach( t =>
+    r.taps.filter( t => !t.name.startsWith( 'trigger: ' ) && !t.name.endsWith( '(elapsed)' ) ).slice( 0, 12 ).forEach( t =>
         console.log( `${fmt( t.msPerSecond )} ms/s  ${t.name.padEnd( 40 )} ${t.where.padEnd( 26 )} avg ${t.avgMs.toFixed( 3 )} ms, max ${t.maxMs.toFixed( 1 )} ms, ${t.count} calls` ) );
+    console.log( '  elapsed time per second (includes waiting, not CPU work):' );
+    r.taps.filter( t => t.name.endsWith( '(elapsed)' ) ).forEach( t =>
+        console.log( `  ${fmt( t.msPerSecond )} ms/s  ${t.name.padEnd( 40 )} ${t.where.padEnd( 26 )} avg ${t.avgMs.toFixed( 3 )} ms, max ${t.maxMs.toFixed( 1 )} ms, ${t.count} calls` ) );
+    console.log( '  counts read every 5 seconds in a window, 10 in the main process (last, average since start, highest):' );
+    r.gauges.forEach( g =>
+        console.log( `  ${g.name.padEnd( 44 )} ${g.where.padEnd( 26 )} ${g.last}, ${g.average.toFixed( 1 )}, ${g.max}` ) );
+    r.notes.forEach( n => console.log( `  note ${n.name} (${n.where}): ${JSON.stringify( n.value )}` ) );
     console.log( '  slowest triggers:' );
     r.taps.filter( t => t.name.startsWith( 'trigger: ' ) ).slice( 0, 8 ).forEach( t =>
-        console.log( `${fmt( t.msPerSecond )} ms/s  ${t.name.slice( 9 ).padEnd( 40 )} avg ${t.avgMs.toFixed( 4 )} ms` ) );
+        console.log( `${fmt( t.msPerSecond )} ms/s  ${( triggerNames[ t.name.slice( 9 ) ] ?? t.name.slice( 9 ) ).padEnd( 40 )} avg ${t.avgMs.toFixed( 4 )} ms` ) );
 }
 
 if ( keep ) {

@@ -100,7 +100,7 @@ jobs:
           - **eq_nag_portable-perf.exe**: the same build, timing itself while it runs.
             Use it when Nag seems slow: run it the same way, then send
             \`perf-report.json\` from \`%APPDATA%\\electron-angular-eq-parse\`. It
-            contains timings and trigger names, nothing else.
+            contains timings, trigger ids and counts, nothing else.
 
           These aren't code-signed, so Windows SmartScreen may warn the first time:
           click "More info", then "Run anyway".
@@ -126,7 +126,7 @@ jobs:
           if [ -n "$previous_latest" ] && [ "$previous_latest" != "test-$VERSION" ]; then
             gh release edit "$previous_latest" --repo "$GITHUB_REPOSITORY" --latest
           fi
-          now_latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          now_latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)
           if [ "$now_latest" = "test-$VERSION" ]; then
             echo "::error::test-$VERSION is marked as the latest release. Edit the previous release and set its Release label to Latest."
             exit 1

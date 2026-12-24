@@ -2,6 +2,7 @@ import { Injectable } from '@angular/core';
 import { forkJoin, Observable, Observer } from 'rxjs';
 import { CharacterClasses, CharacterClassLevel, OutsideResource, ScrapedAbility, ScrapedClickEffect, ScrapedNpc, ScrapedSpell } from './core.model';
 import { StringUtility } from './utilities';
+import { sanitizeScrapedHtml } from './utilities/html.utilities';
 
 const allakhazamUrl: string = 'https://everquest.allakhazam.com';
 
@@ -34,7 +35,7 @@ export class ScraperService {
                 let div = document.createElement( 'div' );
                 div.style.display = 'none';
                 document.body.appendChild( div );
-                div.innerHTML = this.responseText;
+                div.innerHTML = sanitizeScrapedHtml( this.responseText );
 
                 let data = {
                     name: div.querySelector( 'meta[property="og:title"]' ).getAttribute( 'content' ),
@@ -218,7 +219,7 @@ export class ScraperService {
                 let div = document.createElement( 'div' );
                 div.style.display = 'none';
                 document.body.appendChild( div );
-                div.innerHTML = this.responseText;
+                div.innerHTML = sanitizeScrapedHtml( this.responseText );
 
                 let npc = new ScrapedNpc();
                 npc.url = url;
@@ -279,7 +280,7 @@ export class ScraperService {
                 let div = document.createElement( 'div' );
                 div.style.display = 'none';
                 document.body.appendChild( div );
-                div.innerHTML = this.responseText;
+                div.innerHTML = sanitizeScrapedHtml( this.responseText );
     
                 let data = {
                     name: div.querySelector( 'meta[property="og:title"]' ).getAttribute( 'content' ),
@@ -351,7 +352,7 @@ export class ScraperService {
                 let div = document.createElement( 'div' );
                 div.style.display = 'none';
                 document.body.appendChild( div );
-                div.innerHTML = this.responseText;
+                div.innerHTML = sanitizeScrapedHtml( this.responseText );
     
                 let spellEmoteSources = (<HTMLElement>document.evaluate( "//blockquote[contains(., 'Cast on other') or contains(., 'Cast on you') or contains(., 'Effect Fades')]", document, null, XPathResult.ANY_TYPE, null ).iterateNext())?.innerHTML.split( '<br>' );
                 let spellEmotes: Record<string, string> = {};

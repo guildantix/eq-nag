@@ -1,16 +1,15 @@
 <mat-toolbar>
     <span>Combat Statistics</span>
     <span class="spacer"></span>
-    <mat-form-field>
-        <mat-label></mat-label>
+    <mat-form-field class="toolbar-field" floatLabel="never">
+        <mat-label>Combat character</mat-label>
         <mat-select [(ngModel)]="combatCharacterId" name="combatCharacterId" >
             <mat-select-trigger>
                 {{getCombatName()}}<small style="float: right; margin-right: 0.5em;">{{getCombatServer()}}</small>
             </mat-select-trigger>
-            <mat-option [value]="null">Auto</mat-option>
+            <mat-option value="auto">Auto</mat-option>
             <mat-option *ngFor="let option of characterOptions" [value]="option.characterId">{{option.name}}<small style="float: right;">{{option.server}}</small></mat-option>
         </mat-select>
-        <mat-hint>Combat Character</mat-hint>
     </mat-form-field>
     <button mat-icon-button (click)="openCombatStatsSettings()"><mat-icon class="material-icons-outlined" style="opacity: 0.75;">settings</mat-icon></button>
     <!-- <button mat-button [disabled]="true">Export</button> -->
@@ -18,7 +17,13 @@
     <!-- <button mat-button title="Import settings from another player." class="color-orange"><mat-icon class="material-icons-outlined">cloud_download</mat-icon> Import</button> -->
     <!-- <button mat-button color="accent"><mat-icon class="material-icons-outlined">add</mat-icon> New</button> -->
 </mat-toolbar>
-<div class="tab-content no-scroller">
+<div class="tab-content nag-scrollbar">
+
+    <div class="empty-state" *ngIf="dpsMeterShow === false">
+        <h2>The DPS meter is off</h2>
+        <p>Turn it on to see damage and healing for your fights while you play.</p>
+        <button mat-button color="accent" (click)="turnOnDpsMeter()">Turn on DPS meter</button>
+    </div>
 
     <fieldset>
         <legend><span class="title">Log Synchronization</span></legend>
@@ -65,7 +70,7 @@
             <button mat-button (click)="scrollToBottom()">Bottom</button>
             <div>
                 <div class="server-console">
-                    <div class="server-console-lines show-scrollbar" #consoleElement>
+                    <div class="server-console-lines nag-scrollbar" #consoleElement>
 
                         <div class="server-console-line" *ngFor="let line of lines">
                             <span class="time-stamp">[{{line.timestamp | date:'HH:mm:ss'}}]</span>
@@ -88,11 +93,10 @@
 
         <div>
             <mat-form-field>
-                <mat-label></mat-label>
+                <mat-label>Server</mat-label>
                 <mat-select [(ngModel)]="serverTrustServer" name="serverTrustServer" style="text-transform: capitalize;">
                     <mat-option *ngFor="let server of serverTrustServerOptions" [value]="server" style="text-transform: capitalize;">{{server}}</mat-option>
                 </mat-select>
-                <mat-hint>Server</mat-hint>
             </mat-form-field>
         </div>
 
@@ -100,7 +104,7 @@
             <div>
                 <h3 class="sub-header full-width header-glow">Trusted Players</h3>
                 <mat-form-field style="width: 100%;">
-                    <mat-label></mat-label>
+                    <mat-label>Trusted characters</mat-label>
                     <textarea matInput [(ngModel)]="trustedPlayers" name="trustedPlayers" rows="5" spellcheck="false" ></textarea>
                     <mat-hint>Add trusted characters to the list, separated by new lines.</mat-hint>
                 </mat-form-field>
@@ -110,7 +114,7 @@
             <div>
                 <h3 class="sub-header full-width header-glow">Blocked Players</h3>
                 <mat-form-field style="width: 100%;">
-                    <mat-label></mat-label>
+                    <mat-label>Blocked characters</mat-label>
                     <textarea matInput [(ngModel)]="blockedPlayers" name="blockedPlayers" rows="5" spellcheck="false" ></textarea>
                     <mat-hint>Add blocked characters to the list, separated by new lines.</mat-hint>
                 </mat-form-field>

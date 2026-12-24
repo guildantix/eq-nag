@@ -110,9 +110,15 @@ const classTransformer = {
 function scrapeItemClickInfo( url ) {
     let request = new XMLHttpRequest();
     request.addEventListener( 'error', function ( e ) {
-        window.api.ipc.sendError( e );
+        // A network event cannot be sent over IPC, so send plain text instead.
+        window.api.ipc.sendError( 'The request to the spell or item site failed.' );
     } );
     request.addEventListener( 'load', function () {
+        // An error page (404, 500) would otherwise be parsed as if it were the spell page.
+        if ( this.status < 200 || this.status > 299 ) {
+            window.api.ipc.sendError( 'The request to the spell or item site failed.' );
+            return;
+        }
 
         try {
             
@@ -179,9 +185,15 @@ function scrapeItemClickInfo( url ) {
 function scrapeSpell( url ) {
     let request = new XMLHttpRequest();
     request.addEventListener( 'error', function ( e ) {
-        window.api.ipc.sendError( e );
+        // A network event cannot be sent over IPC, so send plain text instead.
+        window.api.ipc.sendError( 'The request to the spell or item site failed.' );
     } );
     request.addEventListener( 'load', function () {
+        // An error page (404, 500) would otherwise be parsed as if it were the spell page.
+        if ( this.status < 200 || this.status > 299 ) {
+            window.api.ipc.sendError( 'The request to the spell or item site failed.' );
+            return;
+        }
         
         try {
             
@@ -197,8 +209,8 @@ function scrapeSpell( url ) {
             let wearsOff = queryContains( 'tr', 'b', 'Wear off', 'td', 1 )?.innerHTML.trim();
             let name = document.querySelectorAll( 'h2' )[ 0 ].textContent?.trim();
             // https://regex101.com/r/IqDrwx/1
-            let gemSrc = div.querySelector( 'img[src*="spellicons"]' ).getAttribute( 'src' );
-            let gemIndex = /.*\/(?<number>\d+).*/gi.exec( gemSrc ).groups?.number;
+            const gemSrc = div.querySelector( 'img[src*="spellicons"]' )?.getAttribute( 'src' );
+            const gemIndex = gemSrc ? /.*\/(?<number>\d+).*/gi.exec( gemSrc )?.groups?.number : undefined;
             let duration = queryContains( 'tr', 'b', 'Duration:', 'td', 1 )?.innerHTML.trim();
             let itemsSource = document.querySelector( '#items' );
             let itemAnchors = itemsSource.querySelectorAll( 'a' );
@@ -352,35 +364,23 @@ function parseClasses( classes ) {
  */
 function durationTextToSeconds( text ) {
 
-    if ( text?.indexOf( 'ticks' ) > -1 ) {
-        return parseFloat( /([0-9]\sticks)(?!.*([0-9]\sticks))/.exec( text )[ 1 ] ) * 6;
+    const ticks = [ ...( text ?? '' ).matchAll( /(\d+)\sticks?\b/gi ) ];
+
+    if ( ticks.length > 0 ) {
+        return parseFloat( ticks[ ticks.length - 1 ][ 1 ] ) * 6;
 
     } else {
-        // https://regex101.com/r/RbW5DM/1
-        let hours = /(?<hours>\d*\.?\d*)h\s?/gi.exec( text );
-        let minutes = /(?<minutes>\d*\.?\d*)m\s?/gi.exec( text );
-        let seconds = /(?<seconds>\d*\.?\d*)s\s?/gi.exec( text );
-        let d = 0;
-
-        console.log( 'hours', hours );
-        console.log( 'minutes', minutes );
-
-        if ( hours?.groups?.hours ) {
-            d += parseFloat( hours.groups.hours ) * 60 * 60;
-        }
-
-        if ( minutes?.groups?.minutes ) {
-            d += parseFloat( minutes.groups.minutes ) * 60;
-        }
-
-        if ( seconds?.groups?.seconds ) {
-            d += parseFloat( seconds.groups.seconds );
-        }
+        const unitSeconds = unit => {
+            const match = new RegExp( `(?<![\\d.])(?<value>\\d*\\.?\\d+)\\s?${unit}(?![a-z])`, 'i' ).exec( text );
+            return match ? parseFloat( match.groups.value ) : 0;
+        };
+        const d = unitSeconds( 'd' ) * 24 * 60 * 60 + unitSeconds( 'h' ) * 60 * 60 + unitSeconds( 'm' ) * 60 + unitSeconds( 's' );
 
         if ( d > 0 ) {
             return d;
         } else {
-            return parseFloat( text ) * 10 * 6;
+            const fallback = parseFloat( text ) * 10 * 6;
+            return isNaN( fallback ) ? 0 : fallback;
         }
 
     }

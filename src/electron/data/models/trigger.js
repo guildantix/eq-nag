@@ -1,4 +1,4 @@
-const { OverlayWindow } = require( "./overlay-window" )
+/** @typedef {import( './overlay-window' ).OverlayWindow} OverlayWindow */
 
 const ErrorMessages = {
     generalParsingError: () => 'Failed to parse log entry.',
@@ -29,7 +29,7 @@ var ActionTypes = {
     '8': 'Counter',
     '9': 'Clipboard',
     '10': 'BeneficialTimer',
-    '11': 'DisplayDeathRecap',
+    '11': 'Features',
     '12': 'ScreenGlow',
     '13': 'ClearAll',
     '14': 'Stopwatch',
@@ -45,13 +45,42 @@ var ActionTypes = {
     Counter: 8,
     Clipboard: 9,
     BeneficialTimer: 10,
-    DisplayDeathRecap: 11,
+    Features: 11,
     ScreenGlow: 12,
     ClearAll: 13,
     Stopwatch: 14,
     List: 15,
 
 }
+
+
+
+
+
+
+
+
+
+
+/**
+ * Action type 16 was "Display Push Recap" in 0.2.30 and 0.2.31. It is gone from ActionTypes, but
+ * old stored triggers and shared triggers still carry it. The migration and the share normaliser
+ * turn it into the Features action (type 11) with the push-recap feature.
+ * Never reuse 16 for a new action type. A shared trigger with 16 is converted to Features > Push
+ * Recap on install, so a new type 16 would arrive as the wrong action. The next new type is 17.
+ */
+const legacyPushRecapActionType = 16;
+
+
+
+
+
+/**
+ * The Features action key of Push Recap. A Features action with no key runs Death Recap, the
+ * only feature that existed before the key did. Keys are readable text and are never renumbered,
+ * because shared triggers carry them.
+ */
+const pushRecapFeatureKey = 'push-recap';
 
 const LogTypes = {
     
@@ -76,9 +105,9 @@ const LogTypes = {
 var getActionLabel = ( actionType ) => {
     switch ( actionType ) {
         case ActionTypes.DisplayText:
-            return 'Display Text';
+            return 'Show text';
         case ActionTypes.PlayAudio:
-            return 'Play Audio';
+            return 'Play sound';
         case ActionTypes.Speak:
             return 'Speak';
         case ActionTypes.Timer:
@@ -97,14 +126,16 @@ var getActionLabel = ( actionType ) => {
             return 'Clipboard';
         case ActionTypes.BeneficialTimer:
             return 'Beneficial Timer';
-        case ActionTypes.DisplayDeathRecap:
-            return 'Display Death Recap';
+        case ActionTypes.Features:
+            return 'Features';
         case ActionTypes.ScreenGlow:
             return 'Screen Glow';
         case ActionTypes.ClearAll:
             return 'Clear All';
         case ActionTypes.Stopwatch:
             return 'Stopwatch';
+        case ActionTypes.List:
+            return 'List';
         default:
             return 'Unknown';
     }
@@ -279,6 +310,13 @@ class TriggerAction {
     actionId = null;
     /** @type {ActionTypes} */
     actionType = ActionTypes.DisplayText;
+    /**
+     * Which feature a Features action runs. Missing or empty runs Death Recap, 'push-recap' runs
+     * Push Recap.
+     *
+     * @type {string}
+     */
+    featureKey;
     /** @type {string} */
     overlayId;
     /** @type {string} */
@@ -301,6 +339,10 @@ class TriggerAction {
     variableName = null;
     /** @type {string} */
     storeLiteralDefinition = null;
+    /** @type {string} */
+    storeValueText = null;
+    /** @type {boolean} */
+    alwaysReplaceValue = false;
     /** @type {boolean} */
     onlyStoreUsedValues = false;
     /** @type {boolean} */
@@ -715,6 +757,22 @@ class FileModel extends BaseFileModel {
     /** @type {string} */
     physicalName = null;
 
+    /** @type {string} The sha256 of the file contents, when known. */
+    hash = null;
+
+    /** @type {number} The size in bytes of the file when the hash was taken. */
+    size = null;
+
+    /**
+     * True when a package import created the file.  False when the user added it, imported it from
+     * GINA, or a package import only reused it.  Null (or missing) on files stored before this was
+     * recorded, which count as the user's own.  Uninstalling a package deletes only files marked
+     * true.
+     *
+     * @type {boolean|null}
+     */
+    packageImport = null;
+
 }
 
 class PackageFileModel extends BaseFileModel {
@@ -985,6 +1043,8 @@ module.exports = {
     Trigger,
     TriggerAction,
     ActionTypes,
+    legacyPushRecapActionType,
+    pushRecapFeatureKey,
     LogTypes,
     CapturePhrase,
     ExternalDataSources,

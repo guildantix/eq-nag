@@ -1,3 +1,5 @@
+@use 'scrollbar.mixins' as scrollbar;
+
 :host ::ng-deep .modal .modal-menu > .mat-tab-header > .mat-tab-label-container {
     position: fixed;
     z-index: 2;
@@ -21,6 +23,7 @@
         flex: 1 1 auto;
         width: 100%;
         overflow: auto;
+        @include scrollbar.nag-scrollbar;
     }
     
     footer {

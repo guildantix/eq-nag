@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:;" />
     <title>Overlay Testing</title>
 
     <link href="https://fonts.googleapis.com/css2?family=Open+Sans+Condensed:ital,wght@0,300;0,700;1,300&family=Oswald:wght@200;300;400;500;600;700&family=Press+Start+2P&family=Ranchers&family=Red+Rose:wght@300;400;700&family=Roboto+Mono:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;1,100;1,200;1,300;1,400;1,500;1,600;1,700&family=Roboto:ital,wght@0,100;0,300;0,400;0,500;0,700;0,900;1,100;1,300;1,400;1,500;1,700;1,900&display=swap" rel="stylesheet">
@@ -169,7 +170,7 @@
             display: flex;
             flex-direction: column;
             /* max-height: 300px; */
-            overflow: scroll;
+            overflow-y: auto;
             /* max-height: 64vh; */
             /* position: absolute; */
             /* bottom: 0; */
@@ -177,9 +178,19 @@
             /* max-height: 525px; */
             max-height: calc(100vh - 300px);
         }
+        /* Standalone window without styles.css: keep these values in step with the --nag-scrollbar-* properties there. */
         .stats-container::-webkit-scrollbar {
-            width: 0px;
-            background: transparent; /* make scrollbar transparent */
+            width: 8px;
+            height: 8px;
+        }
+        .stats-container::-webkit-scrollbar-track {
+            background: #3a3a3a;
+        }
+        .stats-container::-webkit-scrollbar-thumb {
+            background-color: #5a5a5a;
+        }
+        .stats-container::-webkit-scrollbar-thumb:hover {
+            background-color: #7a7a7a;
         }
         .stats-container > *:not(:first-of-type) {
             margin-top: 25px;
@@ -221,6 +232,15 @@
         .css-loader {
             text-align: center;
             margin-top: 200px;
+        }
+
+        .recap-message {
+            display: none;
+            margin: 160px auto 0 auto;
+            max-width: 560px;
+            text-align: center;
+            line-height: 1.5;
+            color: #cccccc;
         }
 
         .loader {
@@ -271,6 +291,7 @@
         <div class="css-loader">
             <span class="loader"></span>
         </div>
+        <p class="recap-message" id="recapMessage"></p>
         <div class="dashboard" style="display: none;">
 
             <div class="dashboard-widget damage-log">

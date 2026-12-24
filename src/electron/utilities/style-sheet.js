@@ -103,7 +103,7 @@ class StyleSheetUtil {
         let styles = '';
 
         if ( !StringUtilities.isNullOrWhitespace( styleProperties.fontFamily ) ) {
-            styles += `font-family: ${styleProperties.fontFamily}; `;
+            styles += `font-family: "${styleProperties.fontFamily}"; `;
         }
 
         if ( styleProperties.fontSize > 0 ) {

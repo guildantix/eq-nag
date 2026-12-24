@@ -1,13 +1,15 @@
 import { Injectable, NgZone } from '@angular/core';
 import * as Electron from 'electron';
 import { UpdateInfo } from 'electron-updater';
-import { Observable, Observer, Subject } from 'rxjs';
-import { map, catchError } from 'rxjs/operators';
-import { DataTickModel, DkpEntryModel, TriggerModel, OverlayWindowModel, ActionTypes, FocusEffectSettings, CharacterModel, BasicError, TriggerFolder, FileModel, Tag, AuthorModel, PackageFileModel, TriggerPackageMetaModel, TriggerPackageVersion, FctStylesModel, OverlayBoundsChangedEventArgs, DialogEventArgs, QuickShareMetaModel, LogFileLocation, IpcMessage, DeathRecapPreferences, QuickShareAuthorListTypes, Progress, QuitFailureData, DuplicateTriggerAction, ScrapedSpell, ScrapedClickEffect, TriggerParseHistoryModel, SimulationProgress, FctCombatGroup, CombatTypes, StylePropertiesModel, CombatAnimations, TriggersProfileModel, ConsoleMessageModel, LogTypes, ServerCombatModel, ProgressModel, ServerConsoleMessage, ChatRoomLinkReceivedEventArgs, RenderTokenModel, TokenChangeModel } from './core.model';
+import { Observable, Observer, ReplaySubject, Subject } from 'rxjs';
+import { map, catchError, timeout } from 'rxjs/operators';
+import { DataTickModel, DkpEntryModel, TriggerModel, OverlayWindowModel, ActionTypes, FocusEffectSettings, CharacterModel, BasicError, TriggerFolder, FileModel, Tag, AuthorModel, PackageFileModel, TriggerPackageMetaModel, TriggerPackageVersion, FctStylesModel, OverlayBoundsChangedEventArgs, DialogEventArgs, QuickShareMetaModel, LogFileLocation, IpcMessage, DeathRecapPreferences, QuickShareAuthorListTypes, Progress, QuitFailureData, DuplicateTriggerAction, ScrapedSpell, ScrapedClickEffect, TriggerParseHistoryModel, SimulationProgress, FctCombatGroup, CombatTypes, StylePropertiesModel, CombatAnimations, TriggersProfileModel, ConsoleMessageModel, LogTypes, ServerCombatModel, ProgressModel, ServerConsoleMessage, ChatRoomLinkReceivedEventArgs, RenderTokenModel, TokenChangeModel, ShareInstallReport, ShareInstallResult, SanitizedQuickShare, PushRecapPreferences, ShareFilePayload, ShareFileReadResult, ShareFileSaveResult, PushRecapSummary, PushScanProgress, PushScanStatus, PushTabView, PushScanPickedFile } from './core.model';
 import { GinaConfiguration, GinaTriggerGroups } from './gina.model';
 import { ColorUtility } from './utilities';
 import { nagId } from './core/nag-id.util';
 import { DialogService } from './dialogs/dialog.service';
+import { ElectronBridge } from './core/electron-bridge';
+import { MatSnackBar } from '@angular/material/snack-bar';
 
 export class ConsoleData {
 
@@ -60,12 +62,18 @@ export class IpcService {
     private _logDeactivatedObservers: Observer<any>[] = [];
     private _updateAvailableObservers: Observer<UpdateInfo>[] = [];
     private _overlayBoundsChangedObservers: Observer<OverlayBoundsChangedEventArgs>[] = [];
+    private _overlayBoundsMovingObservers: Observer<OverlayBoundsChangedEventArgs>[] = [];
     private _warningDialogObservers: Observer<DialogEventArgs>[] = [];
     private _warningResolvedObservers: Observer<DialogEventArgs>[] = [];
     private _onReceivedQuickShare: Observer<string>[] = [];
     private _onReceivedQuickSharePackage: Observer<string>[] = [];
+    private _onShareFilePathReceived: Observer<string>[] = [];
     private _onOrphanedTriggerWarning: Observer<boolean>[] = [];
     private _onMissingPackageOverlay: Observer<OverlayWindowModel>[] = [];
+    /** Tells a running install that the user answered the overlay choice. True means cancelled. */
+    private readonly overlayChoiceFinished: Subject<boolean> = new Subject<boolean>();
+    /** How long the main process may stay silent before an install or a removal fails. */
+    private readonly packageReplyTimeoutMilliseconds: number = 120000;
     private _onQuitFalure: Observer<QuitFailureData>[] = [];
     private _onBackupProgress: Observer<Progress>[] = [];
     private _simProgress: Record<string, Observer<SimulationProgress>[]> = {};
@@ -76,8 +84,7 @@ export class IpcService {
     private _onCombatGroupMigrationRequestObservers: Observer<boolean>[] = [];
     private _settingsObservableCache: Record<string, Observable<any>> = {};
     private _settingsCacheObservers: Record<string, Observer<any>[]> = {};
-    private _watchedSettings: string[] = [];
-    private _settingsWatchObservers: Record<string, Observer<any>[]> = {};
+    private _settingsWatchSubjects: Record<string, ReplaySubject<any>> = {};
     private _onChatRoomDisconnected: Observer<string>[] = [];
     private _onChatRoomConnected: Observer<string>[] = [];
     private _onChatRoomServerLog: Observer<ServerConsoleMessage>[] = [];
@@ -87,19 +94,60 @@ export class IpcService {
     private _tokenChangeObservers: Record<string, Observer<TokenChangeModel>[]> = {};
 
     public onCombatGroupsInitialized: Subject<void> = new Subject<void>();
+    private _pushRecapsChanged: Subject<void> = new Subject<void>();
+    private _pushRecapReplies: Map<number, ( data: any ) => void> = new Map<number, ( data: any ) => void>();
+    private _pushRecapRequestId: number = 0;
+    private _pushScanReplies: Map<number, ( data: any ) => void> = new Map<number, ( data: any ) => void>();
+    private _pushScanRequestId: number = 0;
+    private _pushScanProgress: Subject<PushScanProgress> = new Subject<PushScanProgress>();
+    private _pushScanDone: Subject<PushScanStatus> = new Subject<PushScanStatus>();
+    private _pushRecapPreferencesChanged: Subject<PushRecapPreferences> = new Subject<PushRecapPreferences>();
+
+    /**
+     * The only route to the Electron preload object, keeping the dependency in one place.
+     */
+    private readonly bridge: ElectronBridge = new ElectronBridge();
 
     private _ginaConfigCache: GinaConfiguration = null;
 
     private _timeoutIds: Record<string, number> = {};
+    private _pendingSettings: Record<string, { value: any, onExecuted: () => void }> = {};
 
     constructor(
         private readonly ngZone: NgZone,
         private readonly dialogService: DialogService,
+        private readonly snackBar: MatSnackBar,
     ) {
-        if ( window.api ) {
+        window.addEventListener( 'beforeunload', () => this.flushPendingSettings() );
+
+        if ( this.bridge.isAvailable ) {
             try {
 
-                window.api.ipc.on( 'ask_combat_group_migration', ( event: any, data: boolean ) => {
+                this.bridge.ipc.on( 'push-recaps:changed', () => {
+                    ngZone.run( () => this._pushRecapsChanged.next() );
+                } );
+
+                this.bridge.ipc.on( 'push-recaps:reply', ( event: any, reply: { requestId: number, data: any } ) => {
+                    ngZone.run( () => this._pushRecapReplies.get( reply?.requestId )?.( reply.data ) );
+                } );
+
+                this.bridge.ipc.on( 'push-scan:reply', ( event: any, reply: { requestId: number, data: any } ) => {
+                    ngZone.run( () => this._pushScanReplies.get( reply?.requestId )?.( reply.data ) );
+                } );
+
+                this.bridge.ipc.on( 'push-scan:progress', ( event: any, data: PushScanProgress ) => {
+                    ngZone.run( () => this._pushScanProgress.next( data ) );
+                } );
+
+                this.bridge.ipc.on( 'push-scan:done', ( event: any, data: PushScanStatus ) => {
+                    ngZone.run( () => this._pushScanDone.next( data ) );
+                } );
+
+                this.bridge.ipc.on( 'settings:changed:pushRecap', ( event: any, data: PushRecapPreferences ) => {
+                    ngZone.run( () => this._pushRecapPreferencesChanged.next( data ) );
+                } );
+
+                this.bridge.ipc.on( 'ask_combat_group_migration', ( event: any, data: boolean ) => {
                     ngZone.run( () => {
                         this._onCombatGroupMigrationRequestObservers?.forEach( f => {
                             f.next( data );
@@ -107,7 +155,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'archive:progress', ( event: any, data: Progress ) => {
+                this.bridge.ipc.on( 'archive:progress', ( event: any, data: Progress ) => {
                     ngZone.run( () => {
                         this._onBackupProgress?.forEach( f => {
                             f.next( data );
@@ -115,7 +163,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'app:quit:failure', ( event: any, data: QuitFailureData ) => {
+                this.bridge.ipc.on( 'app:quit:failure', ( event: any, data: QuitFailureData ) => {
                     ngZone.run( () => {
                         this._onQuitFalure?.forEach( f => {
                             f.next( data );
@@ -123,7 +171,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'chat-room:disconnected', ( event: any, data: string ) => {
+                this.bridge.ipc.on( 'chat-room:disconnected', ( event: any, data: string ) => {
                     ngZone.run( () => {
                         this._onChatRoomDisconnected?.forEach( f => {
                             f.next( data );
@@ -131,7 +179,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'chat-room:connected', ( event: any, data: string ) => {
+                this.bridge.ipc.on( 'chat-room:connected', ( event: any, data: string ) => {
                     ngZone.run( () => {
                         this._onChatRoomConnected?.forEach( f => {
                             f.next( data );
@@ -139,7 +187,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'chat-room:server-log', ( event: any, data: { message: string, color: string } ) => {
+                this.bridge.ipc.on( 'chat-room:server-log', ( event: any, data: { message: string, color: string } ) => {
                     ngZone.run( () => {
                         this._onChatRoomServerLog?.forEach( f => {
                             let m = new ServerConsoleMessage();
@@ -155,7 +203,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'chat-room:server-event', ( event: any, data: ServerEventModel ) => {
+                this.bridge.ipc.on( 'chat-room:server-event', ( event: any, data: ServerEventModel ) => {
                     ngZone.run( () => {
                         this._onServerEvent?.forEach( f => {
                             f.next( data );
@@ -163,7 +211,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'combat:character:changed', ( event: any, data: string ) => {
+                this.bridge.ipc.on( 'combat:character:changed', ( event: any, data: string ) => {
                     ngZone.run( () => {
                         this._onCombatCharacterChanged?.forEach( f => {
                             f.next( data );
@@ -171,7 +219,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'chat-room:link-received', ( event: any, data: ChatRoomLinkReceivedEventArgs ) => {
+                this.bridge.ipc.on( 'chat-room:link-received', ( event: any, data: ChatRoomLinkReceivedEventArgs ) => {
                     ngZone.run( () => {
                         this._onReceivedChatRoomLink?.forEach( f => {
                             f.next( data );
@@ -179,12 +227,12 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'color:darken', ( event: any, data: { overlayId: string, color: string } ) => {
+                this.bridge.ipc.on( 'color:darken', ( event: any, data: { overlayId: string, color: string } ) => {
                     data.color = ColorUtility.FromHex( data.color ).darken( 0.93 ).toString( 0.75 );
-                    window.api.ipc.send( `color:darken`, data );
+                    this.bridge.ipc.send( `color:darken`, data );
                 } );
 
-                window.api.ipc.on( 'pkg:missing-overlay', ( event: any, data: OverlayWindowModel ) => {
+                this.bridge.ipc.on( 'pkg:missing-overlay', ( event: any, data: OverlayWindowModel ) => {
                     ngZone.run( () => {
                         this._onMissingPackageOverlay?.forEach( f => {
                             f.next( data );
@@ -192,7 +240,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'orphaned_trigger_warning', ( event: any, data: boolean ) => {
+                this.bridge.ipc.on( 'orphaned_trigger_warning', ( event: any, data: boolean ) => {
                     ngZone.run( () => {
                         this._onOrphanedTriggerWarning?.forEach( f => {
                             f.next( data );
@@ -200,7 +248,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'quickshare_captured', ( event: any, quickShareId: string ) => {
+                this.bridge.ipc.on( 'quickshare_captured', ( event: any, quickShareId: string ) => {
                     ngZone.run( () => {
                         this._onReceivedQuickShare?.forEach( f => {
                             f.next( quickShareId );
@@ -208,7 +256,15 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'quicksharePackage_captured', ( event: any, packageId: string ) => {
+                this.bridge.ipc.on( 'fileshare:open-path', ( event: any, filePath: string ) => {
+                    ngZone.run( () => {
+                        this._onShareFilePathReceived?.forEach( f => {
+                            f.next( filePath );
+                        } );
+                    } );
+                } );
+
+                this.bridge.ipc.on( 'quicksharePackage_captured', ( event: any, packageId: string ) => {
                     ngZone.run( () => {
                         this._onReceivedQuickSharePackage?.forEach( f => {
                             f.next( packageId );
@@ -216,7 +272,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'update_downloaded', ( event: any, data: UpdateInfo ) => {
+                this.bridge.ipc.on( 'update_downloaded', ( event: any, data: UpdateInfo ) => {
                     ngZone.run( () => {
                         this._updateAvailableObservers?.forEach( f => {
                             f.next( data );
@@ -224,7 +280,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'overlay:event:bounds-changed', ( event: any, data: OverlayBoundsChangedEventArgs ) => {
+                this.bridge.ipc.on( 'overlay:event:bounds-changed', ( event: any, data: OverlayBoundsChangedEventArgs ) => {
                     ngZone.run( () => {
                         this._overlayBoundsChangedObservers?.forEach( f => {
                             f.next( data );
@@ -232,7 +288,15 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'dialog:warning', ( event: any, data: DialogEventArgs ) => {
+                this.bridge.ipc.on( 'overlay:event:bounds-moving', ( event: any, data: OverlayBoundsChangedEventArgs ) => {
+                    ngZone.run( () => {
+                        this._overlayBoundsMovingObservers?.forEach( f => {
+                            f.next( data );
+                        } );
+                    } );
+                } );
+
+                this.bridge.ipc.on( 'dialog:warning', ( event: any, data: DialogEventArgs ) => {
                     ngZone.run( () => {
                         this._warningDialogObservers?.forEach( f => {
                             f.next( data );
@@ -240,7 +304,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'dialog:warning:resolved', ( event: any, data: DialogEventArgs ) => {
+                this.bridge.ipc.on( 'dialog:warning:resolved', ( event: any, data: DialogEventArgs ) => {
                     ngZone.run( () => {
                         this._warningResolvedObservers?.forEach( f => {
                             f.next( data );
@@ -248,7 +312,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'tick', ( event: any, data: DataTickModel ) => {
+                this.bridge.ipc.on( 'tick', ( event: any, data: DataTickModel ) => {
                     ngZone.run( () => {
                         this._tickObservers?.forEach( f => {
                             f.next( data );
@@ -256,7 +320,7 @@ export class IpcService {
                     } );
                 } );
                 
-                window.api.ipc.on( 'dkp:event:transmit', ( event: any, data: DkpEntryModel[] ) => {
+                this.bridge.ipc.on( 'dkp:event:transmit', ( event: any, data: DkpEntryModel[] ) => {
                     ngZone.run( () => {
                         this._transmitObservers?.forEach( f => {
                             f.next( data );
@@ -264,7 +328,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'log:changed', ( event: any, data: string ) => {
+                this.bridge.ipc.on( 'log:changed', ( event: any, data: string ) => {
                     ngZone.run( () => {
                         this._logFileChangeObservers?.forEach( f => {
                             f.next( data );
@@ -272,7 +336,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'dkp:add', ( event: any, data: DkpEntryModel ) => {
+                this.bridge.ipc.on( 'dkp:add', ( event: any, data: DkpEntryModel ) => {
                     ngZone.run( () => {
                         this._dkpAddedObservers?.forEach( f => {
                             f.next( data );
@@ -280,7 +344,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'dkp:event:removed', ( event: any, data: any ) => {
+                this.bridge.ipc.on( 'dkp:event:removed', ( event: any, data: any ) => {
                     ngZone.run( () => {
                         this._dkpRemovedObservers?.forEach( f => {
                             f.next( data );
@@ -288,11 +352,11 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'console:log', ( event: any, data: any ) => {
+                this.bridge.ipc.on( 'console:log', ( event: any, data: any ) => {
                     console.log( data );
                 } );
 
-                window.api.ipc.on( 'log:character:activated', ( event: any, data: any ) => {
+                this.bridge.ipc.on( 'log:character:activated', ( event: any, data: any ) => {
                     ngZone.run( () => {
                         this._logActivatedObservers?.forEach( f => {
                             f.next( data );
@@ -300,7 +364,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'log:character:deactivated', ( event: any, data: any ) => {
+                this.bridge.ipc.on( 'log:character:deactivated', ( event: any, data: any ) => {
                     ngZone.run( () => {
                         this._logDeactivatedObservers?.forEach( f => {
                             f.next( data );
@@ -308,7 +372,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'trigger:batch:parse-history', ( event: any, data: { successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] } ) => {
+                this.bridge.ipc.on( 'trigger:batch:parse-history', ( event: any, data: { successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] } ) => {
                     ngZone.run( () => {
 
                         data.successful = data.successful.map( x => {
@@ -332,7 +396,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'console:success', ( event: any, data: ConsoleMessageModel ) => {
+                this.bridge.ipc.on( 'console:success', ( event: any, data: ConsoleMessageModel ) => {
                     ngZone.run( () => {
                         this._consoleSuccessObservers?.forEach( f => {
                             let m = Object.assign( new ConsoleMessageModel(), data );
@@ -343,7 +407,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'console:error', ( event: any, data: ConsoleMessageModel ) => {
+                this.bridge.ipc.on( 'console:error', ( event: any, data: ConsoleMessageModel ) => {
                     ngZone.run( () => {
                         this._consoleErrorObservers?.forEach( f => {
                             let m = Object.assign( new ConsoleMessageModel(), data );
@@ -354,7 +418,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'console:progress-event', ( event: any, data: ProgressModel ) => {
+                this.bridge.ipc.on( 'console:progress-event', ( event: any, data: ProgressModel ) => {
                     ngZone.run( () => {
                         this._consoleProgressObservers?.forEach( f => {
                             let m = Object.assign( new ProgressModel(), data );
@@ -364,7 +428,7 @@ export class IpcService {
                     } );
                 } );
 
-                window.api.ipc.on( 'renderer:token:move', ( event: any, data: TokenChangeModel ) => {
+                this.bridge.ipc.on( 'renderer:token:move', ( event: any, data: TokenChangeModel ) => {
                     ngZone.run( () => {
                         this._tokenChangeObservers[ data.actionId ]?.forEach( f => {
                             f.next( data );
@@ -528,16 +592,87 @@ export class IpcService {
         return obs;
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Reports where an overlay's box is while it is being dragged or resized, before the final
+     * bounds are known. Nothing is saved.
+     *
+     * @returns A stream of the box position; unsubscribe to stop it.
+     */
+    public overlayBoundsMoving(): Observable<OverlayBoundsChangedEventArgs> {
+        return new Observable<OverlayBoundsChangedEventArgs>( ( observer: Observer<OverlayBoundsChangedEventArgs> ) => {
+            this._overlayBoundsMovingObservers.push( observer );
+            return () => {
+                const index = this._overlayBoundsMovingObservers.indexOf( observer );
+                if ( index > -1 ) {
+                    this._overlayBoundsMovingObservers.splice( index, 1 );
+                }
+            };
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits when an installing package references an overlay the user does not have.
+     * The observer is removed on unsubscribe because components that subscribe are recreated
+     * for every package view, and a leftover observer would open one extra mapping dialog each.
+     *
+     * @returns An observable of the missing overlay.
+     */
     public missingPackageOverlayFound(): Observable<OverlayWindowModel> {
         let obs: Observable<OverlayWindowModel> = new Observable<OverlayWindowModel>( ( observer: Observer<OverlayWindowModel> ) => {
             this._onMissingPackageOverlay.push( observer );
+
+            return () => {
+                const observerIndex = this._onMissingPackageOverlay.indexOf( observer );
+                if ( observerIndex > -1 ) {
+                    this._onMissingPackageOverlay.splice( observerIndex, 1 );
+                }
+            };
         } );
 
         return obs;
     }
 
     public packageOverlayMapped( packageOverlayId: string, mappedOverlayId: string ): void {
-        window.api.ipc.send( `trigger:missing-overlay:${packageOverlayId}`, mappedOverlayId );
+        this.bridge.ipc.send( `trigger:missing-overlay:${packageOverlayId}`, mappedOverlayId );
+        this.overlayChoiceFinished.next( false );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the main process that the user cancelled the overlay choice, so it stops the install
+     * and answers. Without this message the install waits for the choice forever.
+     *
+     * @param packageOverlayId The id of the overlay the user did not choose.
+     */
+    public packageOverlayCancelled( packageOverlayId: string ): void {
+        this.overlayChoiceFinished.next( true );
+        this.bridge.ipc.send( `trigger:missing-overlay-cancel:${packageOverlayId}`, null );
     }
 
     public orphanedTriggersFound(): Observable<boolean> {
@@ -551,6 +686,134 @@ export class IpcService {
     public quickShareCaptured(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             this._onReceivedQuickShare.push( observer );
+        } );
+
+        return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits the path of a share file that Nag was asked to open, from a double click or the
+     * command line.
+     */
+    public shareFilePathReceived(): Observable<string> {
+        const obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
+            this._onShareFilePathReceived.push( observer );
+        } );
+
+        return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Asks the user where to save a .nag file and writes the share to it.
+     *
+     * @param payload The share payload, in the shape of the receive quick share dialog.
+     * @param suggestedName The suggested file name.
+     */
+    public saveShareFile( payload: ShareFilePayload, suggestedName: string ): Observable<ShareFileSaveResult> {
+        const obs: Observable<ShareFileSaveResult> = new Observable<ShareFileSaveResult>( ( observer: Observer<ShareFileSaveResult> ) => {
+
+            this.bridge.ipc.invoke<ShareFileSaveResult>( 'fileshare:save', payload, suggestedName )
+                .then( result => {
+                    this.ngZone.run( () => {
+                        observer.next( result );
+                        observer.complete();
+                    } );
+                } )
+                .catch( () => {
+                    this.ngZone.run( () => {
+                        observer.next( Object.assign( new ShareFileSaveResult(), { ok: false, code: 'writeFailed' } ) );
+                        observer.complete();
+                    } );
+                } );
+
+        } );
+
+        return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Asks the user to pick a share file, then reads and validates it.
+     */
+    public openShareFile(): Observable<ShareFileReadResult> {
+        const obs: Observable<ShareFileReadResult> = new Observable<ShareFileReadResult>( ( observer: Observer<ShareFileReadResult> ) => {
+
+            this.bridge.ipc.invoke<ShareFileReadResult>( 'fileshare:open' )
+                .then( result => {
+                    this.ngZone.run( () => {
+                        observer.next( result );
+                        observer.complete();
+                    } );
+                } )
+                .catch( () => {
+                    this.ngZone.run( () => {
+                        observer.next( Object.assign( new ShareFileReadResult(), { ok: false, code: 'damaged', fileName: '', details: 'The file could not be read.' } ) );
+                        observer.complete();
+                    } );
+                } );
+
+        } );
+
+        return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Reads and validates the share file at the given absolute path.
+     *
+     * @param filePath The absolute file path.
+     */
+    public readShareFilePath( filePath: string ): Observable<ShareFileReadResult> {
+        const obs: Observable<ShareFileReadResult> = new Observable<ShareFileReadResult>( ( observer: Observer<ShareFileReadResult> ) => {
+
+            this.bridge.ipc.invoke<ShareFileReadResult>( 'fileshare:read-path', filePath )
+                .then( result => {
+                    this.ngZone.run( () => {
+                        observer.next( result );
+                        observer.complete();
+                    } );
+                } )
+                .catch( () => {
+                    this.ngZone.run( () => {
+                        observer.next( Object.assign( new ShareFileReadResult(), { ok: false, code: 'damaged', fileName: '', details: 'The file could not be read.' } ) );
+                        observer.complete();
+                    } );
+                } );
+
         } );
 
         return obs;
@@ -605,7 +868,7 @@ export class IpcService {
      * the current screen layout becomes the new normal.
      */
     public acknowledgeResolutionChange(): void {
-        window.api.ipc.send( 'renderer:resolution-change-acknowledged' );
+        this.bridge.ipc.send( 'renderer:resolution-change-acknowledged' );
     }
 
     public tickReceived(): Observable<DataTickModel> {
@@ -666,13 +929,13 @@ export class IpcService {
 
     public addPetToCombatServer( petName: string, ownerName: string, serverName: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
-            window.api.ipc.once( 'combat-database:add:pet', ( e, success: boolean ) => {
+            this.bridge.ipc.once( 'combat-database:add:pet', ( e, success: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( success );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'combat-database:add:pet', { petName: petName, ownerName: ownerName, serverName: serverName } );
+            this.bridge.ipc.send( 'combat-database:add:pet', { petName: petName, ownerName: ownerName, serverName: serverName } );
 
         } );
 
@@ -682,13 +945,13 @@ export class IpcService {
     public getAppVersion(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'app:version', ( e, v ) => {
+            this.bridge.ipc.once( 'app:version', ( e, v ) => {
                 this.ngZone.run( () => {
                     observer.next( v.version );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'app:version' );
+            this.bridge.ipc.send( 'app:version' );
 
         } );
 
@@ -698,13 +961,13 @@ export class IpcService {
     public getAllDisplays(): Observable<Electron.Display[]> {
         let obs: Observable<Electron.Display[]> = new Observable<Electron.Display[]>( ( observer: Observer<Electron.Display[]> ) => {
 
-            window.api.ipc.once( 'app:get:all-display', ( e, displays: Electron.Display[] ) => {
+            this.bridge.ipc.once( 'app:get:all-display', ( e, displays: Electron.Display[] ) => {
                 this.ngZone.run( () => {
                     observer.next( displays );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'app:get:all-display' );
+            this.bridge.ipc.send( 'app:get:all-display' );
 
         } );
 
@@ -714,13 +977,13 @@ export class IpcService {
     public getPrimaryDisplay(): Observable<Electron.Display> {
         let obs: Observable<Electron.Display> = new Observable<Electron.Display>( ( observer: Observer<Electron.Display> ) => {
             
-            window.api.ipc.once( 'app:get:primary-display', ( e, display ) => {
+            this.bridge.ipc.once( 'app:get:primary-display', ( e, display ) => {
                 this.ngZone.run( () => {
                     observer.next( display );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'app:get:primary-display' );
+            this.bridge.ipc.send( 'app:get:primary-display' );
 
         } );
 
@@ -730,13 +993,13 @@ export class IpcService {
     public getAppIsDev(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'app:isDev', ( e, isDev ) => {
+            this.bridge.ipc.once( 'app:isDev', ( e, isDev ) => {
                 this.ngZone.run( () => {
                     observer.next( isDev );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'app:isDev' );
+            this.bridge.ipc.send( 'app:isDev' );
 
         } );
 
@@ -752,83 +1015,134 @@ export class IpcService {
     }
 
     public clearLogHistory(): void {
-        window.api.ipc.send( 'app:clear-log-history', null );
+        this.bridge.ipc.send( 'app:clear-log-history', null );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Empties the console lines cached here. The console list is destroyed when hidden and reloads
+     * from this cache, so without this the cleared lines come back when it is opened again.
+     * Progress bars stay, because they belong to operations that are still running.
+     */
+    public clearConsoleData(): void {
+        this._successfulParses = [];
+        this._failedParses = [];
+        this._consoleMessages = [];
     }
 
     public mainWindowLoaded(): void {
-        window.api.ipc.send( 'app:main-window-loaded', null );
+        this.bridge.ipc.send( 'app:main-window-loaded', null );
     }
 
     public quitAndInstallUpdate(): void {
-        window.api.ipc.send( 'app:restart', null );
+        this.bridge.ipc.send( 'app:restart', null );
     }
 
     public stopUpdateCheck(): void {
-        window.api.ipc.send( 'app:stop:update-check', null );
+        this.bridge.ipc.send( 'app:stop:update-check', null );
     }
 
     public logException( ex: any ): void {
-        window.api.ipc.send( 'app:log:exception', ex );
+        this.bridge.ipc.send( 'app:log:exception', ex );
     }
 
     public logInfo( info: string ): void {
-        window.api.ipc.send( 'app:log:info', info );
+        this.bridge.ipc.send( 'app:log:info', info );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Adds a success line to the Nag console from the app side, so it shows live like the lines
+     * the other windows send. The text is shown by the console as plain text, never as HTML.
+     *
+     * @param label The green lead-in of the line.
+     * @param message The text after the label.
+     * @param copyableText Text shown after the message as a link that copies it, or undefined.
+     */
+    public writeConsoleSuccess( label: string, message: string, copyableText: string | undefined ): void {
+        const consoleMessage = new ConsoleMessageModel();
+        consoleMessage.timestamp = new Date();
+        consoleMessage.label = label;
+        consoleMessage.message = message;
+        consoleMessage.copyableText = copyableText;
+        consoleMessage.logType = LogTypes.success;
+        consoleMessage.logId = nagId();
+        this._consoleSuccessObservers.forEach( observer => {
+            observer.next( consoleMessage );
+        } );
     }
 
     public downloadLogZip(): void {
-        window.api.ipc.send( 'settings:download-log' );
+        this.bridge.ipc.send( 'settings:download-log' );
     }
 
     public downloadDataFilesZip(): void {
-        window.api.ipc.send( 'settings:download-data-files' );
+        this.bridge.ipc.send( 'settings:download-data-files' );
     }
 
     public showDataFolder(): void {
-        window.api.ipc.send( 'settings:open-data-folder' );
+        this.bridge.ipc.send( 'settings:open-data-folder' );
     }
 
     public removeDkpAward( entry: DkpEntryModel ): void {
-        window.api.ipc.send( 'dkp:remove', entry );
+        this.bridge.ipc.send( 'dkp:remove', entry );
     }
 
     public quitApp( forceQuit: boolean = false ): void {
-        window.api.ipc.send( 'app:quit', forceQuit === true ? true : false );
+        this.flushPendingSettings();
+        this.bridge.ipc.send( 'app:quit', forceQuit === true ? true : false );
     }
 
     public minimizeApp(): void {
-        window.api.ipc.send( 'app:minimize' );
+        this.bridge.ipc.send( 'app:minimize' );
     }
 
     public sendToTray(): void {
-        window.api.ipc.send( 'app:minimize:tray' );
+        this.bridge.ipc.send( 'app:minimize:tray' );
     }
 
     public updateLogFile( logFile: string ): void {
-        window.api.ipc.send( 'log:select', logFile );
+        this.bridge.ipc.send( 'log:select', logFile );
     }
 
     public updateVoiceIndex( index: number ): void {
-        window.api.ipc.send( 'voice:select', index );
+        this.bridge.ipc.send( 'voice:select', index );
     }
 
     public clearTriggerHistory(): void {
-        window.api.ipc.send( 'trigger:clear:history:all' );
+        this.bridge.ipc.send( 'trigger:clear:history:all' );
     }
 
     public sendConsoleCommand( command: string ): void {
-        window.api.ipc.send( 'console:command', command );
+        this.bridge.ipc.send( 'console:command', command );
     }
 
     public saveCombatDatabase(db: ServerCombatModel): void {
-        window.api.ipc.send( 'combat-database:put-server', db );
+        this.bridge.ipc.send( 'combat-database:put-server', db );
     }
 
     public disconnectChatRoom(): void {
-        window.api.ipc.send( 'chat-room:disconnect' );
+        this.bridge.ipc.send( 'chat-room:disconnect' );
     }
 
     public changeCombatCharacter( characterId: string ): void {
-        window.api.ipc.send( 'combat:character:change', characterId );
+        this.bridge.ipc.send( 'combat:character:change', characterId );
     }
 
     /**
@@ -848,8 +1162,10 @@ export class IpcService {
             }
 
             // Start a new timer.
+            this._pendingSettings[ key ] = { value: value, onExecuted: onExecuted };
             this._timeoutIds[ key ] = window.setTimeout( () => {
-                window.api.ipc.send( 'settings:set', { key: key, value: value } );
+                delete this._pendingSettings[ key ];
+                this.bridge.ipc.send( 'settings:set', { key: key, value: value } );
                 this._timeoutIds[ key ] = 0;
                 if ( onExecuted ) {
                     onExecuted();
@@ -857,7 +1173,11 @@ export class IpcService {
             }, delay );
             
         } else {
-            window.api.ipc.send( 'settings:set', { key: key, value: value } );
+            // A delayed change for this key must not fire or flush later and overwrite this newer
+            // value.
+            window.clearTimeout( this._timeoutIds[ key ] );
+            delete this._pendingSettings[ key ];
+            this.bridge.ipc.send( 'settings:set', { key: key, value: value } );
             this._timeoutIds[ key ] = 0;
             if ( onExecuted ) {
                 onExecuted();
@@ -867,37 +1187,64 @@ export class IpcService {
 
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Sends every setting that is still waiting on its delay, so a quit or reload does not lose it.
+     */
+    public flushPendingSettings(): void {
+        for ( const key of Object.keys( this._pendingSettings ) ) {
+            const pending = this._pendingSettings[ key ];
+            delete this._pendingSettings[ key ];
+            window.clearTimeout( this._timeoutIds[ key ] );
+            this._timeoutIds[ key ] = 0;
+            this.bridge.ipc?.send( 'settings:set', { key: key, value: pending.value } );
+            pending.onExecuted?.();
+        }
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Returns an observable that continually updates when the specified setting changess.
      * 
      * @param key The setting key.
      */
     public watchSetting<T>( key: string ): Observable<T> {
-        let obs: Observable<T> = new Observable<T>( ( observer: Observer<T> ) => {
+        return new Observable<T>( ( observer: Observer<T> ) => {
 
-            if ( !this._watchedSettings.includes( key ) ) {
-                this._watchedSettings.push( key );
+            let subject: ReplaySubject<any> = this._settingsWatchSubjects[ key ];
 
-                window.api.ipc.on( `settings:get:${key}:generic`, ( e, value: T ) => {
+            if ( !subject ) {
+                subject = new ReplaySubject<any>( 1 );
+                this._settingsWatchSubjects[ key ] = subject;
+
+                this.bridge.ipc.on( `settings:get:${key}:generic`, ( e, value: T ) => {
                     this.ngZone.run( () => {
-                        observer.next( value );
-
-                        if ( this._settingsWatchObservers[ key ]?.length > 0 ) {
-                            this._settingsWatchObservers[ key ].forEach( f => {
-                                f.next( value );
-                            } );
-                        }
+                        subject.next( value );
                     } );
                 } );
-            } else {
-                this._settingsWatchObservers[ key ].push( observer );
+
+                this.bridge.ipc.send( 'settings:get', { key: key, subscribe: true } );
             }
 
-            window.api.ipc.send( 'settings:get', { key: key, subscribe: true } );
+            return subject.subscribe( observer );
 
         } );
-
-        return obs;
     }
 
     /**
@@ -930,7 +1277,7 @@ export class IpcService {
             let obs: Observable<T> = new Observable<T>( ( observer: Observer<T> ) => {
 
                 // Create a new observer here that can be resolved by the ipc event.
-                window.api.ipc.once( `settings:get:${key}:generic`, ( e, value: T ) => {
+                this.bridge.ipc.once( `settings:get:${key}:generic`, ( e, value: T ) => {
                     this.ngZone.run( () => {
                         
                         observer.next( value );
@@ -950,7 +1297,7 @@ export class IpcService {
 
                     } );
                 } );
-                window.api.ipc.send( 'settings:get', { key: key } );
+                this.bridge.ipc.send( 'settings:get', { key: key } );
 
             } );
 
@@ -965,85 +1312,85 @@ export class IpcService {
             this._tokenChangeObservers[ token.actionId ].push( observer );
         } );
 
-        window.api.ipc.send( 'renderer:token:create', token );
+        this.bridge.ipc.send( 'renderer:token:create', token );
 
         return obs;
     }
 
     public updateActionToken( token: RenderTokenModel ): void {
-        window.api.ipc.send( 'renderer:token:update', token );
+        this.bridge.ipc.send( 'renderer:token:update', token );
     }
 
     public destroyActionToken( actionId: string ): void {
-        window.api.ipc.send( 'renderer:token:destroy', actionId );
+        this.bridge.ipc.send( 'renderer:token:destroy', actionId );
     }
 
     public updateMasterVolume( masterVolume: number ): void {
-        window.api.ipc.send( 'settings:set:masterVolume', masterVolume );
+        this.bridge.ipc.send( 'settings:set:masterVolume', masterVolume );
     }
 
     public updateFocusEffectSettings( model: FocusEffectSettings ): void {
-        window.api.ipc.send( 'settings:set:focus-effects', model );
+        this.bridge.ipc.send( 'settings:set:focus-effects', model );
     }
 
     public updateEnableFct( enabled: boolean ): void {
-        window.api.ipc.send( 'settings:set:fct', enabled );
+        this.bridge.ipc.send( 'settings:set:fct', enabled );
     }
 
     public updateEnableFctShowCriticalsInline( enabled: boolean ): void {
-        window.api.ipc.send( 'settings:set:fctShowCriticalsInline', enabled );
+        this.bridge.ipc.send( 'settings:set:fctShowCriticalsInline', enabled );
     }
 
     public updateDamageDealtOverlayId( overlayId: string ): void {
-        window.api.ipc.send( 'settings:set:damageDealtOverlayId', overlayId );
+        this.bridge.ipc.send( 'settings:set:damageDealtOverlayId', overlayId );
     }
 
     public updateDamageReceivedOverlayId( overlayId: string ): void {
-        window.api.ipc.send( 'settings:set:damageReceivedOverlayId', overlayId );
+        this.bridge.ipc.send( 'settings:set:damageReceivedOverlayId', overlayId );
     }
 
     public sendTextToClipboard( value: string ): void {
-        window.api.ipc.send( 'clipboard:writeText', value );
+        this.bridge.ipc.send( 'clipboard:writeText', value );
     }
 
     public markDkpEntriesAsEntered( entries: DkpEntryModel[] ): void {
-        window.api.ipc.send( 'dkp:markAsEntered', entries );
+        this.bridge.ipc.send( 'dkp:markAsEntered', entries );
     }
 
     public clearDkpLog(): void {
-        window.api.ipc.send( 'dkp:reset' );
+        this.bridge.ipc.send( 'dkp:reset' );
     }
 
     public showNewTriggerDialog( folderId?: string ): void {
-        window.api.ipc.send( 'trigger:dialog:new', folderId );
+        this.bridge.ipc.send( 'trigger:dialog:new', folderId );
     }
 
     public showEditTriggerDialog( triggerId: string ): void {
-        window.api.ipc.send( 'trigger:dialog:edit', triggerId );
+        this.bridge.ipc.send( 'trigger:dialog:edit', triggerId );
     }
 
     public closeThisChild(): void {
-        window.api.ipc.send( 'window:child:close' );
+        this.bridge.ipc.send( 'window:child:close' );
     }
 
     public resizeTriggerWindow( width: number = null, height: number = null ): void {
-        window.api.ipc.send( 'trigger:dialog:resize', { width: width, height: height } );
+        this.bridge.ipc.send( 'trigger:dialog:resize', { width: width, height: height } );
     }
 
     public mainWindowAngularReady(): void {
-        window.api.ipc.send( 'main:angular-ready' );
+        this.bridge.ipc.send( 'main:angular-ready' );
     }
 
     public createChatRoom(): void {
-        window.api.ipc.send( 'chat-room:start-chat-room' );
+        this.bridge.ipc.send( 'chat-room:start-chat-room' );
     }
 
     public joinChatRoom( link: string ): void {
-        window.api.ipc.send( 'chat-room:join-chat-room', link );
+        this.bridge.ipc.send( 'chat-room:join-chat-room', link );
     }
 
     public showSettingsWindow( name: 'combatStatistics' ): void {
-        window.api.ipc.send( 'show-settings', name );
+        this.bridge.ipc.send( 'show-settings', name );
     }
 
     public findPlayerCharacterDeaths( logFile: string ): Observable<LogFileLocation[]> {
@@ -1051,13 +1398,13 @@ export class IpcService {
             
             let message = new IpcMessage( logFile );
 
-            window.api.ipc.once( `death-recap:find-deaths:${message.id}`, ( e, deathsFound ) => {
+            this.bridge.ipc.once( `death-recap:find-deaths:${message.id}`, ( e, deathsFound ) => {
                 this.ngZone.run( () => {
                     observer.next( deathsFound );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'death-recap:find-deaths', message );
+            this.bridge.ipc.send( 'death-recap:find-deaths', message );
 
         } );
 
@@ -1066,19 +1413,19 @@ export class IpcService {
 
     public showDeathRecap( logFileLoc: LogFileLocation, characterName: string, serverName: string ) {
         let message = new IpcMessage( { logFileLoc: logFileLoc, characterName: characterName, serverName: serverName } );
-        window.api.ipc.send( 'window:death-recap', message );
+        this.bridge.ipc.send( 'window:death-recap', message );
     }
 
     public showGinaImportWindow(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'gina:dialog:import', ( e, loaded ) => {
+            this.bridge.ipc.once( 'gina:dialog:import', ( e, loaded ) => {
                 this.ngZone.run( () => {
                     observer.next( loaded );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'gina:dialog:import', null );
+            this.bridge.ipc.send( 'gina:dialog:import', null );
 
         } );
 
@@ -1088,13 +1435,13 @@ export class IpcService {
     public showTriggerLibrary(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'trigger:dialog:library', ( e, loaded ) => {
+            this.bridge.ipc.once( 'trigger:dialog:library', ( e, loaded ) => {
                 this.ngZone.run( () => {
                     observer.next( loaded );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:dialog:library', null );
+            this.bridge.ipc.send( 'trigger:dialog:library', null );
 
         } );
 
@@ -1104,13 +1451,13 @@ export class IpcService {
     public showLogSimulator(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'trigger:dialog:log-simulator', ( e, loaded ) => {
+            this.bridge.ipc.once( 'trigger:dialog:log-simulator', ( e, loaded ) => {
                 this.ngZone.run( () => {
                     observer.next( loaded );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:dialog:log-simulator', null );
+            this.bridge.ipc.send( 'trigger:dialog:log-simulator', null );
 
         } );
 
@@ -1120,13 +1467,13 @@ export class IpcService {
     public showEasyWindow(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'trigger:dialog:easy-window', ( e, loaded ) => {
+            this.bridge.ipc.once( 'trigger:dialog:easy-window', ( e, loaded ) => {
                 this.ngZone.run( () => {
                     observer.next( loaded );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:dialog:easy-window', null );
+            this.bridge.ipc.send( 'trigger:dialog:easy-window', null );
 
         } );
 
@@ -1134,22 +1481,50 @@ export class IpcService {
     }
 
     public simulateLogParse( file: string ): void {
-        window.api.ipc.send( 'log:simulate:file', file );
+        this.bridge.ipc.send( 'log:simulate:file', file );
     }
 
     public simulateLogLines( lines: string[] ): void {
-        window.api.ipc.send( 'log:simulate:lines', lines );
+        this.bridge.ipc.send( 'log:simulate:lines', lines );
     }
 
-    public beginSimulation( lines: string[], characterId: string, lineIndex: number | null = null ): Observable<string> {
+
+
+
+
+
+
+
+
+
+    /**
+     * Starts a log simulation.
+     *
+     * @param lines The log lines to simulate.
+     * @param characterId The character whose log watcher runs the simulation.
+     * @param lineIndex The line to start from, or null to start at the first line.
+     * @param clearCooldowns If true, every trigger's cooldown ends before the first line.
+     * @param clearEverything If true, a Clear All runs before the first line (cooldowns, counters,
+     * variables, text and timers).
+     * @returns The simulation id.  The observable errors with 'character-missing' or 'no-timestamp'
+     * when the run could not start.
+     */
+    public beginSimulation( lines: string[], characterId: string, lineIndex: number | null = null,
+        clearCooldowns: boolean = false, clearEverything: boolean = false ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'log:simulate:begin', ( e, simulationId ) => {
+            this.bridge.ipc.once( 'log:simulate:begin', ( e, simulationId, failureReason ) => {
                 this.ngZone.run( () => {
+
+                    // A null id means the main process refused to start the run.
+                    if ( simulationId === null ) {
+                        observer.error( failureReason );
+                        return;
+                    }
 
                     this._simProgress[ simulationId ] = [];
 
-                    window.api.ipc.on( `simulation:${simulationId}:progress`, ( event: any, data: SimulationProgress ) => {
+                    this.bridge.ipc.on( `simulation:${simulationId}:progress`, ( event: any, data: SimulationProgress ) => {
                         this.ngZone.run( () => {
                             this._simProgress[ simulationId ]?.forEach( f => {
                                 f.next( data );
@@ -1165,7 +1540,13 @@ export class IpcService {
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'log:simulate:begin', { lines: lines, characterId: characterId, lineIndex: lineIndex } );
+            this.bridge.ipc.send( 'log:simulate:begin', {
+                lines: lines,
+                characterId: characterId,
+                lineIndex: lineIndex,
+                clearCooldowns: clearCooldowns,
+                clearEverything: clearEverything,
+            } );
 
         } );
 
@@ -1181,27 +1562,27 @@ export class IpcService {
     }
 
     public pauseSimulation( simulationId: string ): void {
-        window.api.ipc.send( `log:simulation:${simulationId}:pause`, null );
+        this.bridge.ipc.send( `log:simulation:${simulationId}:pause`, null );
     }
 
     public resumeSimulation( simulationId: string, lineIndex: number | null = null ): void {
-        window.api.ipc.send( `log:simulation:${simulationId}:resume`, lineIndex );
+        this.bridge.ipc.send( `log:simulation:${simulationId}:resume`, lineIndex );
     }
 
     public stopSimulation( simulationId: string ): void {
-        window.api.ipc.send( `log:simulation:${simulationId}:stop`, null );
+        this.bridge.ipc.send( `log:simulation:${simulationId}:stop`, null );
     }
 
     public createNewTriggers( model: TriggerModel[] ): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'trigger:mass-create', ( e, triggerIds ) => {
+            this.bridge.ipc.once( 'trigger:mass-create', ( e, triggerIds ) => {
                 this.ngZone.run( () => {
                     observer.next( triggerIds );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:mass-create', model );
+            this.bridge.ipc.send( 'trigger:mass-create', model );
 
         } );
 
@@ -1211,13 +1592,13 @@ export class IpcService {
     public createNewTrigger( model: TriggerModel ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'trigger:create', ( e, triggerId ) => {
+            this.bridge.ipc.once( 'trigger:create', ( e, triggerId ) => {
                 this.ngZone.run( () => {
                     observer.next( triggerId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:create', model );
+            this.bridge.ipc.send( 'trigger:create', model );
 
         } );
 
@@ -1227,13 +1608,14 @@ export class IpcService {
     public getTriggers(): Observable<TriggerModel[]> {
         let obs: Observable<TriggerModel[]> = new Observable<TriggerModel[]>( ( observer: Observer<TriggerModel[]> ) => {
             
-            window.api.ipc.once( 'trigger:get', ( e, triggers: TriggerModel[] ) => {
-                this.ngZone.run( () => {
-                    observer.next( triggers );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:get', null );
+            this.bridge.ipc.invoke<TriggerModel[]>( 'trigger:get', null )
+                .then( triggers => {
+                    this.ngZone.run( () => {
+                        observer.next( triggers );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 
@@ -1243,13 +1625,14 @@ export class IpcService {
     public getTrigger( triggerId: string ): Observable<TriggerModel> {
         let obs: Observable<TriggerModel> = new Observable<TriggerModel>( ( observer: Observer<TriggerModel> ) => {
             
-            window.api.ipc.once( 'trigger:get', ( e, trigger: TriggerModel ) => {
-                this.ngZone.run( () => {
-                    observer.next( trigger );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:get', triggerId );
+            this.bridge.ipc.invoke<TriggerModel>( 'trigger:get', triggerId )
+                .then( trigger => {
+                    this.ngZone.run( () => {
+                        observer.next( trigger );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 
@@ -1259,13 +1642,14 @@ export class IpcService {
     public searchTriggers( term: string, restrictByFolderIds?: string[] ): Observable<TriggerModel[]> {
         let obs: Observable<TriggerModel[]> = new Observable<TriggerModel[]>( ( observer: Observer<TriggerModel[]> ) => {
             
-            window.api.ipc.once( 'trigger:search', ( e, triggers: TriggerModel[] ) => {
-                this.ngZone.run( () => {
-                    observer.next( triggers );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:search', { term: term, folderIds: restrictByFolderIds } );
+            this.bridge.ipc.invoke<TriggerModel[]>( 'trigger:search', { term: term, folderIds: restrictByFolderIds } )
+                .then( triggers => {
+                    this.ngZone.run( () => {
+                        observer.next( triggers );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 
@@ -1275,13 +1659,13 @@ export class IpcService {
     public searchTriggerProperties( phrase: string[], speakText: string[], displayText: string[], clipboardText: string[], name: string, comment: string ): Observable<TriggerModel[]> {
         let obs: Observable<TriggerModel[]> = new Observable<TriggerModel[]>( ( observer: Observer<TriggerModel[]> ) => {
             
-            window.api.ipc.once( 'trigger:search:properties', ( e, triggers: TriggerModel[] ) => {
+            this.bridge.ipc.once( 'trigger:search:properties', ( e, triggers: TriggerModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( triggers );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:search:properties', { phrase: phrase, speakText: speakText, displayText: displayText, clipboardText: clipboardText, name: name, comment: comment } );
+            this.bridge.ipc.send( 'trigger:search:properties', { phrase: phrase, speakText: speakText, displayText: displayText, clipboardText: clipboardText, name: name, comment: comment } );
 
         } );
 
@@ -1291,13 +1675,13 @@ export class IpcService {
     public searchForDuplicates( triggers: TriggerModel[] ): Observable<DuplicateTriggerAction[]> {
         let obs: Observable<DuplicateTriggerAction[]> = new Observable<DuplicateTriggerAction[]>( ( observer: Observer<DuplicateTriggerAction[]> ) => {
             
-            window.api.ipc.once( 'trigger:strict-search:duplicates', ( e, result: DuplicateTriggerAction[] ) => {
+            this.bridge.ipc.once( 'trigger:strict-search:duplicates', ( e, result: DuplicateTriggerAction[] ) => {
                 this.ngZone.run( () => {
                     observer.next( result );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:strict-search:duplicates', triggers );
+            this.bridge.ipc.send( 'trigger:strict-search:duplicates', triggers );
 
         } );
 
@@ -1307,13 +1691,13 @@ export class IpcService {
     public updateTrigger( model: TriggerModel ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'trigger:update', ( e, updated: boolean ) => {
+            this.bridge.ipc.once( 'trigger:update', ( e, updated: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( updated );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:update', model );
+            this.bridge.ipc.send( 'trigger:update', model );
 
         } );
 
@@ -1330,29 +1714,48 @@ export class IpcService {
     public updateTriggers( triggers: TriggerModel[] ): Observable<TriggerModel[]> {
         let obs: Observable<TriggerModel[]> = new Observable<TriggerModel[]>( ( observer: Observer<TriggerModel[]> ) => {
             
-            window.api.ipc.once( 'trigger:update:batch', ( e, failed: TriggerModel[] ) => {
+            this.bridge.ipc.once( 'trigger:update:batch', ( e, failed: TriggerModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( failed );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:update:batch', triggers );
+            this.bridge.ipc.send( 'trigger:update:batch', triggers );
 
         } );
 
         return obs;
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Ends the cooldown of a trigger the user just saved in the trigger editor, so it fires again
+     * on the next matching line.
+     *
+     * @param triggerId The id of the saved trigger.
+     */
+    public resetTriggerCooldown( triggerId: string ): void {
+        this.bridge.ipc.send( 'trigger:reset-cooldown', triggerId );
+    }
+
     public deleteTrigger( triggerId: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'trigger:delete', ( e, deleted: boolean ) => {
+            this.bridge.ipc.once( 'trigger:delete', ( e, deleted: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( deleted );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'trigger:delete', triggerId );
+            this.bridge.ipc.send( 'trigger:delete', triggerId );
 
         } );
 
@@ -1362,13 +1765,13 @@ export class IpcService {
     public getTriggerFolders(): Observable<TriggerFolder[]> {
         let obs: Observable<TriggerFolder[]> = new Observable<TriggerFolder[]>( ( observer: Observer<TriggerFolder[]> ) => {
             
-            window.api.ipc.once( 'folders:get', ( e, folders: TriggerFolder[] ) => {
+            this.bridge.ipc.once( 'folders:get', ( e, folders: TriggerFolder[] ) => {
                 this.ngZone.run( () => {
                     observer.next( folders );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'folders:get', null );
+            this.bridge.ipc.send( 'folders:get', null );
 
         } );
 
@@ -1378,13 +1781,13 @@ export class IpcService {
     public updateTriggerFolders( folders: TriggerFolder[] ): Observable<TriggerFolder[]> {
         let obs: Observable<TriggerFolder[]> = new Observable<TriggerFolder[]>( ( observer: Observer<TriggerFolder[]> ) => {
             
-            window.api.ipc.once( 'folders:update', ( e, updatedFolders: TriggerFolder[] ) => {
+            this.bridge.ipc.once( 'folders:update', ( e, updatedFolders: TriggerFolder[] ) => {
                 this.ngZone.run( () => {
                     observer.next( updatedFolders );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'folders:update', folders );
+            this.bridge.ipc.send( 'folders:update', folders );
 
         } );
 
@@ -1397,13 +1800,14 @@ export class IpcService {
     public getStoredVariables(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'trigger:get:stored-variables', ( e, storedVariables: string[] ) => {
-                this.ngZone.run( () => {
-                    observer.next( storedVariables );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:get:stored-variables', null );
+            this.bridge.ipc.invoke<string[]>( 'trigger:get:stored-variables', null )
+                .then( storedVariables => {
+                    this.ngZone.run( () => {
+                        observer.next( storedVariables );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 
@@ -1413,13 +1817,14 @@ export class IpcService {
     public getCounterNames(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'trigger:get:counters', ( e, counterNames: string[] ) => {
-                this.ngZone.run( () => {
-                    observer.next( counterNames );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:get:counters', null );
+            this.bridge.ipc.invoke<string[]>( 'trigger:get:counters', null )
+                .then( counterNames => {
+                    this.ngZone.run( () => {
+                        observer.next( counterNames );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 
@@ -1429,13 +1834,13 @@ export class IpcService {
     public updateFctCombatGroup( model: FctCombatGroup, sort: string[] | undefined = undefined ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'overlay:update:combatGroup', ( e, combatGroupId: string ) => {
+            this.bridge.ipc.once( 'overlay:update:combatGroup', ( e, combatGroupId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( combatGroupId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:update:combatGroup', { group: model, sort: sort } );
+            this.bridge.ipc.send( 'overlay:update:combatGroup', { group: model, sort: sort } );
 
         } );
 
@@ -1445,13 +1850,13 @@ export class IpcService {
     public getFctCombatGroups(): Observable<FctCombatGroup[]> {
         let obs: Observable<FctCombatGroup[]> = new Observable<FctCombatGroup[]>( ( observer: Observer<FctCombatGroup[]> ) => {
                 
-                window.api.ipc.once( 'overlay:get:combatGroups', ( e, combatGroups: FctCombatGroup[] ) => {
+                this.bridge.ipc.once( 'overlay:get:combatGroups', ( e, combatGroups: FctCombatGroup[] ) => {
                     this.ngZone.run( () => {
                         observer.next( combatGroups.map( f => FctCombatGroup.hydrateModel( f ) ) );
                         observer.complete();
                     } );
                 } );
-                window.api.ipc.send( 'overlay:get:combatGroups', null );
+                this.bridge.ipc.send( 'overlay:get:combatGroups', null );
     
         } );
 
@@ -1461,13 +1866,13 @@ export class IpcService {
     public getFctCombatGroup( combatGroupId: string ): Observable<FctCombatGroup> {
         let obs: Observable<FctCombatGroup> = new Observable<FctCombatGroup>( ( observer: Observer<FctCombatGroup> ) => {
                 
-            window.api.ipc.once( 'overlay:get:combatGroup', ( e, combatGroup: FctCombatGroup ) => {
+            this.bridge.ipc.once( 'overlay:get:combatGroup', ( e, combatGroup: FctCombatGroup ) => {
                 this.ngZone.run( () => {
                     observer.next( FctCombatGroup.hydrateModel( combatGroup ) );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:get:combatGroup', combatGroupId );
+            this.bridge.ipc.send( 'overlay:get:combatGroup', combatGroupId );
     
         } );
 
@@ -1477,13 +1882,13 @@ export class IpcService {
     public deleteFctCombatGroup( combatGroupId: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'overlay:delete:combatGroup', ( e, deleted: boolean ) => {
+            this.bridge.ipc.once( 'overlay:delete:combatGroup', ( e, deleted: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( deleted );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:delete:combatGroup', combatGroupId );
+            this.bridge.ipc.send( 'overlay:delete:combatGroup', combatGroupId );
 
         } );
 
@@ -1493,13 +1898,13 @@ export class IpcService {
     public createNewOverlayWindow( model: OverlayWindowModel ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'overlay:create', ( e, overlayId ) => {
+            this.bridge.ipc.once( 'overlay:create', ( e, overlayId ) => {
                 this.ngZone.run( () => {
                     observer.next( overlayId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:create', model );
+            this.bridge.ipc.send( 'overlay:create', model );
 
         } );
 
@@ -1509,13 +1914,13 @@ export class IpcService {
     public getOverlayWindows(): Observable<OverlayWindowModel[]> {
         let obs: Observable<OverlayWindowModel[]> = new Observable<OverlayWindowModel[]>( ( observer: Observer<OverlayWindowModel[]> ) => {
             
-            window.api.ipc.once( 'overlay:get', ( e, overlays: OverlayWindowModel[] ) => {
+            this.bridge.ipc.once( 'overlay:get', ( e, overlays: OverlayWindowModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( overlays );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:get', null );
+            this.bridge.ipc.send( 'overlay:get', null );
 
         } );
 
@@ -1525,13 +1930,13 @@ export class IpcService {
     public getOverlayWindow( overlayId: string ): Observable<OverlayWindowModel> {
         let obs: Observable<OverlayWindowModel> = new Observable<OverlayWindowModel>( ( observer: Observer<OverlayWindowModel> ) => {
             
-            window.api.ipc.once( 'overlay:get', ( e, overlay: OverlayWindowModel ) => {
+            this.bridge.ipc.once( 'overlay:get', ( e, overlay: OverlayWindowModel ) => {
                 this.ngZone.run( () => {
                     observer.next( overlay );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:get', overlayId );
+            this.bridge.ipc.send( 'overlay:get', overlayId );
 
         } );
 
@@ -1541,13 +1946,13 @@ export class IpcService {
     public updateOverlayWindow( model: OverlayWindowModel ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'overlay:update', ( e, updated: boolean ) => {
+            this.bridge.ipc.once( 'overlay:update', ( e, updated: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( updated );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:update', model );
+            this.bridge.ipc.send( 'overlay:update', model );
 
         } );
 
@@ -1555,40 +1960,47 @@ export class IpcService {
     }
 
     public undoOverlayPositionChanges(): void {
-        window.api.ipc.send( 'renderer:reset:overlayDimensions', null );
+        this.bridge.ipc.send( 'renderer:reset:overlayDimensions', null );
     }
 
     public saveUpdatedOverlayPositions(): void {
-        window.api.ipc.send( 'renderer:save:overlayDimensions', null );
+        this.bridge.ipc.send( 'renderer:save:overlayDimensions', null );
     }
 
     // TODO: Determine wtf this was?
     // public updateOverlaysPositions( overlays: OverlayWindowModel[] ): Observable<boolean> {
     //     let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-    //         window.api.ipc.once( 'overlays:update:position', ( e, updated: boolean ) => {
+    //         this.bridge.ipc.once( 'overlays:update:position', ( e, updated: boolean ) => {
     //             this.ngZone.run( () => {
     //                 observer.next( updated );
     //                 observer.complete();
     //             } );
     //         } );
-    //         window.api.ipc.send( 'overlays:update:position', overlays );
+    //         this.bridge.ipc.send( 'overlays:update:position', overlays );
 
     //     } );
 
     //     return obs;
     // }
 
-    public deleteOverlayWindow( overlayId: string ): Observable<boolean> {
+    /**
+     * Deletes an overlay.
+     *
+     * @param overlayId The id of the overlay to delete.
+     * @param replacementOverlayId The Floating Combat Text overlay that takes over the overlay's
+     *                             combat groups.
+     */
+    public deleteOverlayWindow( overlayId: string, replacementOverlayId?: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'overlay:delete', ( e, deleted: boolean ) => {
+            this.bridge.ipc.once( 'overlay:delete', ( e, deleted: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( deleted );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:delete', overlayId );
+            this.bridge.ipc.send( 'overlay:delete', { overlayId, replacementOverlayId } );
 
         } );
 
@@ -1598,13 +2010,13 @@ export class IpcService {
     public createCharacter( model: CharacterModel ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'character:create', ( e, characterId: string ) => {
+            this.bridge.ipc.once( 'character:create', ( e, characterId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( characterId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:create', model );
+            this.bridge.ipc.send( 'character:create', model );
 
         } );
 
@@ -1614,13 +2026,13 @@ export class IpcService {
     public getCharacters(): Observable<CharacterModel[]> {
         let obs: Observable<CharacterModel[]> = new Observable<CharacterModel[]>( ( observer: Observer<CharacterModel[]> ) => {
             
-            window.api.ipc.once( 'character:get', ( e, characters: CharacterModel[] ) => {
+            this.bridge.ipc.once( 'character:get', ( e, characters: CharacterModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( characters.map( c => Object.assign( new CharacterModel(), c ) ) );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:get', null );
+            this.bridge.ipc.send( 'character:get', null );
 
         } );
 
@@ -1630,13 +2042,13 @@ export class IpcService {
     public getCharacter( characterId: string ): Observable<CharacterModel> {
         let obs: Observable<CharacterModel> = new Observable<CharacterModel>( ( observer: Observer<CharacterModel> ) => {
             
-            window.api.ipc.once( 'character:get', ( e, character: CharacterModel ) => {
+            this.bridge.ipc.once( 'character:get', ( e, character: CharacterModel ) => {
                 this.ngZone.run( () => {
                     observer.next( character );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:get', characterId );
+            this.bridge.ipc.send( 'character:get', characterId );
 
         } );
 
@@ -1646,13 +2058,13 @@ export class IpcService {
     public updateCharacter( model: CharacterModel ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'character:update', ( e, updated: boolean ) => {
+            this.bridge.ipc.once( 'character:update', ( e, updated: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( updated );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:update', model );
+            this.bridge.ipc.send( 'character:update', model );
 
         } );
 
@@ -1662,13 +2074,13 @@ export class IpcService {
     public deleteCharacter( characterId: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'character:delete', ( e, deleted: boolean ) => {
+            this.bridge.ipc.once( 'character:delete', ( e, deleted: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( deleted );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:delete', characterId );
+            this.bridge.ipc.send( 'character:delete', characterId );
 
         } );
 
@@ -1678,13 +2090,13 @@ export class IpcService {
     public getTriggerProfiles(): Observable<TriggersProfileModel[]> {
         let obs: Observable<TriggersProfileModel[]> = new Observable<TriggersProfileModel[]>( ( observer: Observer<TriggersProfileModel[]> ) => {
             
-            window.api.ipc.once( 'character:get:triggerProfiles', ( e, triggerProfiles: TriggersProfileModel[] ) => {
+            this.bridge.ipc.once( 'character:get:triggerProfiles', ( e, triggerProfiles: TriggersProfileModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( triggerProfiles.map( c => Object.assign( new TriggersProfileModel(), c ) ) );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:get:triggerProfiles', null );
+            this.bridge.ipc.send( 'character:get:triggerProfiles', null );
 
         } );
 
@@ -1694,13 +2106,13 @@ export class IpcService {
     public updateTriggerProfile( model: TriggersProfileModel ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'character:save:triggerProfile', ( e, profileId: string ) => {
+            this.bridge.ipc.once( 'character:save:triggerProfile', ( e, profileId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( profileId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:save:triggerProfile', model );
+            this.bridge.ipc.send( 'character:save:triggerProfile', model );
 
         } );
 
@@ -1710,13 +2122,13 @@ export class IpcService {
     public deleteTriggerProfile( profileId: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'character:delete:triggerProfile', ( e, deleted: boolean ) => {
+            this.bridge.ipc.once( 'character:delete:triggerProfile', ( e, deleted: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( deleted );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'character:delete:triggerProfile', profileId );
+            this.bridge.ipc.send( 'character:delete:triggerProfile', profileId );
 
         } );
 
@@ -1726,13 +2138,13 @@ export class IpcService {
     public getEqInstallFolder(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'settings:get:everquest-folder', ( e, folder: string ) => {
+            this.bridge.ipc.once( 'settings:get:everquest-folder', ( e, folder: string ) => {
                 this.ngZone.run( () => {
                     observer.next( folder );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:everquest-folder', null );
+            this.bridge.ipc.send( 'settings:get:everquest-folder', null );
 
         } );
 
@@ -1740,25 +2152,25 @@ export class IpcService {
     }
 
     public clearEqSpellIcons(): void {
-        window.api.ipc.send( 'game-resources:clear:eq:icons' );
+        this.bridge.ipc.send( 'game-resources:clear:eq:icons' );
     }
 
     public getEqSpellIcons(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'game-resources:get:eq:icons', ( e, icons: string[] ) => {
+            this.bridge.ipc.once( 'game-resources:get:eq:icons', ( e, icons: string[] ) => {
                 this.ngZone.run( () => {
                     observer.next( icons );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.once( 'game-resources:get:eq:icons:error', ( e, error: BasicError ) => {
+            this.bridge.ipc.once( 'game-resources:get:eq:icons:error', ( e, error: BasicError ) => {
                 this.ngZone.run( () => {
                     observer.error( error );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'game-resources:get:eq:icons', null );
+            this.bridge.ipc.send( 'game-resources:get:eq:icons', null );
 
         } );
 
@@ -1766,27 +2178,27 @@ export class IpcService {
     }
 
     public setEqInstallFolder( folder: string ): void {
-        window.api.ipc.send( 'settings:set:everquest-folder', folder );
+        this.bridge.ipc.send( 'settings:set:everquest-folder', folder );
     }
 
     public enableOverlayEditMode( overlayId: string ): void {
-        window.api.ipc.send( 'overlay:enable-edit', overlayId );
+        this.bridge.ipc.send( 'overlay:enable-edit', overlayId );
     }
 
     public arrangeOverlays(): void {
-        window.api.ipc.send( 'renderer:arrange-overlays' );
+        this.bridge.ipc.send( 'renderer:arrange-overlays' );
     }
 
     public endArrangeOverlays(): void {
-        window.api.ipc.send( 'renderer:end-arrange-overlays' );
+        this.bridge.ipc.send( 'renderer:end-arrange-overlays' );
     }
 
     public disableOverlayEditMode( overlayId: string ): void {
-        window.api.ipc.send( 'overlay:disable-edit', overlayId );
+        this.bridge.ipc.send( 'overlay:disable-edit', overlayId );
     }
 
     public showEditOverlayDialog( overlayId: string ): void {
-        window.api.ipc.send( 'overlay:dialog:edit', overlayId );
+        this.bridge.ipc.send( 'overlay:dialog:edit', overlayId );
     }
 
     /**
@@ -1799,13 +2211,13 @@ export class IpcService {
     public showArrangeOverlaysDialog(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'overlay:dialog:arrange-done', ( e, updated: boolean ) => {
+            this.bridge.ipc.once( 'overlay:dialog:arrange-done', ( e, updated: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( updated );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:dialog:arrange' );
+            this.bridge.ipc.send( 'overlay:dialog:arrange' );
 
         } );
 
@@ -1813,44 +2225,77 @@ export class IpcService {
     }
 
     public broadcastOverlayModel( overlay: OverlayWindowModel ): void {
-        window.api.ipc.send( 'overlay:broadcast', overlay );
+        this.bridge.ipc.send( 'overlay:broadcast', overlay );
     }
 
     public sendOverlayComponent( component: any ): void {
-        window.api.ipc.send( 'overlay:send:component', component );
+        this.bridge.ipc.send( 'overlay:send:component', component );
     }
 
     public highlightOverlay( overlayId: string ): void {
-        window.api.ipc.send( 'overlay:highlight', overlayId );
+        this.bridge.ipc.send( 'overlay:highlight', overlayId );
     }
 
     public dimOverlay( overlayId: string ): void {
-        window.api.ipc.send( 'overlay:dim', overlayId );
+        this.bridge.ipc.send( 'overlay:dim', overlayId );
     }
 
     public requestTick(): void {
-        window.api.ipc.send( 'app:request:tick', null );
+        this.bridge.ipc.send( 'app:request:tick', null );
     }
 
     public sendTestFn( rawLogLine: string ): void {
-        window.api.ipc.send( 'log:send:raw', rawLogLine );
+        this.bridge.ipc.send( 'log:send:raw', rawLogLine );
     }
 
     public sendOverlayToOrigin( overlayId: string, displayId: number ): void {
-        window.api.logger.info( `[IpcService:sendOverlayToOrigin] Sending overlay ${overlayId} to display ${displayId}` );
-        window.api.ipc.send( 'overlay:send-to-origin', { overlayId: overlayId, displayId: displayId } );
+        this.bridge.logger.info( `[IpcService:sendOverlayToOrigin] Sending overlay ${overlayId} to display ${displayId}` );
+        this.bridge.ipc.send( 'overlay:send-to-origin', { overlayId: overlayId, displayId: displayId } );
     }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Moves an overlay to a position on a display, and resizes it when a size is given, as done on
+     * the overlay map.
+     * 
+     * @param overlayId The id of the overlay to move.
+     * @param displayId The id of the display the overlay is dropped on.
+     * @param x The new left edge, relative to the display.
+     * @param y The new top edge, relative to the display.
+     * @param width The new width, when the overlay was resized; left out to keep its size.
+     * @param height The new height, when the overlay was resized; left out to keep its size.
+     */
+    public moveOverlayTo( overlayId: string, displayId: number, x: number, y: number, width?: number, height?: number ): void {
+        this.bridge.ipc.send( 'overlay:move-to', { overlayId: overlayId, displayId: displayId, x: x, y: y, width: width, height: height } );
+    }
+
+
+
+
+
+
+
+
+
 
     public getAudioFiles(): Observable<FileModel[]> {
         let obs: Observable<FileModel[]> = new Observable<FileModel[]>( ( observer: Observer<FileModel[]> ) => {
             
-            window.api.ipc.once( 'audio-file:get', ( e, audioFiles: FileModel[] ) => {
+            this.bridge.ipc.once( 'audio-file:get', ( e, audioFiles: FileModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( audioFiles );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'audio-file:get', null );
+            this.bridge.ipc.send( 'audio-file:get', null );
 
         } );
 
@@ -1860,13 +2305,13 @@ export class IpcService {
     public getAudioFileData(): Observable<PackageFileModel[]> {
         let obs: Observable<PackageFileModel[]> = new Observable<PackageFileModel[]>( ( observer: Observer<PackageFileModel[]> ) => {
             
-            window.api.ipc.once( 'audio-file:getData', ( e, audioFiles: PackageFileModel[] ) => {
+            this.bridge.ipc.once( 'audio-file:getData', ( e, audioFiles: PackageFileModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( audioFiles );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'audio-file:getData', null );
+            this.bridge.ipc.send( 'audio-file:getData', null );
 
         } );
 
@@ -1876,13 +2321,13 @@ export class IpcService {
     public getAudioFileUrl( fileId: string ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'audio-file:get:url', ( e, fileUrl: string ) => {
+            this.bridge.ipc.once( 'audio-file:get:url', ( e, fileUrl: string ) => {
                 this.ngZone.run( () => {
                     observer.next( fileUrl );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'audio-file:get:url', fileId );
+            this.bridge.ipc.send( 'audio-file:get:url', fileId );
 
         } );
 
@@ -1892,61 +2337,134 @@ export class IpcService {
     public importPackageFile( file: PackageFileModel ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
 
-            window.api.ipc.once( 'file:importFromPackage', ( e, fileId: string ) => {
-                this.ngZone.run( () => {
-                    observer.next( fileId );
-                    observer.complete();
+            this.bridge.ipc.invoke<string>( 'file:importFromPackage', file )
+                .then( fileId => {
+                    this.ngZone.run( () => {
+                        observer.next( fileId );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => {
+                    this.ngZone.run( () => observer.error( error ) );
                 } );
-            } );
-            window.api.ipc.send( 'file:importFromPackage', file );
 
         } );
 
         return obs;
     }
 
-    public installTriggerPackage( triggerPackage: TriggerPackageMetaModel ): Observable<boolean> {
-        let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
 
-            window.api.ipc.once( 'pkg:install', ( e, installComplete: boolean ) => {
+
+
+
+
+
+
+
+
+    /**
+     * Installs the given trigger package. The result says which of its triggers were skipped or
+     * corrected, and why. The observable ends without a value when the user cancels the overlay
+     * choice, and with an error when the install fails or the main process stays silent.
+     * The time spent in the overlay choice does not count, because the user needs time to choose.
+     * 
+     * @param triggerPackage The trigger package to install.
+     */
+    public installTriggerPackage( triggerPackage: TriggerPackageMetaModel ): Observable<ShareInstallResult> {
+        const obs: Observable<ShareInstallResult> = new Observable<ShareInstallResult>( ( observer: Observer<ShareInstallResult> ) => {
+
+            let wasCancelled = false;
+            let timeoutHandle: ReturnType<typeof setTimeout> = null;
+
+            const stopWaiting = (): void => {
+                if ( timeoutHandle !== null ) {
+                    clearTimeout( timeoutHandle );
+                    timeoutHandle = null;
+                }
+            };
+
+            const startWaiting = (): void => {
+                stopWaiting();
+                timeoutHandle = setTimeout( () => {
+                    this.ngZone.run( () => observer.error( new Error( 'The install did not finish in time.' ) ) );
+                }, this.packageReplyTimeoutMilliseconds );
+            };
+
+            const promptSubscription = this.missingPackageOverlayFound().subscribe( () => stopWaiting() );
+            const answerSubscription = this.overlayChoiceFinished.subscribe( cancelled => {
+                wasCancelled = cancelled;
+                startWaiting();
+            } );
+
+            this.bridge.ipc.once( 'pkg:install', ( e, installComplete: boolean, repairReport: ShareInstallResult ) => {
+                stopWaiting();
                 this.ngZone.run( () => {
-                    observer.next( installComplete );
-                    observer.complete();
+                    if ( wasCancelled ) {
+                        observer.complete();
+                    } else if ( repairReport === null || repairReport === undefined ) {
+                        // The main process sends no report when the install itself threw an error.
+                        observer.error( new Error( 'The install failed in the main process.' ) );
+                    } else {
+                        observer.next( Object.assign( new ShareInstallResult(), repairReport, { installComplete: installComplete } ) );
+                        observer.complete();
+                    }
                 } );
             } );
-            window.api.ipc.send( 'pkg:install', triggerPackage );
+            startWaiting();
+            this.bridge.ipc.send( 'pkg:install', triggerPackage );
+
+            return () => {
+                stopWaiting();
+                promptSubscription.unsubscribe();
+                answerSubscription.unsubscribe();
+            };
 
         } );
 
         return obs;
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Removes the given trigger package. The observable emits false when the removal failed, and
+     * ends with an error when the main process stays silent.
+     *
+     * @param packageId The id of the package to remove.
+     */
     public uninstallTriggerPackage( packageId: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
 
-            window.api.ipc.once( 'pkg:uninstall', ( e, complete: boolean ) => {
+            this.bridge.ipc.once( 'pkg:uninstall', ( e, complete: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( complete );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'pkg:uninstall', packageId );
+            this.bridge.ipc.send( 'pkg:uninstall', packageId );
 
         } );
 
-        return obs;
+        return obs.pipe( timeout( this.packageReplyTimeoutMilliseconds ) );
     }
 
     public isPackageInstalled( packageId: string ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
 
-            window.api.ipc.once( `pkg:isInstalled:${packageId}`, ( e, installed: boolean ) => {
+            this.bridge.ipc.once( `pkg:isInstalled:${packageId}`, ( e, installed: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( installed );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'pkg:isInstalled', packageId );
+            this.bridge.ipc.send( 'pkg:isInstalled', packageId );
 
         } );
 
@@ -1956,55 +2474,144 @@ export class IpcService {
     public getInstalledPackages(): Observable<TriggerPackageVersion[]> {
         let obs: Observable<TriggerPackageVersion[]> = new Observable<TriggerPackageVersion[]>( ( observer: Observer<TriggerPackageVersion[]> ) => {
 
-            window.api.ipc.once( 'pkg:get:installed', ( e, installed: TriggerPackageVersion[] ) => {
+            this.bridge.ipc.once( 'pkg:get:installed', ( e, installed: TriggerPackageVersion[] ) => {
                 this.ngZone.run( () => {
                     observer.next( installed );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'pkg:get:installed' );
+            this.bridge.ipc.send( 'pkg:get:installed' );
 
         } );
 
         return obs;
     }
 
-    public installQuickShare( quickShare: QuickShareMetaModel ): Observable<boolean> {
-        let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
 
-            window.api.ipc.once( 'quickShare:install', ( e, installComplete: boolean ) => {
+
+
+
+
+
+
+
+
+    /**
+     * Installs the given quick share. The result says which of its triggers were skipped or
+     * corrected, and why.
+     * 
+     * @param quickShare The quick share to install.
+     */
+    public installQuickShare( quickShare: QuickShareMetaModel ): Observable<ShareInstallResult> {
+        const obs: Observable<ShareInstallResult> = new Observable<ShareInstallResult>( ( observer: Observer<ShareInstallResult> ) => {
+
+            this.bridge.ipc.once( 'quickShare:install', ( e, installComplete: boolean, repairReport: ShareInstallResult ) => {
                 this.ngZone.run( () => {
-                    observer.next( installComplete );
+                    observer.next( Object.assign( new ShareInstallResult(), repairReport, { installComplete: installComplete } ) );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'quickShare:install', quickShare );
+            this.bridge.ipc.send( 'quickShare:install', quickShare );
 
         } );
 
         return obs;
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Sends the report of a finished install to the main process, which writes it to the app log
+     * and the Nag console.
+     *
+     * @param installReport The report of the install, with its skipped sounds.
+     */
+    public logShareInstallReport( installReport: ShareInstallReport ): void {
+        this.bridge.ipc.send( 'pkg:install-report', installReport );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Asks the app to clean the triggers, folders and overlays of the given quick shares, before
+     * the receive dialog reads them. A share that can not be used comes back with a null model.
+     *
+     * @param quickShares The quick shares to clean.
+     */
+    public sanitizeQuickShares( quickShares: QuickShareMetaModel[] ): Observable<SanitizedQuickShare[]> {
+        const obs = new Observable<SanitizedQuickShare[]>( ( observer: Observer<SanitizedQuickShare[]> ) => {
+
+            this.bridge.ipc.once( 'quickShare:sanitize', ( e, sanitizedShares: SanitizedQuickShare[] ) => {
+                this.ngZone.run( () => {
+                    observer.next( sanitizedShares.map( share => {
+                        const repairReport = Object.assign( new ShareInstallResult(), share.repairReport, { installComplete: true } );
+                        return Object.assign( new SanitizedQuickShare(), share, { repairReport: repairReport } );
+                    } ) );
+                    observer.complete();
+                } );
+            } );
+            this.bridge.ipc.send( 'quickShare:sanitize', quickShares );
+
+        } );
+
+        return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the given sound file.  When the sound can't be saved, the user is
+     * told and null is returned, so the caller keeps the current selection.
+     *
+     * @param file The sound file the user picked.
+     */
     public saveAudioFile( file: File ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
-            let name = file.name;
+            const name = file?.name ?? '';
 
             const allowedExtensions = [ '.mp3', '.ogg', '.m4a', '.opus', '.webm', '.aac' ];
-            const ext = name.slice( name.lastIndexOf( '.' ) ).toLowerCase();
+            const ext = name.lastIndexOf( '.' ) > -1 ? name.slice( name.lastIndexOf( '.' ) ).toLowerCase() : '';
             if ( !allowedExtensions.includes( ext ) ) {
-                throw `Only audio files of type ${ allowedExtensions.join( ', ' ) } are supported!`;
+                this.snackBar.open( `Only audio files of type ${allowedExtensions.join( ', ' )} are supported!  Your selection was not changed.`, 'Dismiss', { duration: 8000 } );
+                observer.next( null );
+                observer.complete();
+                return;
             }
 
             let reader = new FileReader();
             reader.onload = () => {
                 if ( reader.readyState === 2 ) {
-                    window.api.ipc.send( 'audio-file:save', { name: name, arrayBuffer: reader.result } );
+                    this.bridge.ipc.send( 'audio-file:save', { name: name, arrayBuffer: reader.result } );
                 }
             };
             reader.readAsArrayBuffer( file );
 
-            window.api.ipc.once( 'audio-file:save', ( e, fileId: string ) => {
+            this.bridge.ipc.once( 'audio-file:save', ( e, fileId: string ) => {
                 this.ngZone.run( () => {
+                    if ( !fileId ) {
+                        this.snackBar.open( 'The sound could not be saved.  Your selection was not changed.', 'Dismiss', { duration: 8000 } );
+                    }
                     observer.next( fileId );
                     observer.complete();
                 } );
@@ -2018,13 +2625,13 @@ export class IpcService {
     public importAudioFile( filename: string ): Observable<string|undefined> {
         let obs: Observable<string|undefined> = new Observable<string|undefined>( ( observer: Observer<string|undefined> ) => {
 
-            window.api.ipc.once( 'audio-file:import', ( e, fileId: string|undefined ) => {
+            this.bridge.ipc.once( 'audio-file:import', ( e, fileId: string | undefined ) => {
                 this.ngZone.run( () => {
-                    observer.next( fileId ?? 'asdf' );
+                    observer.next( fileId ?? undefined );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'audio-file:import', filename );
+            this.bridge.ipc.send( 'audio-file:import', filename );
 
         } );
 
@@ -2034,13 +2641,13 @@ export class IpcService {
     public getPhoneticTransforms(): Observable<Record<string, string>> {
         let obs: Observable<Record<string, string>> = new Observable<Record<string, string>>( ( observer: Observer<Record<string, string>> ) => {
             
-            window.api.ipc.once( 'settings:get:phonetic-transforms', ( e, phoneticTransforms: Record<string, string> ) => {
+            this.bridge.ipc.once( 'settings:get:phonetic-transforms', ( e, phoneticTransforms: Record<string, string> ) => {
                 this.ngZone.run( () => {
                     observer.next( phoneticTransforms );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:phonetic-transforms', null );
+            this.bridge.ipc.send( 'settings:get:phonetic-transforms', null );
 
         } );
 
@@ -2048,19 +2655,19 @@ export class IpcService {
     }
 
     public savePhoneticTransforms( transforms: Record<string, string> ): void {
-        window.api.ipc.send( 'settings:set:phonetic-transforms', transforms );
+        this.bridge.ipc.send( 'settings:set:phonetic-transforms', transforms );
     }
 
     public getAuthor(): Observable<AuthorModel> {
         let obs: Observable<AuthorModel> = new Observable<AuthorModel>( ( observer: Observer<AuthorModel> ) => {
             
-            window.api.ipc.once( 'settings:get:author', ( e, author: AuthorModel ) => {
+            this.bridge.ipc.once( 'settings:get:author', ( e, author: AuthorModel ) => {
                 this.ngZone.run( () => {
                     observer.next( author );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:author', null );
+            this.bridge.ipc.send( 'settings:get:author', null );
 
         } );
 
@@ -2068,27 +2675,27 @@ export class IpcService {
     }
 
     public resetHiddenModalIds(): void {
-        window.api.ipc.send( 'settings:set:hidden-modal-ids', [] );
+        this.bridge.ipc.send( 'settings:set:hidden-modal-ids', [] );
     }
 
     public saveHiddenModalIds( hiddenModalIds: string[] ): void {
-        window.api.ipc.send( 'settings:set:hidden-modal-ids', hiddenModalIds );
+        this.bridge.ipc.send( 'settings:set:hidden-modal-ids', hiddenModalIds );
     }
 
     public addHiddenModalIds( modalId: string ): void {
-        window.api.ipc.send( 'settings:set:hidden-modal-ids:add', modalId );
+        this.bridge.ipc.send( 'settings:set:hidden-modal-ids:add', modalId );
     }
 
     public getHiddenModalIds(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'settings:get:hidden-modal-ids', ( e, hiddenModalIds: string[] ) => {
+            this.bridge.ipc.once( 'settings:get:hidden-modal-ids', ( e, hiddenModalIds: string[] ) => {
                 this.ngZone.run( () => {
                     observer.next( hiddenModalIds );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:hidden-modal-ids', null );
+            this.bridge.ipc.send( 'settings:get:hidden-modal-ids', null );
 
         } );
 
@@ -2096,19 +2703,19 @@ export class IpcService {
     }
 
     public saveDetrimentalOverlayId( detrimentalOverlayId: string ): void {
-        window.api.ipc.send( 'settings:set:detrimentalOverlayId', detrimentalOverlayId );
+        this.bridge.ipc.send( 'settings:set:detrimentalOverlayId', detrimentalOverlayId );
     }
 
     public getDetrimentalOverlayId(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'settings:get:detrimentalOverlayId', ( e, detrimentalOverlayId: string ) => {
+            this.bridge.ipc.once( 'settings:get:detrimentalOverlayId', ( e, detrimentalOverlayId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( detrimentalOverlayId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:detrimentalOverlayId', null );
+            this.bridge.ipc.send( 'settings:get:detrimentalOverlayId', null );
 
         } );
 
@@ -2116,19 +2723,19 @@ export class IpcService {
     }
 
     public saveBeneficialOverlayId( beneficialOverlayId: string ): void {
-        window.api.ipc.send( 'settings:set:beneficialOverlayId', beneficialOverlayId );
+        this.bridge.ipc.send( 'settings:set:beneficialOverlayId', beneficialOverlayId );
     }
 
     public getBeneficialOverlayId(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'settings:get:beneficialOverlayId', ( e, beneficialOverlayId: string ) => {
+            this.bridge.ipc.once( 'settings:get:beneficialOverlayId', ( e, beneficialOverlayId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( beneficialOverlayId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:beneficialOverlayId', null );
+            this.bridge.ipc.send( 'settings:get:beneficialOverlayId', null );
 
         } );
 
@@ -2136,19 +2743,19 @@ export class IpcService {
     }
 
     public saveAlertOverlayId( alertOverlayId: string ): void {
-        window.api.ipc.send( 'settings:set:alertOverlayId', alertOverlayId );
+        this.bridge.ipc.send( 'settings:set:alertOverlayId', alertOverlayId );
     }
 
     public getAlertOverlayId(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'settings:get:alertOverlayId', ( e, alertOverlayId: string ) => {
+            this.bridge.ipc.once( 'settings:get:alertOverlayId', ( e, alertOverlayId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( alertOverlayId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:alertOverlayId', null );
+            this.bridge.ipc.send( 'settings:get:alertOverlayId', null );
 
         } );
 
@@ -2156,19 +2763,19 @@ export class IpcService {
     }
 
     public saveDamageDealtOverlayId( damageDealtOverlayId: string ): void {
-        window.api.ipc.send( 'settings:set:damageDealtOverlayId', damageDealtOverlayId );
+        this.bridge.ipc.send( 'settings:set:damageDealtOverlayId', damageDealtOverlayId );
     }
 
     public getDamageDealtOverlayId(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'settings:get:damageDealtOverlayId', ( e, damageDealtOverlayId: string ) => {
+            this.bridge.ipc.once( 'settings:get:damageDealtOverlayId', ( e, damageDealtOverlayId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( damageDealtOverlayId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:damageDealtOverlayId', null );
+            this.bridge.ipc.send( 'settings:get:damageDealtOverlayId', null );
 
         } );
 
@@ -2176,19 +2783,19 @@ export class IpcService {
     }
 
     public saveDamageReceivedOverlayId( damageReceivedOverlayId: string ): void {
-        window.api.ipc.send( 'settings:set:damageReceivedOverlayId', damageReceivedOverlayId );
+        this.bridge.ipc.send( 'settings:set:damageReceivedOverlayId', damageReceivedOverlayId );
     }
 
     public getDamageReceivedOverlayId(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'settings:get:damageReceivedOverlayId', ( e, damageReceivedOverlayId: string ) => {
+            this.bridge.ipc.once( 'settings:get:damageReceivedOverlayId', ( e, damageReceivedOverlayId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( damageReceivedOverlayId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:damageReceivedOverlayId', null );
+            this.bridge.ipc.send( 'settings:get:damageReceivedOverlayId', null );
 
         } );
 
@@ -2196,19 +2803,19 @@ export class IpcService {
     }
 
     public saveFctStyles( fctStyles: FctStylesModel ): void {
-        window.api.ipc.send( 'settings:set:fctStyles', fctStyles );
+        this.bridge.ipc.send( 'settings:set:fctStyles', fctStyles );
     }
 
     public getFctStyles(): Observable<FctStylesModel> {
         let obs: Observable<FctStylesModel> = new Observable<FctStylesModel>( ( observer: Observer<FctStylesModel> ) => {
             
-            window.api.ipc.once( 'settings:get:fctStyles', ( e, fctStyles: FctStylesModel ) => {
+            this.bridge.ipc.once( 'settings:get:fctStyles', ( e, fctStyles: FctStylesModel ) => {
                 this.ngZone.run( () => {
                     observer.next( fctStyles );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:fctStyles', null );
+            this.bridge.ipc.send( 'settings:get:fctStyles', null );
 
         } );
 
@@ -2217,13 +2824,13 @@ export class IpcService {
 
     public saveSetupCompleted( completed: boolean ): void {
         completed = !!completed;
-        window.api.ipc.send( 'settings:set:setupCompleted', completed );
+        this.bridge.ipc.send( 'settings:set:setupCompleted', completed );
     }
 
     public getSetupCompleted(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
 
-            window.api.ipc.invoke<boolean>( 'settings:get:setupCompleted' )
+            this.bridge.ipc.invoke<boolean>( 'settings:get:setupCompleted' )
                 .then( setupCompleted => {
                     this.ngZone.run( () => {
                         observer.next( setupCompleted );
@@ -2239,12 +2846,15 @@ export class IpcService {
     public scrapeEqSpellResourceSpell( url: string ): Observable<ScrapedSpell> {
         let obs: Observable<ScrapedSpell> = new Observable<ScrapedSpell>( ( observer: Observer<ScrapedSpell> ) => {
 
-            window.api.ipc.invoke<ScrapedSpell>( 'scraper:get:eqsr-spell', url )
+            this.bridge.ipc.invoke<ScrapedSpell>( 'scraper:get:eqsr-spell', url )
                 .then( spell => {
                     this.ngZone.run( () => {
                         observer.next( spell );
                         observer.complete();
                     } );
+                } )
+                .catch( error => {
+                    this.ngZone.run( () => observer.error( error ) );
                 } );
 
         } );
@@ -2255,12 +2865,15 @@ export class IpcService {
     public scrapeEqSpellResourceItemClickInfo( url: string ): Observable<ScrapedClickEffect> {
         let obs: Observable<ScrapedClickEffect> = new Observable<ScrapedClickEffect>( ( observer: Observer<ScrapedClickEffect> ) => {
 
-            window.api.ipc.invoke<ScrapedClickEffect>( 'scraper:get:eqsr-itemClick', url )
+            this.bridge.ipc.invoke<ScrapedClickEffect>( 'scraper:get:eqsr-itemClick', url )
                 .then( spell => {
                     this.ngZone.run( () => {
                         observer.next( spell );
                         observer.complete();
                     } );
+                } )
+                .catch( error => {
+                    this.ngZone.run( () => observer.error( error ) );
                 } );
 
         } );
@@ -2271,7 +2884,7 @@ export class IpcService {
     public getCharacterOptions(logsPath: string): Observable<Record<string, CharacterModel[]>> {
         let obs: Observable<Record<string, CharacterModel[]>> = new Observable<Record<string, CharacterModel[]>>( ( observer: Observer<Record<string, CharacterModel[]>> ) => {
 
-            window.api.ipc.invoke<Record<string, CharacterModel[]>>( 'character:get:options', logsPath )
+            this.bridge.ipc.invoke<Record<string, CharacterModel[]>>( 'character:get:options', logsPath )
                 .then( characterOptions => {
                     this.ngZone.run( () => {
                         // Hydrate the models
@@ -2289,19 +2902,19 @@ export class IpcService {
     }
 
     public saveAuthor( author: AuthorModel ): void {
-        window.api.ipc.send( 'settings:set:author', author );
+        this.bridge.ipc.send( 'settings:set:author', author );
     }
 
     public getIgnoredGinaObjects(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'settings:get:ignore-gina-objects', ( e, ignoredGinaObjects: string[] ) => {
+            this.bridge.ipc.once( 'settings:get:ignore-gina-objects', ( e, ignoredGinaObjects: string[] ) => {
                 this.ngZone.run( () => {
                     observer.next( ignoredGinaObjects );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:ignore-gina-objects', null );
+            this.bridge.ipc.send( 'settings:get:ignore-gina-objects', null );
 
         } );
 
@@ -2309,7 +2922,7 @@ export class IpcService {
     }
 
     public saveIgnoredGinaObjects( ignoredGinaObjects: string[] ): void {
-        window.api.ipc.send( 'settings:set:ignore-gina-objects', ignoredGinaObjects );
+        this.bridge.ipc.send( 'settings:set:ignore-gina-objects', ignoredGinaObjects );
     }
 
     /**
@@ -2323,19 +2936,30 @@ export class IpcService {
 
         let obs: Observable<GinaConfiguration> = new Observable<GinaConfiguration>( ( observer: Observer<GinaConfiguration> ) => {
             if ( this._ginaConfigCache === null ) {
-                window.api.ipc.once( 'gina:get:configuration', ( e, ginaConfig: GinaConfiguration ) => {
+                this.bridge.ipc.once( 'gina:get:configuration', ( e, ginaConfig: GinaConfiguration ) => {
                     this.ngZone.run( () => {
 
+                        // Null means the GINA file was missing, unreadable or malformed.
+                        if ( ginaConfig === null || ginaConfig === undefined ) {
+                            observer.next( null );
+                            observer.complete();
+                            return;
+                        }
+
                         // Because the source is XML, we need to process all arrays so that even if an array has a single element it's still an array.  I just don't want a bunch of "if property is array" statements in other areas of the code.
-                        if ( !( ginaConfig.BehaviorGroups.Behavior instanceof Array ) ) {
-                            ginaConfig.BehaviorGroups.Behavior = [ ginaConfig.BehaviorGroups.Behavior ];
+                        const behaviorGroups = ginaConfig.BehaviorGroups;
+                        if ( behaviorGroups?.Behavior !== undefined && !( behaviorGroups.Behavior instanceof Array ) ) {
+                            behaviorGroups.Behavior = [ behaviorGroups.Behavior ];
                         }
 
-                        if ( !( ginaConfig.Settings.PhoneticTransforms.Transform instanceof Array ) && ginaConfig.Settings.PhoneticTransforms ) {
-                            ginaConfig.Settings.PhoneticTransforms.Transform = [ ginaConfig.Settings.PhoneticTransforms.Transform ];
+                        const phoneticTransforms = ginaConfig.Settings?.PhoneticTransforms;
+                        if ( phoneticTransforms && !( phoneticTransforms.Transform instanceof Array ) ) {
+                            phoneticTransforms.Transform = [ phoneticTransforms.Transform ];
                         }
 
-                        this.processGinaTriggerGroup( ginaConfig.TriggerGroups );
+                        if ( ginaConfig.TriggerGroups ) {
+                            this.processGinaTriggerGroup( ginaConfig.TriggerGroups );
+                        }
 
                         this._ginaConfigCache = ginaConfig;
                         observer.next( ginaConfig );
@@ -2343,7 +2967,7 @@ export class IpcService {
 
                     } );
                 } );
-                window.api.ipc.send( 'gina:get:configuration', null );
+                this.bridge.ipc.send( 'gina:get:configuration', null );
             } else {
                 
                 observer.next( this._ginaConfigCache );
@@ -2386,7 +3010,7 @@ export class IpcService {
     public getTags(): Observable<Record<string, Tag>> {
         let obs: Observable<Record<string, Tag>> = new Observable<Record<string, Tag>>( ( observer: Observer<Record<string, Tag>> ) => {
             
-            window.api.ipc.once( 'tags:get', ( e, tags: Tag[] ) => {
+            this.bridge.ipc.once( 'tags:get', ( e, tags: Tag[] ) => {
                 this.ngZone.run( () => {
 
                     let tagDictionary: Record<string, Tag> = {};
@@ -2396,7 +3020,7 @@ export class IpcService {
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'tags:get', null );
+            this.bridge.ipc.send( 'tags:get', null );
 
         } );
 
@@ -2406,13 +3030,13 @@ export class IpcService {
     public createTag( model: Tag ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'tags:create', ( e, tagId: string ) => {
+            this.bridge.ipc.once( 'tags:create', ( e, tagId: string ) => {
                 this.ngZone.run( () => {
                     observer.next( tagId );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'tags:create', model );
+            this.bridge.ipc.send( 'tags:create', model );
 
         } );
 
@@ -2420,23 +3044,23 @@ export class IpcService {
     }
 
     public updateTag( model: Tag ): void {
-        window.api.ipc.send( 'tags:update', model );
+        this.bridge.ipc.send( 'tags:update', model );
     }
 
     public deleteTag( tagId: string ): void {
-        window.api.ipc.send( 'tags:delete', tagId );
+        this.bridge.ipc.send( 'tags:delete', tagId );
     }
 
     public getEverquestZones(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'zones:get:everquest', ( e, zones: string[] ) => {
+            this.bridge.ipc.once( 'zones:get:everquest', ( e, zones: string[] ) => {
                 this.ngZone.run( () => {
                     observer.next( zones );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'zones:get:everquest', null );
+            this.bridge.ipc.send( 'zones:get:everquest', null );
 
         } );
 
@@ -2444,7 +3068,7 @@ export class IpcService {
     }
 
     public sendTestModel( displayText: string ): void {
-        window.api.ipc.send( 'overlay:send:component', {
+        this.bridge.ipc.send( 'overlay:send:component', {
             action: {
                 displayText: displayText, // `Target Name --== Dot Name ==--`,
                 actionType: ActionTypes.DotTimer,
@@ -2457,19 +3081,19 @@ export class IpcService {
     }
 
     public updateEnableQuickShareImports( enabled: boolean ): void {
-        window.api.ipc.send( 'settings:set:quickShareImports', enabled );
+        this.bridge.ipc.send( 'settings:set:quickShareImports', enabled );
     }
 
     public getEnableQuickShareImports(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'settings:get:quickShareImports', ( e, enabled: boolean ) => {
+            this.bridge.ipc.once( 'settings:get:quickShareImports', ( e, enabled: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( enabled );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:quickShareImports', null );
+            this.bridge.ipc.send( 'settings:get:quickShareImports', null );
 
         } );
 
@@ -2477,19 +3101,19 @@ export class IpcService {
     }
 
     public updateEnableGlowOnStartup( enabled: boolean ): void {
-        window.api.ipc.send( 'settings:set:glowOnStartup', enabled );
+        this.bridge.ipc.send( 'settings:set:glowOnStartup', enabled );
     }
 
     public getEnableGlowOnStartup(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'settings:get:glowOnStartup', ( e, enabled: boolean ) => {
+            this.bridge.ipc.once( 'settings:get:glowOnStartup', ( e, enabled: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( enabled );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:glowOnStartup', null );
+            this.bridge.ipc.send( 'settings:get:glowOnStartup', null );
 
         } );
 
@@ -2497,19 +3121,19 @@ export class IpcService {
     }
 
     public updateQuickShareAuthorsListType( listType: QuickShareAuthorListTypes ): void {
-        window.api.ipc.send( 'settings:set:quickShareAuthorsListType', listType );
+        this.bridge.ipc.send( 'settings:set:quickShareAuthorsListType', listType );
     }
 
     public getQuickShareAuthorsListType(): Observable<QuickShareAuthorListTypes> {
         let obs: Observable<QuickShareAuthorListTypes> = new Observable<QuickShareAuthorListTypes>( ( observer: Observer<QuickShareAuthorListTypes> ) => {
             
-            window.api.ipc.once( 'settings:get:quickShareAuthorsListType', ( e, enabled: QuickShareAuthorListTypes ) => {
+            this.bridge.ipc.once( 'settings:get:quickShareAuthorsListType', ( e, enabled: QuickShareAuthorListTypes ) => {
                 this.ngZone.run( () => {
                     observer.next( enabled );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:quickShareAuthorsListType', null );
+            this.bridge.ipc.send( 'settings:get:quickShareAuthorsListType', null );
 
         } );
 
@@ -2517,19 +3141,19 @@ export class IpcService {
     }
 
     public updateQuickShareAuthorsList( list: string[] ): void {
-        window.api.ipc.send( 'settings:set:quickShareAuthorsList', list );
+        this.bridge.ipc.send( 'settings:set:quickShareAuthorsList', list );
     }
 
     public getQuickShareAuthorsList(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
             
-            window.api.ipc.once( 'settings:get:quickShareAuthorsList', ( e, enabled: string[] ) => {
+            this.bridge.ipc.once( 'settings:get:quickShareAuthorsList', ( e, enabled: string[] ) => {
                 this.ngZone.run( () => {
                     observer.next( enabled );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:quickShareAuthorsList', null );
+            this.bridge.ipc.send( 'settings:get:quickShareAuthorsList', null );
 
         } );
 
@@ -2537,19 +3161,19 @@ export class IpcService {
     }
 
     public updateMinimizeToTrayOnLoad( enabled: boolean ): void {
-        window.api.ipc.send( 'settings:set:minimizeToTrayOnLoad', enabled );
+        this.bridge.ipc.send( 'settings:set:minimizeToTrayOnLoad', enabled );
     }
 
     public getMinimizeToTrayOnLoad(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
             
-            window.api.ipc.once( 'settings:get:minimizeToTrayOnLoad', ( e, enabled: boolean ) => {
+            this.bridge.ipc.once( 'settings:get:minimizeToTrayOnLoad', ( e, enabled: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( enabled );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:minimizeToTrayOnLoad', null );
+            this.bridge.ipc.send( 'settings:get:minimizeToTrayOnLoad', null );
 
         } );
 
@@ -2557,19 +3181,19 @@ export class IpcService {
     }
 
     public setLastUpdatedNotesViewed( version: string ): void {
-        window.api.ipc.send( 'settings:set:lastViewedUpdateNotes', version );
+        this.bridge.ipc.send( 'settings:set:lastViewedUpdateNotes', version );
     }
 
     public getLastUpdateNotesViewed(): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
             
-            window.api.ipc.once( 'settings:get:lastViewedUpdateNotes', ( e, version: string ) => {
+            this.bridge.ipc.once( 'settings:get:lastViewedUpdateNotes', ( e, version: string ) => {
                 this.ngZone.run( () => {
                     observer.next( version );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:lastViewedUpdateNotes', null );
+            this.bridge.ipc.send( 'settings:get:lastViewedUpdateNotes', null );
 
         } );
 
@@ -2577,23 +3201,483 @@ export class IpcService {
     }
 
     public showUpdateNotesWindow( versionTag: string | undefined ): void {
-        window.api.ipc.send( 'window:update-notes:show', versionTag );
+        this.bridge.ipc.send( 'window:update-notes:show', versionTag );
     }
     
     public updateDeathRecapPreferences( model: DeathRecapPreferences ): void {
-        window.api.ipc.send( 'settings:set:deathRecap', model );
+        this.bridge.ipc.send( 'settings:set:deathRecap', model );
     }
 
-    public getDeathRecapPreferences(): Observable<DeathRecapPreferences> {
-        let obs: Observable<DeathRecapPreferences> = new Observable<DeathRecapPreferences>( ( observer: Observer<DeathRecapPreferences> ) => {
-            
-            window.api.ipc.once( 'settings:get:deathRecap', ( e, model: DeathRecapPreferences ) => {
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the Push Recap settings in the main process.
+     *
+     * @param model The settings to store.
+     */
+    public updatePushRecapPreferences( model: PushRecapPreferences ): void {
+        this.bridge.ipc.send( 'settings:set:pushRecap', model );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Asks the main process for the stored Push Recap settings.
+     */
+    public getPushRecapPreferences(): Observable<PushRecapPreferences> {
+        const obs: Observable<PushRecapPreferences> = new Observable<PushRecapPreferences>( ( observer ) => {
+
+            this.bridge.ipc.once( 'settings:get:pushRecap', ( e, model: PushRecapPreferences ) => {
                 this.ngZone.run( () => {
                     observer.next( model );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'settings:get:deathRecap', null );
+            this.bridge.ipc.send( 'settings:get:pushRecap', null );
+
+        } );
+
+        return obs;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits when the Push Recap settings change anywhere in the app.
+     */
+    public onPushRecapPreferencesChanged(): Observable<PushRecapPreferences> {
+        return this._pushRecapPreferencesChanged.asObservable();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits when a recap is saved, deleted or cleared, so the Push tab can reload.
+     */
+    public onPushRecapsChanged(): Observable<void> {
+        return this._pushRecapsChanged.asObservable();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Lists the saved recaps without the per-player detail, which is fetched on demand.
+     */
+    public getPushRecaps(): Observable<PushRecapSummary[]> {
+        return this.requestPushRecaps<PushRecapSummary[]>( 'push-recaps:list', {} );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Fetches one saved recap with its per-player detail.
+     *
+     * @param id The recap id.
+     */
+    public getPushRecap( id: string ): Observable<PushRecapSummary | null> {
+        return this.requestPushRecaps<PushRecapSummary | null>( 'push-recaps:get', { id: id } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Sends a request to the recap store and matches the reply by request id, so overlapping
+     * requests are not mixed up.
+     *
+     * @param channel The IPC channel to ask.
+     * @param request The request body.
+     * @param request.id The recap id, when the request is about one recap.
+     */
+    private requestPushRecaps<T>( channel: string, request: { id?: string } ): Observable<T> {
+        return new Observable<T>( ( observer: Observer<T> ) => {
+
+            const requestId = ++this._pushRecapRequestId;
+            this._pushRecapReplies.set( requestId, ( data: T ) => {
+                this._pushRecapReplies.delete( requestId );
+                observer.next( data );
+                observer.complete();
+            } );
+            this.bridge.ipc.send( channel, Object.assign( { requestId: requestId }, request ) );
+
+            return () => this._pushRecapReplies.delete( requestId );
+
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Opens the Push Recap pop-up, for the last kill in a character's log or for a saved fight.
+     *
+     * @param logFilePath The log file to read.
+     * @param characterName The character the log belongs to.
+     * @param serverName The character's server.
+     * @param recap The saved summary to show as a snapshot, instead of reading the log.
+     * @param saved True when the snapshot is one of the saved recaps.
+     */
+    public showPushRecap(
+        logFilePath: string,
+        characterName: string,
+        serverName: string,
+        recap?: PushRecapSummary,
+        saved?: boolean,
+    ): void {
+        const message = new IpcMessage( {
+            logFilePath: logFilePath,
+            characterName: characterName,
+            serverName: serverName,
+            recap: recap,
+            saved: saved,
+        } );
+        this.bridge.ipc.send( 'window:push-recap', message );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Keeps a recap in the Push tab, for a fight found by a log scan.
+     *
+     * @param recap The recap to keep.
+     */
+    public savePushRecap( recap: PushRecapSummary ): void {
+        this.bridge.ipc.send( 'push-recaps:save', recap );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits while a log scan runs, so the Push tab can show how far it is.
+     */
+    public onPushScanProgress(): Observable<PushScanProgress> {
+        return this._pushScanProgress.asObservable();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits once when a log scan ends, whether it finished, stopped or failed.
+     */
+    public onPushScanDone(): Observable<PushScanStatus> {
+        return this._pushScanDone.asObservable();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Asks the main process to scan a character's log for boss kills.
+     *
+     * @param characterId The character whose log is scanned.
+     * @param minDamage The smallest damage taken that a listed fight has.
+     * @param useLogFile True to scan the log file that was picked, not a character's log.
+     */
+    public startPushScan(
+        characterId: string | null, minDamage: number, useLogFile: boolean
+    ): Observable<{ started: boolean, message: string }> {
+        const request = { characterId: characterId ?? undefined, minDamage: minDamage, useLogFile: useLogFile };
+        return this.requestPushScan<{ started: boolean, message: string }>( 'push-scan:start', request );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Opens the file dialog of the main process to pick a log file to scan.  The main process keeps
+     * the path, so the window can only ask to scan the file it picked.
+     */
+    public pickPushScanFile(): Observable<PushScanPickedFile> {
+        return this.requestPushScan<PushScanPickedFile>( 'push-scan:pick-file', {} );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Asks the main process to stop the running scan.
+     */
+    public cancelPushScan(): void {
+        this.bridge.ipc.send( 'push-scan:cancel', null );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Fetches the state of the scan, for a tab that opened while a scan was running.
+     */
+    public getPushScanStatus(): Observable<PushScanStatus> {
+        return this.requestPushScan<PushScanStatus>( 'push-scan:status', {} );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Fetches the fights the last scan found, without their per-player detail.
+     */
+    public getPushScanResults(): Observable<PushRecapSummary[]> {
+        return this.requestPushScan<PushRecapSummary[]>( 'push-scan:results', {} );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Fetches one scanned fight with its per-player detail.
+     *
+     * @param id The scanned fight id.
+     */
+    public getPushScanResult( id: string ): Observable<PushRecapSummary | null> {
+        return this.requestPushScan<PushRecapSummary | null>( 'push-scan:get', { id: id } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Sends a request to the scan service and waits for the reply that carries the same request id.
+     *
+     * @param channel The ipc channel of the request.
+     * @param request The request body.
+     * @param request.id The scanned fight to fetch, for a request of one fight.
+     * @param request.characterId The character to scan, for a request to start a scan.
+     * @param request.minDamage The smallest damage taken that a listed fight has, to start a scan.
+     * @param request.useLogFile True to scan the picked log file, to start a scan.
+     */
+    private requestPushScan<T>(
+        channel: string, request: { id?: string, characterId?: string, minDamage?: number, useLogFile?: boolean }
+    ): Observable<T> {
+        return new Observable<T>( ( observer: Observer<T> ) => {
+
+            const requestId = ++this._pushScanRequestId;
+            this._pushScanReplies.set( requestId, ( data: T ) => {
+                this._pushScanReplies.delete( requestId );
+                observer.next( data );
+                observer.complete();
+            } );
+            this.bridge.ipc.send( channel, Object.assign( { requestId: requestId }, request ) );
+
+            return () => this._pushScanReplies.delete( requestId );
+
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Deletes one saved recap.
+     *
+     * @param id The recap id.
+     */
+    public deletePushRecap( id: string ): void {
+        this.bridge.ipc.send( 'push-recaps:delete', id );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Hides or shows the landing message of a proc in the Push tab and the pop-up.
+     *
+     * @param text The landing message.
+     * @param hidden True to hide the message, false to show it again.
+     */
+    public setPushProcHidden( text: string, hidden: boolean ): void {
+        this.bridge.ipc.send( 'push-recaps:hidden:set', { text: text, hidden: hidden } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the damage sliders and table sorts of the Push tab.
+     *
+     * @param view The view to remember.
+     */
+    public setPushTabView( view: PushTabView ): void {
+        this.bridge.ipc.send( 'push-recaps:view:set', view );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Shows every hidden landing message again.
+     */
+    public clearHiddenPushProcTexts(): void {
+        this.bridge.ipc.send( 'push-recaps:hidden:set', { clear: true } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Deletes every saved recap.
+     */
+    public clearPushRecaps(): void {
+        this.bridge.ipc.send( 'push-recaps:clear', null );
+    }
+
+    public getDeathRecapPreferences(): Observable<DeathRecapPreferences> {
+        let obs: Observable<DeathRecapPreferences> = new Observable<DeathRecapPreferences>( ( observer: Observer<DeathRecapPreferences> ) => {
+            
+            this.bridge.ipc.once( 'settings:get:deathRecap', ( e, model: DeathRecapPreferences ) => {
+                this.ngZone.run( () => {
+                    observer.next( model );
+                    observer.complete();
+                } );
+            } );
+            this.bridge.ipc.send( 'settings:get:deathRecap', null );
 
         } );
 
@@ -2607,23 +3691,25 @@ export class IpcService {
     public getParseHistory(): Observable<{ successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] }> {
         let obs: Observable<{ successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] }> = new Observable<{ successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] }>( ( observer: Observer<{ successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] }> ) => {
             
-            window.api.ipc.once( 'trigger:get:history:all', ( e, model: { successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] } ) => {
-                this.ngZone.run( () => {
-                    model.successful = model.successful.map( x => {
-                        let m = Object.assign( new TriggerParseHistoryModel(), x );
-                        m.timestamp = new Date( x.timestamp );
-                        return m;
+            this.bridge.ipc.invoke<{ successful: TriggerParseHistoryModel[], exceptions: TriggerParseHistoryModel[] }>( 'trigger:get:history:all', null )
+                .then( model => {
+                    this.ngZone.run( () => {
+                        model.successful = model.successful.map( x => {
+                            const m = Object.assign( new TriggerParseHistoryModel(), x );
+                            m.timestamp = new Date( x.timestamp );
+                            return m;
+                        } );
+                        model.exceptions = model.exceptions.map( x => {
+                            const m = Object.assign( new TriggerParseHistoryModel(), x );
+                            m.timestamp = new Date( x.timestamp );
+                            return m;
+                        } );
+
+                        observer.next( model );
+                        observer.complete();
                     } );
-                    model.exceptions = model.exceptions.map( x => {
-                        let m = Object.assign( new TriggerParseHistoryModel(), x );
-                        m.timestamp = new Date( x.timestamp );
-                        return m;
-                    } );
-                    observer.next( model );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:get:history:all', null );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 
@@ -2672,24 +3758,25 @@ export class IpcService {
     public getTriggerParseHistory( triggerId: string ): Observable<{ successful: TriggerParseHistoryModel[], failed: TriggerParseHistoryModel[] }> {
         let obs: Observable<{ successful: TriggerParseHistoryModel[], failed: TriggerParseHistoryModel[] }> = new Observable<{ successful: TriggerParseHistoryModel[], failed: TriggerParseHistoryModel[] }>( ( observer: Observer<{ successful: TriggerParseHistoryModel[], failed: TriggerParseHistoryModel[] }> ) => {
             
-            window.api.ipc.once( 'trigger:get:history', ( e, model: { successful: TriggerParseHistoryModel[], failed: TriggerParseHistoryModel[] } ) => {
-                this.ngZone.run( () => {
-                    model.successful = model.successful.map( x => {
-                        let m = Object.assign( new TriggerParseHistoryModel(), x );
-                        m.timestamp = new Date( x.timestamp );
-                        return m;
+            this.bridge.ipc.invoke<{ successful: TriggerParseHistoryModel[], failed: TriggerParseHistoryModel[] }>( 'trigger:get:history', triggerId )
+                .then( model => {
+                    this.ngZone.run( () => {
+                        model.successful = model.successful.map( x => {
+                            const m = Object.assign( new TriggerParseHistoryModel(), x );
+                            m.timestamp = new Date( x.timestamp );
+                            return m;
+                        } );
+                        model.failed = model.failed.map( x => {
+                            const m = Object.assign( new TriggerParseHistoryModel(), x );
+                            m.timestamp = new Date( x.timestamp );
+                            return m;
+                        } );
+
+                        observer.next( model );
+                        observer.complete();
                     } );
-                    model.failed = model.failed.map( x => {
-                        let m = Object.assign( new TriggerParseHistoryModel(), x );
-                        m.timestamp = new Date( x.timestamp );
-                        return m;
-                    } );
-                    
-                    observer.next( model );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:get:history', triggerId );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 
@@ -2699,13 +3786,13 @@ export class IpcService {
     public migrateFctCombatGroups(): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
                 
-            window.api.ipc.once( 'overlay:migrate-fct', ( e, success: boolean ) => {
+            this.bridge.ipc.once( 'overlay:migrate-fct', ( e, success: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( success );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:migrate-fct', undefined );
+            this.bridge.ipc.send( 'overlay:migrate-fct', undefined );
 
         } );
 
@@ -2715,7 +3802,7 @@ export class IpcService {
     public initializeFctCombatGroups( options: { fctOutId?: string, fctInId?: string } | undefined = undefined ): Observable<boolean> {
         let obs: Observable<boolean> = new Observable<boolean>( ( observer: Observer<boolean> ) => {
                     
-            window.api.ipc.once( 'overlay:initialize-fct', ( e, success: boolean ) => {
+            this.bridge.ipc.once( 'overlay:initialize-fct', ( e, success: boolean ) => {
                 this.ngZone.run( () => {
                     observer.next( success );
                     observer.complete();
@@ -2724,7 +3811,7 @@ export class IpcService {
                     this.onCombatGroupsInitialized.next();
                 } );
             } );
-            window.api.ipc.send( 'overlay:initialize-fct', options );
+            this.bridge.ipc.send( 'overlay:initialize-fct', options );
 
         } );
 
@@ -2742,13 +3829,13 @@ export class IpcService {
     installOverlays( overlays: OverlayWindowModel[], packagePrimaryDisplaySize: Electron.Size ): Observable<OverlayWindowModel[]> {
         let obs: Observable<OverlayWindowModel[]> = new Observable<OverlayWindowModel[]>( ( observer: Observer<OverlayWindowModel[]> ) => {
                     
-            window.api.ipc.once( 'overlay:install-overlays', ( e, data: OverlayWindowModel[] ) => {
+            this.bridge.ipc.once( 'overlay:install-overlays', ( e, data: OverlayWindowModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( data );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:install-overlays', { overlays: overlays, packagePrimaryDisplaySize: packagePrimaryDisplaySize } );
+            this.bridge.ipc.send( 'overlay:install-overlays', { overlays: overlays, packagePrimaryDisplaySize: packagePrimaryDisplaySize } );
 
         } );
 
@@ -2763,13 +3850,13 @@ export class IpcService {
     installCombatGroups( fctGroups: FctCombatGroup[] ): Observable<FctCombatGroup[]> {
         let obs: Observable<FctCombatGroup[]> = new Observable<FctCombatGroup[]>( ( observer: Observer<FctCombatGroup[]> ) => {
                     
-            window.api.ipc.once( 'overlay:install-combat-groups', ( e, data: FctCombatGroup[] ) => {
+            this.bridge.ipc.once( 'overlay:install-combat-groups', ( e, data: FctCombatGroup[] ) => {
                 this.ngZone.run( () => {
                     observer.next( data );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'overlay:install-combat-groups', fctGroups );
+            this.bridge.ipc.send( 'overlay:install-combat-groups', fctGroups );
 
         } );
 
@@ -2779,13 +3866,13 @@ export class IpcService {
     public getCombatDatabases(): Observable<ServerCombatModel[]> {
         let obs: Observable<ServerCombatModel[]> = new Observable<ServerCombatModel[]>( ( observer: Observer<ServerCombatModel[]> ) => {
                 
-            window.api.ipc.once( 'combat-database:get-all', ( e, data: ServerCombatModel[] ) => {
+            this.bridge.ipc.once( 'combat-database:get-all', ( e, data: ServerCombatModel[] ) => {
                 this.ngZone.run( () => {
                     observer.next( data );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'combat-database:get-all', undefined );
+            this.bridge.ipc.send( 'combat-database:get-all', undefined );
 
         } );
 
@@ -2795,13 +3882,13 @@ export class IpcService {
     public getServerList(): Observable<string[]> {
         let obs: Observable<string[]> = new Observable<string[]>( ( observer: Observer<string[]> ) => {
                 
-            window.api.ipc.once( 'combat-database:get-server-names', ( e, data: string[] ) => {
+            this.bridge.ipc.once( 'combat-database:get-server-names', ( e, data: string[] ) => {
                 this.ngZone.run( () => {
                     observer.next( data );
                     observer.complete();
                 } );
             } );
-            window.api.ipc.send( 'combat-database:get-server-names', undefined );
+            this.bridge.ipc.send( 'combat-database:get-server-names', undefined );
 
         } );
 
@@ -2811,13 +3898,14 @@ export class IpcService {
     public getTriggerFullName( triggerId: string ): Observable<string> {
         let obs: Observable<string> = new Observable<string>( ( observer: Observer<string> ) => {
                 
-            window.api.ipc.once( 'trigger:get:full-name', ( e, data: string ) => {
-                this.ngZone.run( () => {
-                    observer.next( data );
-                    observer.complete();
-                } );
-            } );
-            window.api.ipc.send( 'trigger:get:full-name', triggerId );
+            this.bridge.ipc.invoke<string>( 'trigger:get:full-name', triggerId )
+                .then( data => {
+                    this.ngZone.run( () => {
+                        observer.next( data );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => this.ngZone.run( () => observer.error( error ) ) );
 
         } );
 

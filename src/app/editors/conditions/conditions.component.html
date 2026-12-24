@@ -14,8 +14,13 @@
             <td mat-cell *matCellDef="let element; let i = index">
                 <mat-form-field style="width: 98%;">
                     <mat-label *ngIf="element.variableName == null">Variable Name</mat-label>
-                    <mat-select [(ngModel)]="element.variableName" name="ddlConditionVariableName_{{i}}" (ngModelChange)="onConditionChange()">
-                        <mat-option *ngFor="let variable of storedVariableNames" [value]="variable">{{variable}}</mat-option>
+                    <mat-select [ngModel]="getPickerKey(element)" name="ddlConditionVariableName_{{i}}" (ngModelChange)="onVariablePicked(element, $event)">
+                        <mat-optgroup label="Variables" *ngIf="storedVariables.length > 0">
+                            <mat-option *ngFor="let variable of storedVariables" [value]="'variable:' + variable">{{variable}}</mat-option>
+                        </mat-optgroup>
+                        <mat-optgroup label="Counters" *ngIf="counters.length > 0">
+                            <mat-option *ngFor="let counter of counters" [value]="'counter:' + counter">{{counter}}</mat-option>
+                        </mat-optgroup>
                     </mat-select>
                 </mat-form-field>
             </td>

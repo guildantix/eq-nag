@@ -1,5 +1,7 @@
 const {
     ActionTypes,
+    legacyPushRecapActionType,
+    pushRecapFeatureKey,
     ImportTypes,
     TimerRestartBehaviors,
     TriggerStoreModel,
@@ -11,7 +13,7 @@ const customAlphabet = require( 'nanoid' ).customAlphabet;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
-const currentTriggerDbVersion = 97;
+const currentTriggerDbVersion = 99;
 
 
 
@@ -1014,6 +1016,35 @@ function executeDataMigration( data ) {
         } );
 
         data.version = 97;
+
+    }
+    if ( data.version < 98 ) {
+
+        // The Push Recap action (type 16, in 0.2.30 and 0.2.31) became the Features action
+        // (type 11) with the push-recap feature. The Action menu then holds general actions only.
+        data?.triggers?.forEach( trigger => {
+            trigger?.actions?.forEach( action => {
+                if ( action?.actionType === legacyPushRecapActionType ) {
+                    action.actionType = ActionTypes.Features;
+                    action.featureKey = pushRecapFeatureKey;
+                }
+            } );
+        } );
+
+        data.version = 98;
+
+    }
+    if ( data.version < 99 ) {
+
+        // Store Variable actions got an optional value text and an "always replace" option.
+        data?.triggers?.forEach( trigger => {
+            trigger?.actions?.forEach( action => {
+                action.alwaysReplaceValue = action.alwaysReplaceValue === true;
+                action.storeValueText = action.storeValueText ?? null;
+            } );
+        } );
+
+        data.version = 99;
 
     }
 

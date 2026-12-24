@@ -10,7 +10,7 @@
             <div class="progress-bar" *ngIf="transmitPercent !== null"><mat-progress-bar mode="determinate" [value]="transmitPercent * 100" color="accent" class="color-green"></mat-progress-bar><div><mat-icon class="material-icons-outlined">wifi</mat-icon> {{transmitLabel}}</div></div>
         </div>
 
-        <button mat-icon-button class="connected-button" aria-label="Run Setup Wizard" *ngIf="connected" (click)="disconnectChatRoom()" matTooltip="Turn off log sync" matTooltipPosition="below">
+        <button mat-icon-button class="connected-button" aria-label="Turn off log sync" *ngIf="connected" (click)="disconnectChatRoom()" matTooltip="Turn off log sync" matTooltipPosition="below">
             <mat-icon class="material-icons-outlined no-hover" style="opacity: 0.95; ">public</mat-icon>
             <mat-icon class="material-icons-outlined hover" style="opacity: 0.95; ">public_off</mat-icon>
         </button>
@@ -36,7 +36,7 @@
     </mat-toolbar>
 </p>
 <section>
-    <mat-tab-group animationDuration="0ms" (selectedIndexChange)="onChangeTabs($event)" [selectedIndex]="0">
+    <mat-tab-group animationDuration="0ms" (selectedTabChange)="onChangeTabs($event)" [selectedIndex]="0">
 
         <mat-tab label="Characters">
             <mat-toolbar>
@@ -46,7 +46,7 @@
                 <button mat-button (click)="testFn()" *ngIf="false">Test</button>
             </mat-toolbar>
 
-            <div class="tab-content">
+            <div class="tab-content nag-scrollbar">
                 <app-characters-list #characterList></app-characters-list>
             </div>
 
@@ -58,16 +58,26 @@
         </mat-tab>
         <mat-tab label="Overlays">
                 
-            <app-overlays [damageDealtOverlayId]="damageDealtOverlayId" [damageTakenOverlayId]="damageTakenOverlayId" [isDev]="isDev"></app-overlays>
+            <app-overlays [isDev]="isDev"></app-overlays>
 
         </mat-tab>
         <mat-tab label="Combat">
-            <mat-tab-group class=".sub-tabs">
+            <mat-tab-group class="sub-tabs">
                 <mat-tab label="Combat Statistics">
                     <app-combat-statistics></app-combat-statistics>
                 </mat-tab>
                 <mat-tab label="Floating Combat Text">
                     <app-floating-combat-text></app-floating-combat-text>
+                </mat-tab>
+            </mat-tab-group>
+        </mat-tab>
+        <mat-tab label="Features">
+            <mat-tab-group class="sub-tabs" animationDuration="0ms">
+                <mat-tab label="Rolls">
+                    <app-rolls></app-rolls>
+                </mat-tab>
+                <mat-tab label="Push" *ngIf="showPushTab">
+                    <app-push-tracker></app-push-tracker>
                 </mat-tab>
             </mat-tab-group>
         </mat-tab>
@@ -81,6 +91,14 @@
     <input type="file" #fileSelector style="display:none;" accept="*.txt" (change)="fileSelected($event)" />
 
 </section>
+
+<div class="drop-overlay" *ngIf="dropActive">
+    <div class="drop-overlay-box">
+        <mat-icon class="material-icons-outlined">file_download</mat-icon>
+        <div class="drop-overlay-title">Drop to import triggers</div>
+        <div class="drop-overlay-sub">.nag, .zip or .json &middot; up to 40 MB</div>
+    </div>
+</div>
 
 <app-quick-actions></app-quick-actions>
 <app-debug-console></app-debug-console>

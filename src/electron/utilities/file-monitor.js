@@ -4,8 +4,13 @@ const { ipcRenderer } = require( 'electron' );
 // const { sendMsg, sendException } = require( './thread-comms' );
 const ThreadUtilities = require( './threading' );
 const { nagLog } = require( './nag-console' );
+const perf = require( './perf' );
 const fsp = fs.promises;
 const chunkSize = 1024 * 1024 * 384; // Max chunk possible is 512MB, but we'll use 384MB to be safe.
+const backfindChunkSize = 1024 * 1024 * 16;
+// Backfind stops after the first chunk that passes this many bytes,
+// so it reads about 50 to 64 MB at most.
+const maxBackfindBytes = 1024 * 1024 * 50;
 const maxReadErrors = 5;
 // Set a maximum read size of 5500 lines.
 const lineReadLengthLimit = 22000;
@@ -251,10 +256,10 @@ class FileMonitor {
      * @param {(value: any) => void} resolve The function to call when the operation is complete.
      * @param {(reason: any) => void} reject The function to call when the operation fails.
      * @param {number} position The position to start reading from.
-     * @param {string} danglyBits Any dangling bits from the previous read.
+     * @param {Buffer} danglyBits Any dangling bytes from the previous read.
      * @param {number} bytesRead The number of bytes read so far.
      */
-    async #doBackfind( onChunkRead, resolve, reject, position = null, danglyBits = '', bytesRead = 0 ) {
+    async #doBackfind( onChunkRead, resolve, reject, position = null, danglyBits = Buffer.alloc( 0 ), bytesRead = 0 ) {
         
         /** @type {fs.promises.FileHandle} */
         let file;
@@ -266,7 +271,7 @@ class FileMonitor {
 
             const parse = async () => {
                 
-                let myChunkSize = stats.size < chunkSize ? stats.size : chunkSize;
+                let myChunkSize = stats.size < backfindChunkSize ? stats.size : backfindChunkSize;
                 position = ( position === null || position === undefined ) ? stats.size : position;
                 let start = stats.size - myChunkSize - bytesRead;
 
@@ -277,19 +282,35 @@ class FileMonitor {
 
                 let data = await file.read( Buffer.alloc( myChunkSize ), 0, myChunkSize, start );
                 bytesRead += data.bytesRead;
-                let read = data.buffer.toString( 'utf-8', 0, bytesRead );
-                let lines = read.split( /\r\n|\r|\n/gmi );
+                const chunk = data.buffer.subarray( 0, data.bytesRead );
+                const firstBreak = chunk.findIndex( c => c === 0x0A || c === 0x0D );
+                let lines = [];
 
-                if ( position < stats.size ) {
-                    lines[ lines.length - 1 ] += danglyBits;
+                // Dangling bytes stay raw so split multibyte characters decode whole.
+                if ( firstBreak < 0 ) {
+                    danglyBits = Buffer.concat( [ chunk, danglyBits ] );
+                } else {
+                    let body = chunk.subarray( firstBreak );
+                    if ( position < stats.size ) {
+                        body = Buffer.concat( [ body, danglyBits ] );
+                    }
+                    lines = body.toString( 'utf-8' ).split( /\r\n|\r|\n/gmi );
+                    lines.shift();
+                    danglyBits = Buffer.from( chunk.subarray( 0, firstBreak ) );
                 }
-                danglyBits = lines.shift() ?? '';
 
                 let moreToRead = onChunkRead( lines );
 
                 position -= data.bytesRead;
 
-                if ( moreToRead && position > 0 ) {
+                // At the file start the dangling bytes are the first line.
+                // At the cap they stay dropped, because the line is cut off.
+                if ( moreToRead && position <= 0 && danglyBits.length > 0 ) {
+                    moreToRead = onChunkRead( [ danglyBits.toString( 'utf-8' ) ] );
+                    danglyBits = Buffer.alloc( 0 );
+                }
+
+                if ( moreToRead && position > 0 && bytesRead < maxBackfindBytes ) {
                     this.#readErrorCount = 0;
                     setTimeout( () => parse(), readDelayMs );
                 } else {
@@ -385,7 +406,7 @@ class FileMonitor {
             let emptyReadCount = 0;
             let readCount = 0;
 
-            const parse = async () => {
+            const readNewLines = async () => {
 
                 let exists = fs.existsSync( this.filePath );
 
@@ -433,6 +454,7 @@ class FileMonitor {
                 }
 
                 try {
+                    const perfReadStart = perf.enabled ? perf.now() : 0;
                     let data = await file.read( Buffer.alloc( readSize ), 0, readSize, position );
                     let bytesRead = data.bytesRead;
 
@@ -461,6 +483,11 @@ class FileMonitor {
                     }
                     
                     let lines = read.split( /\r\n|\r|\n/gmi ).filter( l => l?.length > 0 );
+
+                    // Stops before onChunkRead: the per-line work has its own taps.
+                    if ( perf.enabled ) {
+                        perf.record( 'file-monitor: log read and split', perfReadStart );
+                    }
                     
                     if ( lines.length > 0 ) {
 
@@ -531,6 +558,8 @@ class FileMonitor {
                 
 
             };
+
+            const parse = readNewLines;
 
             setTimeout( () => parse(), readDelayMs );
 

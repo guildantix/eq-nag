@@ -18,6 +18,8 @@ const channelPrefixes = [
     'window',
     'main',
     'death-recap',
+    'push-recaps',
+    'push-scan',
     'gina',
     'folders',
     'overlay',
@@ -27,6 +29,7 @@ const channelPrefixes = [
     'game-resources',
     'audio-file',
     'file',
+    'fileshare',
     'pkg',
     'quickShare',
     'tags',
@@ -49,6 +52,7 @@ const channelPrefixes = [
     'chat-room',
     'combat',
     'show-settings',
+    'rolls',
 ];
 
 const styleSheetUtil = new StyleSheetUtil();

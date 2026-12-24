@@ -2,7 +2,7 @@ import { FlatTreeControl } from '@angular/cdk/tree';
 import { Component, ElementRef, HostListener, NgZone, OnInit, ViewChild } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTreeFlatDataSource, MatTreeFlattener } from '@angular/material/tree';
-import { DeathRecapPreferences, ExternalDataSources, QuickShareFileModel, QuickShareMetaModel, Tag, TriggerAction, TriggerFolder, TriggerModel } from '../core.model';
+import { DeathRecapPreferences, ExternalDataSources, QuickShareFileModel, QuickShareMetaModel, Tag, TriggerAction, TriggerFolder, TriggerModel, ShareInstallResult, pushRecapHotkeyCommand } from '../core.model';
 import { DialogService } from '../dialogs/dialog.service';
 import { IpcService } from '../ipc.service';
 import * as _ from 'lodash-es';
@@ -11,11 +11,15 @@ import { MatTable } from '@angular/material/table';
 import { customAlphabet } from 'nanoid';
 import { TableVirtualScrollDataSource } from 'ng-table-virtual-scroll';
 import { CdkVirtualScrollViewport } from '@angular/cdk/scrolling';
-import { BehaviorSubject, forkJoin, Observable, timer } from 'rxjs';
+import { BehaviorSubject, forkJoin, Observable, of, timer } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { TriggerLibraryService } from '../windows/trigger-library.service';
 import { QuickShareService } from '../core/quick-share.service';
+import { ShareFileService } from '../core/share-file.service';
 import { FolderConditionsDialogComponent } from './folder-conditions-dialog/folder-conditions-dialog.component';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from '../utilities/package-file-ids';
+import { ShareInstallReportService } from '../dialogs/share-install-report-dialog/share-install-report.service';
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
@@ -103,7 +107,9 @@ export class TriggersComponent implements OnInit {
         private readonly ngZone: NgZone,
         private readonly libraryService: TriggerLibraryService,
         private readonly quickShareService: QuickShareService,
+        private readonly shareFileService: ShareFileService,
         private readonly dialog: MatDialog,
+        private readonly shareInstallReportService: ShareInstallReportService,
     ) {
         
         this.dataSource.data = [];
@@ -195,8 +201,19 @@ export class TriggersComponent implements OnInit {
     private requireFolderSelect( title?: string, description?: string ): Observable<void> {
         let obs = new Observable<void>( sub => {
             
-            if ( !this.selectedFolderId ) {
+            if ( !this.selectedFolderId && !( this.triggerFolders?.length > 0 ) ) {
+                this.dialogService.showConfirmationDialog( 'Triggers live in folders. Create a folder first.', null, null, null, 'narrow', null, { 'Yes': 'Create a folder', 'No': 'Cancel' }, 'No folders yet' ).subscribe( confirmed => {
+                    if ( confirmed ) {
+                        this.addTriggerFolderDialog();
+                    }
+                    sub.complete();
+                } );
+            } else if ( !this.selectedFolderId ) {
                 this.dialogService.showSelectTriggerFolderDialog( null, title, description ).subscribe( folderId => {
+                    if ( !folderId ) {
+                        sub.complete();
+                        return;
+                    }
                     if ( this.selectedFolderId !== folderId ) {
                         this.expandParents( folderId );
                         this.toggleSelectedFolder( folderId );
@@ -259,12 +276,11 @@ export class TriggersComponent implements OnInit {
 
 
     /**
-     * Displays the eq dot timer import for eq spell resources.
+     * Displays the EQ dot timer import for EQResource Spell.
      */
     public showNewDotTimerEqsrDialog(): void {
         this.requireFolderSelect( 'Select a Folder', 'What folder would you like to put this trigger in?' ).subscribe( () => {
             this.dialogService.showNewDotTimerDialog( this.selectedFolderId, ExternalDataSources.EqSpellResources );
-            // this.ipcService.scrapeEqSpellResourceSpell( 'https://spells.eqresource.com/spells.php?id=1447' ).subscribe( spell => console.log( '!!!!! RETURNED', spell ) );
         } );
     }
 
@@ -348,6 +364,22 @@ export class TriggersComponent implements OnInit {
 
     
     /**
+     * Copies the push recap hotbutton to the clipboard.
+     */
+    public copyPushRecapHotkey(): void {
+        this.copyHotkey( pushRecapHotkeyCommand );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Copies the clear all hotbutton to the clipboard.
      */
     public copyClearAllHotkey(): void {
@@ -373,7 +405,7 @@ export class TriggersComponent implements OnInit {
         this.ipcService.sendTextToClipboard( hotkeyText );
 
         this.snackBar.open( 'The command has been copied to your clipboard!', 'Dismiss', { duration: 5000 } );
-        this.dialogService.showInfoDialog( 'Hotkey Help', [ 'The command to create the hotkey has been copied to your clipboard.', 'Paste the command into EverQuest and hit "Enter" to create the hotkey and then place it into your hotbar.' ], 'normal', 'triggers-component:copy-hotkey:success-modal' );
+        this.dialogService.showInfoDialog( 'Hotkey help', [ 'The command to create the hotkey has been copied to your clipboard.', 'Paste the command into EverQuest and hit "Enter" to create the hotkey and then place it into your hotbar.' ], 'normal', 'triggers-component:copy-hotkey:success-modal' );
     }
 
 
@@ -2074,12 +2106,28 @@ export class TriggersComponent implements OnInit {
 
 
     /**
+     * Lets the user pick a share file and opens the import review for it.
+     */
+    importFromFile() {
+        this.shareFileService.importFromDialog();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Opens a model to allow the user to paste in quick share codes.
      */
     installMultiCode() {
         this.dialogService
             .showInputDialog(
-                'Install Quick Share',
+                'Enter a share code',
                 [ 'To install a quick share or package, paste the code below' ],
                 'Package code',
                 'Paste in the quick share or package code',
@@ -2182,21 +2230,45 @@ export class TriggersComponent implements OnInit {
                         .getPackageFiles( packageId )
                         .subscribe( packageFiles => {
                     
+                            const sizeProblem = findSoundTotalProblem( packageFiles );
+                            if ( sizeProblem ) {
+                                this.snackBar.open( `${sizeProblem} The package was not installed.`, 'dismiss', { duration: 8000 } );
+                                return;
+                            }
+
                             // Adding a timer makes the following easier and I'm being lazy forever-today-.
                             let importTasks: Observable<any>[] = [ timer( 1 ) ];
                     
                             // Install all of the package files first.
                             packageFiles?.forEach( file => {
-                                importTasks.push( this.ipcService.importPackageFile( file ) );
+                                const skipOnError = catchError( error => of( toSkippedSound( file, error ) ) );
+                                importTasks.push( this.ipcService.importPackageFile( file ).pipe( skipOnError ) );
                             } );
                             
                             // Finally, we can install the package itself after all of the package files have been installed.
                             forkJoin( importTasks ).subscribe( results => {
+                                // Files that collided with a different local file were stored
+                                // under new ids.  Skipped files are removed from the actions
+                                // that use them.
+                                // The users of a skipped sound are found before the remap clears
+                                // its id from them.
+                                const soundItems = buildSkippedSoundItems( getSkippedSounds( results.slice( 1 ) ), pkg.model?.triggers );
+                                remapAudioFileIds( pkg.model?.triggers, buildFileIdMap( packageFiles, results.slice( 1 ) ) );
+
                                 // Missing package overlays are caught in the main component's ngInit event.
-                                this.ipcService.installTriggerPackage( pkg ).subscribe( installComplete => {
-                                    this.snackBar.open( 'Package install complete!', 'dismiss', { duration: 2500 } );
+                                this.ipcService.installTriggerPackage( pkg ).subscribe( installResult => {
+                                    ShareInstallResult.addSoundItems( installResult, soundItems );
+                                    this.shareInstallReportService.showOutcome( pkg.name, installResult, 'Package install complete!' );
                                     this.ipcService.requestTick();
+                                }, error => {
+                                    // Data may have changed before the failure.
+                                    // So the message does not say "nothing was changed".
+                                    console.error( 'Could not install a package.', error );
+                                    this.snackBar.open( 'Install failed. Try again.', 'dismiss', { duration: 5000 } );
                                 } );
+                            }, error => {
+                                console.error( 'Could not save a sound from a package.', error );
+                                this.snackBar.open( 'A sound from this package could not be saved, so it was not installed.', 'dismiss', { duration: 5000 } );
                             } );
                             
                         } );

@@ -8,7 +8,7 @@ const nanoid = customAlphabet( alphabet, 16 );
 const { StyleProperties } = require( '../models/common' );
 const ElectronUtilities = require( '../../utilities/electron' );
 
-const currentOverlayDbVersion = 19;
+const currentOverlayDbVersion = 20;
 
 /**
  * 
@@ -258,6 +258,11 @@ function executeDataMigration( data ) {
         data?.overlays?.forEach( overlay => {
             var refDisplay = displays.find( f => f.id == overlay.displayId );
 
+            if ( !refDisplay || !overlay.displayBounds ) {
+                // Overlays without a usable display are repaired when the database loads.
+                return;
+            }
+
             // The OS/Electron can report minor fluctuations in the x/y
             // component, so we need to be nearly equal but not necessarily 
             // exactly equal.  For our purposes in particular, close is good 
@@ -269,6 +274,11 @@ function executeDataMigration( data ) {
 
             } else {
                 var matchingDisplay = displays.find( f => ElectronUtilities.compareRectangles( overlay.displayBounds, f.bounds, true ) );
+
+                if ( !matchingDisplay ) {
+                    return;
+                }
+
                 overlay.displayId = matchingDisplay.id;
                 overlay.displayBounds = matchingDisplay.bounds;
                 overlay.displayLabel = matchingDisplay.label;
@@ -310,6 +320,21 @@ function executeDataMigration( data ) {
         } );
 
         data.version = 19;
+
+    }
+    if ( !data.version || data.version < 20 ) {
+        log.log( '[Migrations] Migrating overlay database to version -> 20.' );
+
+        // A "(Slay Undead)" hit used to parse with no modifiers and so counted as normal.
+        // It now carries its own flag, so groups that showed normal hits must also list it
+        // or those hits would stop matching any group.
+        data.fctCombatGroups?.forEach( group => {
+            if ( group?.combatModifiers?.includes( 'normal' ) && !group.combatModifiers.includes( 'slay_undead' ) ) {
+                group.combatModifiers.push( 'slay_undead' );
+            }
+        } );
+
+        data.version = 20;
 
     }
 

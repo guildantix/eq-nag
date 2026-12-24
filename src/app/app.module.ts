@@ -6,6 +6,7 @@ import { BrowserAnimationsModule } from '@angular/platform-browser/animations';
 import { AppComponent } from './app.component';
 import { FormsModule } from '@angular/forms';
 import { MainComponent } from './main.component';
+import { RollsComponent } from './rolls/rolls.component';
 import { RouterModule, Routes } from '@angular/router';
 import { appRoutes } from './ng.routes';
 import { HttpClientModule } from '@angular/common/http';
@@ -14,6 +15,7 @@ import { CharactersListComponent } from './characters-list/characters-list.compo
 import { ContextMenuModule } from './context-menu/context-menu.module';
 import { TriggersComponent } from './triggers/triggers.component';
 import { ClassNamePipe } from './pipes/class-name.pipe';
+import { LocaleTimePipe } from './pipes/locale-time.pipe';
 import { WindowsModule } from './windows/windows.module';
 import { IpcService } from './ipc.service';
 import { CoreModule } from './core/core.module';
@@ -24,6 +26,7 @@ import { SetupWizardComponent } from './setup/setup-wizard/setup-wizard.componen
 import { SetupService } from './setup/setup.service';
 import { EditorsModule } from './editors/editors.module';
 import { OverlaysComponent } from './overlays/overlays.component';
+import { OverlayMapComponent } from './overlays/overlay-map/overlay-map.component';
 import { NgxMatTimepickerModule } from 'ngx-mat-timepicker';
 import { FolderConditionsDialogComponent } from './triggers/folder-conditions-dialog/folder-conditions-dialog.component';
 import { DebugConsoleComponent } from './debug-console/debug-console.component';
@@ -35,6 +38,8 @@ import { FormInputModule } from './form-inputs/form-inputs.module';
 import { SettingsModule } from './settings/settings.module';
 import { ConsoleProgressComponent } from './debug-console/console-lines/console-progress.component';
 import { CombatStatisticsComponent } from './combat-statistics/combat-statistics.component';
+import { PushTrackerComponent } from './push-tracker/push-tracker.component';
+import { PushTimelineComponent } from './push-tracker/push-timeline.component';
 import { QuickActionsComponent } from './quick-actions/quick-actions.component';
 
 @NgModule( {
@@ -58,9 +63,11 @@ import { QuickActionsComponent } from './quick-actions/quick-actions.component';
     declarations: [
         AppComponent,
         ClassNamePipe,
+        LocaleTimePipe,
         FolderConditionsDialogComponent,
         TriggersComponent,
         OverlaysComponent,
+        OverlayMapComponent,
         ConsoleTriggerEventComponent,
         ConsoleMessageComponent,
         ConsoleListComponent,
@@ -72,6 +79,9 @@ import { QuickActionsComponent } from './quick-actions/quick-actions.component';
         SetupWizardComponent,
         FloatingCombatTextComponent,
         CombatStatisticsComponent,
+        RollsComponent,
+        PushTrackerComponent,
+        PushTimelineComponent,
     ],
     providers: [
         ScraperService,

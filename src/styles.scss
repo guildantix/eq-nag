@@ -5,7 +5,9 @@
 
 
 .resize-handle {
-    position: absolute;
+    // Coordinates come from getBoundingClientRect; fixed keeps the handle from enlarging the
+    // document when the window shrinks.
+    position: fixed;
     z-index: 10;
     background-color: white;
     
@@ -146,6 +148,38 @@ div.flex-row {
         mat-icon {
             margin-right: 8px;
             font-size: 18px;
+        }
+    }
+}
+
+/* Floating labels, Settings and Push tabs only */
+app-settings,
+combat-statistics,
+app-push-tracker {
+    .mat-form-field-appearance-legacy.mat-form-field-can-float.mat-form-field-should-float {
+        .mat-form-field-label-wrapper {
+            overflow: visible;
+        }
+        .mat-form-field-label {
+            font-size: 13px;
+            width: 100%;
+            margin-left: -8px;
+            transform: translateY( -1.85em ) !important;
+        }
+    }
+}
+
+/* Floating labels in the editor windows and dialogs. Only these are covered, so a field inside a container that clips its content keeps Material's own label position. Toolbar fields have no wrapper padding, so the lift would push the label out of the border. */
+.modal,
+.mat-dialog-container {
+    .mat-form-field-appearance-legacy.mat-form-field-can-float.mat-form-field-should-float:not( .toolbar-field ) {
+        .mat-form-field-label-wrapper {
+            overflow: visible;
+        }
+        .mat-form-field-label {
+            font-size: 13px;
+            width: 100%;
+            transform: translateY( -1.85em ) !important;
         }
     }
 }

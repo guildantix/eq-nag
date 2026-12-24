@@ -1,9 +1,11 @@
-import { ChangeDetectorRef, Component, ElementRef, Input, OnInit, ViewChild } from '@angular/core';
+import { ChangeDetectorRef, Component, Input, NgZone, OnDestroy, OnInit } from '@angular/core';
+import { Subscription } from 'rxjs';
 import { DialogService } from 'src/app/dialogs/dialog.service';
 import { IpcService } from 'src/app/ipc.service';
 import { MatTable } from '@angular/material/table';
+import { MAT_FORM_FIELD_DEFAULT_OPTIONS } from '@angular/material/form-field';
 import { customAlphabet } from 'nanoid';
-import { ActionTypes, AuthorModel, CapturePhrase, DeathRecapPreferences, LogMaintenanceRules, LogMaintenancePlanTypes, OverlayWindowModel, QuickShareAuthorListTypes, TriggerAction, TriggerModel, ScheduledTask, Range, SettingsKeys, SharedTriggerPermissions, DpsMeterSettings } from 'src/app/core.model';
+import { ActionTypes, AuthorModel, CapturePhrase, DeathRecapPreferences, PushRecapPreferences, pushRecapHotkeyCommand, LogMaintenanceRules, LogMaintenancePlanTypes, OverlayWindowModel, QuickShareAuthorListTypes, TriggerAction, TriggerModel, ScheduledTask, Range, SettingsKeys, SharedTriggerPermissions, DpsMeterSettings, FileReadDelays } from 'src/app/core.model';
 import { SettingsService } from '../settings-http.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { SetupService } from 'src/app/setup/setup.service';
@@ -14,6 +16,25 @@ import { CharactersListComponent } from 'src/app/characters-list/characters-list
 import { nagId } from 'src/app/core/nag-id.util';
 import { DateUtilities } from 'src/app/utilities/date.utilities';
 import { MathUtilities } from 'src/app/utilities/math.utilities';
+import { RollTrackerSettings } from 'src/app/rolls/rolls.component';
+
+/** The program names that keep the overlays on screen unless the player changes the list. */
+const defaultKeepOverlaysVisibleProgramNames = 'eqgame.exe|Nag.exe';
+
+/**
+ * Same rule as keepVisibleProgramNamesPattern in overlay-visibility.js (main), which can't be
+ * imported here: letters, digits and . _ - *, split by |.
+ */
+const keepOverlaysVisibleProgramNamesPattern = /^[A-Za-z0-9._*-]+(?:\|[A-Za-z0-9._*-]+)*$/;
+
+/** Same limit as maxWildcardsPerProgramName in overlay-visibility.js (main). */
+const maxWildcardsPerKeepOverlaysVisibleProgramName = 3;
+
+/** Same limit as maxProgramNames in overlay-visibility.js (main). */
+const maxKeepOverlaysVisibleProgramNames = 20;
+
+/** Same limit as maxProgramNameLength in overlay-visibility.js (main). */
+const maxKeepOverlaysVisibleProgramNameLength = 260;
 
 interface IPhoneticTransform {
     id: string;
@@ -21,22 +42,78 @@ interface IPhoneticTransform {
     phoneticText?: string;
 }
 
+interface IWatchStatus {
+    characterId: string;
+    name: string;
+    class: string | null;
+    watching: boolean;
+    lastLineAt: number | null;
+}
+
+interface ISettingsSection {
+    id: string;
+    label: string;
+}
+
+const advancedStorageKey = 'nagSettingsAdvanced';
+
+/** Readable names for the message ids a dialog can hide; the raw ids mean nothing to a user. */
+const hiddenMessageNames: { [ modalId: string ]: string } = {
+    'triggers-component:copy-hotkey:success-modal': 'Hotkey help (after copying a hotkey)',
+};
+
+
+
+
+
+
+
+
+
+
+/**
+ * The Settings tab: a list of sections, each with an everyday part and an Advanced part.
+ */
 @Component( {
     selector: 'app-settings',
     templateUrl: 'settings.component.html', 
     styleUrls: [ 'settings.component.scss', '../../core.scss' ],
+    // Scoped here, not in app.module, so fields outside Settings keep the default label.
+    providers: [ { provide: MAT_FORM_FIELD_DEFAULT_OPTIONS, useValue: { floatLabel: 'always' } } ],
 } )
-export class SettingsComponent implements OnInit {
-    
+export class SettingsComponent implements OnInit, OnDestroy {
+
+    public readonly sections: ISettingsSection[] = [
+        { id: 'status', label: 'Status' },
+        { id: 'characters', label: 'Characters & log' },
+        { id: 'overlays', label: 'Overlays' },
+        { id: 'sound', label: 'Sound & voice' },
+        { id: 'sharing', label: 'Sharing' },
+        { id: 'rolls', label: 'Roll tracker' },
+        { id: 'death', label: 'Death recap' },
+        { id: 'push', label: 'Push recap' },
+        { id: 'combat', label: 'Combat' },
+        { id: 'advanced', label: 'Advanced' },
+        { id: 'diagnostics', label: 'Diagnostics' },
+    ];
+    public section: string = 'status';
+    public advancedOpen: boolean = false;
+    public watchStatus: IWatchStatus[] = [];
+    public statusNow: number = Date.now();
+    public triggerCount: number = 0;
+    public activeTriggerCount: number = 0;
+    private statusTimerId: any = null;
+    private statusActive: boolean = false;
+
     public phoneticTransforms: IPhoneticTransform[] = [];
     public phoneticTransformsModified: boolean = false;
     public version: string;
+    public guidesUrl: string = 'https://guildantix.github.io/eq-nag/';
     public masterVolume: number = 100;
     public speechVolume: number = 100;
     public audioVolume: number = 100;
     public voiceOptions: SpeechSynthesisVoice[] = [];
     public voiceIndex: number = null;
-    public loadingGinaConfig: boolean = false;
     public author: AuthorModel = new AuthorModel();
     public trustedAuthor: boolean = false;
     public detrimentalOverlayId: string = null;
@@ -45,6 +122,11 @@ export class SettingsComponent implements OnInit {
     public enableQuickShareImports: boolean = false;
     public sharedTriggerPermissions: SharedTriggerPermissions = new SharedTriggerPermissions();
     public deathRecapPreferences: DeathRecapPreferences = new DeathRecapPreferences();
+    public pushRecapPreferences: PushRecapPreferences = new PushRecapPreferences();
+    public pushRecapHotkeyCommand: string = pushRecapHotkeyCommand;
+    /** The last saved death recap choice, so a failed change can restore the radio buttons. */
+    private savedDeathRecapPreferences: DeathRecapPreferences = new DeathRecapPreferences();
+    private pushRecapSubscription: Subscription = new Subscription();
     public minimizeToTrayOnLoad: boolean = false;
     public glowOnStartup: boolean = true;
     public quickShareAuthorListTypes: typeof QuickShareAuthorListTypes = QuickShareAuthorListTypes;
@@ -57,11 +139,21 @@ export class SettingsComponent implements OnInit {
     public logDays: number[] = [];
     public allowPrerelease: boolean = false;
     public enableCheckWindowPosition: boolean = true;
+    public hideOverlaysWhenUnfocused: boolean = false;
+    public keepOverlaysVisibleProgramNames: string = defaultKeepOverlaysVisibleProgramNames;
+    /** The list as saved, so a wrong entry can show red while the last valid list stays in use. */
+    private savedKeepOverlaysVisibleProgramNames: string = defaultKeepOverlaysVisibleProgramNames;
     // public enableGpuAcceleration: boolean = false;
     public exampleSpeech: string = 'Hello, my name is nag.';
     public baseSpeakingRate: number = 1;
     public utter: SpeechSynthesisUtterance | undefined = undefined;
     public updatedSettings: string[] = [];
+    public rollSettings: RollTrackerSettings | null = null;
+    public rollDefaults: RollTrackerSettings | null = null;
+    public hiddenMessages: { id: string, name: string }[] = [];
+    private fileReadDelays: FileReadDelays | null = null;
+    private rollAdvancedChecked: boolean = false;
+    private hasStoredAdvanced: boolean = false;
 
     public get timerOverlays(): OverlayWindowModel[] {
         return this.overlays?.filter( m => m.overlayType === 'Timer' );
@@ -74,7 +166,6 @@ export class SettingsComponent implements OnInit {
     private overlays: OverlayWindowModel[] = [];
 
     @Input() public characterList: CharactersListComponent;
-    @ViewChild( 'combatStatisticsGroup', { static: true } ) public combatStatisticsGroup: ElementRef<HTMLFieldSetElement>;
 
     constructor(
         private readonly ipcService: IpcService,
@@ -82,6 +173,7 @@ export class SettingsComponent implements OnInit {
         private readonly settingsService: SettingsService,
         private readonly snackBar: MatSnackBar,
         private readonly setupService: SetupService,
+        private readonly ngZone: NgZone,
     ) {
         speechSynthesis.onvoiceschanged = () => {
             this.voiceOptions = speechSynthesis.getVoices();
@@ -89,6 +181,13 @@ export class SettingsComponent implements OnInit {
     }
 
     ngOnInit() {
+
+        let storedAdvanced: any = null;
+        try {
+            storedAdvanced = JSON.parse( localStorage.getItem( advancedStorageKey ) );
+        } catch ( error ) { }
+        this.hasStoredAdvanced = storedAdvanced !== null && storedAdvanced !== undefined;
+        this.advancedOpen = storedAdvanced === true;
 
         this.ipcService.getAppVersion().subscribe( version => this.version = version );
         
@@ -99,7 +198,10 @@ export class SettingsComponent implements OnInit {
             this.baseSpeakingRate = data.baseSpeakingRate;
             this.voiceIndex = data.voiceIndex;
             this.overlays = data.overlays;
-            
+            const userTriggers = data.triggers?.filter( t => !t.predefined ) ?? [];
+            this.triggerCount = userTriggers.length;
+            this.activeTriggerCount = userTriggers.filter( t => t.enabled !== false ).length;
+
             this.phoneticTransforms = [];
             if ( data.phoneticTransforms ) {
                 for ( let key of Object.keys( data.phoneticTransforms ) ) {
@@ -109,7 +211,166 @@ export class SettingsComponent implements OnInit {
 
         } );
 
+        window.api.ipc.on( 'rolls:state', ( event: any, state: { settings: RollTrackerSettings, defaults: RollTrackerSettings } ) => {
+            this.ngZone.run( () => {
+                this.rollSettings = state.settings;
+                this.rollDefaults = state.defaults;
+                if ( !this.rollAdvancedChecked ) {
+                    this.rollAdvancedChecked = true;
+                    if ( !this.hasStoredAdvanced ) {
+                        this.advancedOpen = state.settings?.advancedOpen === true;
+                    } else if ( ( state.settings?.advancedOpen === true ) !== this.advancedOpen ) {
+                        this.updateRollSettings( { advancedOpen: this.advancedOpen } );
+                    }
+                }
+            } );
+        } );
+        window.api.ipc.send( 'rolls:get', null );
+
+        this.loadHiddenMessages();
+        // Subscribed once here, not in loadSettings, which runs on every visit to the tab.
+        this.pushRecapSubscription.add( this.ipcService.onPushRecapPreferencesChanged().subscribe( recapPrefs => {
+            this.pushRecapPreferences.hiddenProcTexts = recapPrefs?.hiddenProcTexts ?? [];
+        } ) );
+
         this.loadSettings();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Stops the Status card refresh and the Push Recap subscription when the page is destroyed.
+     */
+    ngOnDestroy(): void {
+        if ( this.statusTimerId !== null && this.statusTimerId !== undefined ) {
+            clearInterval( this.statusTimerId );
+        }
+        this.pushRecapSubscription.unsubscribe();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves changed roll tracker settings; a null value restores that setting's default.
+     *
+     * @param changes The settings to change; a null value restores that setting's default.
+     */
+    updateRollSettings( changes: { [ K in keyof RollTrackerSettings ]?: RollTrackerSettings[ K ] | null } ): void {
+        window.api.ipc.send( 'rolls:settings:set', changes );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves a roll tracker text setting; a blank value restores the default, which is shown in the
+     * box again.
+     *
+     * @param input The text box the value was typed in.
+     * @param key The setting to save.
+     */
+    saveRollText( input: HTMLInputElement, key: 'pastePrefix' | 'pasteTemplate' | 'speakWinnerPhrase' | 'speakTiePhrase' ): void {
+        if ( input.value.trim() === '' ) {
+            input.value = this.rollDefaults?.[ key ] ?? '';
+            this.updateRollSettings( { [ key ]: null } );
+        } else {
+            this.updateRollSettings( { [ key ]: key === 'pastePrefix' ? input.value.trim() : input.value } );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves a roll tracker number setting clamped to min and max; a blank value restores the
+     * default. The box shows the saved value.
+     *
+     * @param input The number box the value was typed in.
+     * @param key The setting to save.
+     * @param min The lowest value allowed.
+     * @param max The highest value allowed.
+     */
+    saveRollNumber( input: HTMLInputElement, key: 'closeAfterSeconds' | 'topCount' | 'resultSeconds', min: number, max: number ): void {
+        const value = this.toRollNumber( input.value, min, max );
+        input.value = String( value ?? this.rollDefaults?.[ key ] ?? '' );
+        this.updateRollSettings( { [ key ]: value } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Speaks the phrase with sample values, using the default phrase when it is blank.
+     *
+     * @param phrase The phrase typed in the box.
+     * @param kind Which default phrase to use when the box is blank.
+     */
+    previewRollPhrase( phrase: string, kind: 'winner' | 'tie' ): void {
+        const fallback = ( kind === 'winner' ? this.rollDefaults?.speakWinnerPhrase : this.rollDefaults?.speakTiePhrase ) ?? '';
+        const sample: Record<string, string> = { winner: 'Soandso', winners: 'Soandso, Brindle', roll: '692', min: '0', max: '1000', count: '3' };
+        const text = phrase?.trim() ? phrase : fallback;
+        try {
+            const utterance = new SpeechSynthesisUtterance( text.replace( /\$\{(winner|winners|roll|min|max|count)\}/g, ( match, key ) => sample[ key ] ) );
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak( utterance );
+        } catch ( error ) {
+            console.error( 'Roll Tracker > Failed to speak the preview', error );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the input value as a whole number between min and max, or null, which restores the
+     * default, when it is not a number.
+     *
+     * @param value The text typed in the number box.
+     * @param min The lowest value allowed.
+     * @param max The highest value allowed.
+     * @returns The whole number, or null when the text is not a number.
+     */
+    toRollNumber( value: string, min: number, max: number ): number | null {
+        const parsed = Math.round( +value );
+        return value.trim() === '' || isNaN( parsed ) ? null : Math.min( max, Math.max( min, parsed ) );
     }
 
 
@@ -166,15 +427,29 @@ export class SettingsComponent implements OnInit {
         this.ipcService.getAlertOverlayId().subscribe( id => this.alertOverlayId = id );
         this.ipcService.getEnableQuickShareImports().subscribe( enabled => this.enableQuickShareImports = enabled );
         this.ipcService.getMinimizeToTrayOnLoad().subscribe( enabled => this.minimizeToTrayOnLoad = enabled );
-        this.ipcService.getDeathRecapPreferences().subscribe( recapPrefs => this.deathRecapPreferences = recapPrefs ?? new DeathRecapPreferences() );
+        this.ipcService.getDeathRecapPreferences().subscribe( recapPrefs => {
+            this.deathRecapPreferences = recapPrefs ?? new DeathRecapPreferences();
+            this.savedDeathRecapPreferences = Object.assign( new DeathRecapPreferences(), this.deathRecapPreferences );
+        } );
+        this.ipcService.getPushRecapPreferences().subscribe( recapPrefs => {
+            // Fills in defaults for fields an older saved file doesn't have yet.
+            this.pushRecapPreferences = Object.assign( new PushRecapPreferences(), recapPrefs );
+        } );
         this.ipcService.getEnableGlowOnStartup().subscribe( f => this.glowOnStartup = f );
         this.ipcService.getQuickShareAuthorsListType().subscribe( f => this.quickShareAuthorListType = f );
         this.ipcService.getQuickShareAuthorsList().subscribe( f => {
             this.quickShareAuthorList = f == null ? '' : f.join( '\r\n' );
         } );
 
+        this.ipcService.getSetting<FileReadDelays>( 'fileReadDelays', false ).subscribe( f => this.fileReadDelays = f );
         this.ipcService.getSetting<boolean>( SettingsKeys.allowPrerelease ).subscribe( f => this.allowPrerelease = f );
         this.ipcService.getSetting<boolean>( SettingsKeys.enableCheckWindowPosition ).subscribe( f => this.enableCheckWindowPosition = f );
+        this.ipcService.getSetting<boolean>( SettingsKeys.hideOverlaysWhenUnfocused )
+            .subscribe( f => this.hideOverlaysWhenUnfocused = f === true );
+        this.ipcService.getSetting<string>( SettingsKeys.keepOverlaysVisibleProgramNames ).subscribe( f => {
+            this.keepOverlaysVisibleProgramNames = f ?? defaultKeepOverlaysVisibleProgramNames;
+            this.savedKeepOverlaysVisibleProgramNames = this.keepOverlaysVisibleProgramNames;
+        } );
 
         // this.ipcService.getSetting<boolean>( SettingsKeys.enableGpuAcceleration ).subscribe( f => this.enableGpuAcceleration = f );
         this.ipcService.getSetting<LogMaintenanceRules>( SettingsKeys.logMaintenanceRules ).subscribe( f => {
@@ -278,6 +553,69 @@ export class SettingsComponent implements OnInit {
 
     
     /**
+     * Tells whether the list of programs that keep the overlays on screen can be saved.
+     */
+    isKeepOverlaysVisibleProgramNamesValid(): boolean {
+        const programNames = this.keepOverlaysVisibleProgramNames.trim();
+        if ( !keepOverlaysVisibleProgramNamesPattern.test( programNames ) ) {
+            return false;
+        }
+        // A run such as ** counts as one wildcard, as in the main process.
+        const collapsedNames = programNames.split( '|' ).map( programName => programName.replace( /\*+/g, '*' ) );
+        return collapsedNames.length <= maxKeepOverlaysVisibleProgramNames && collapsedNames.every( programName =>
+            programName.length <= maxKeepOverlaysVisibleProgramNameLength
+            && programName.split( '*' ).length - 1 <= maxWildcardsPerKeepOverlaysVisibleProgramName );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the list of programs that keep the overlays on screen. A wrong list is not saved, so
+     * the last valid list stays in use.
+     */
+    onKeepOverlaysVisibleProgramNamesChanged(): void {
+        if ( !this.isKeepOverlaysVisibleProgramNamesValid() ) {
+            return;
+        }
+        this.keepOverlaysVisibleProgramNames = this.keepOverlaysVisibleProgramNames.trim();
+        this.savedKeepOverlaysVisibleProgramNames = this.keepOverlaysVisibleProgramNames;
+        this.updateSetting( this.settingsKeys.keepOverlaysVisibleProgramNames, this.keepOverlaysVisibleProgramNames, 500 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Puts the list of programs that keep the overlays on screen back to its default.
+     */
+    resetKeepOverlaysVisibleProgramNames(): void {
+        this.keepOverlaysVisibleProgramNames = defaultKeepOverlaysVisibleProgramNames;
+        this.onKeepOverlaysVisibleProgramNamesChanged();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Saves changes to the user preference.
      */
     onGlowOnStartupChanged(): void {
@@ -310,84 +648,309 @@ export class SettingsComponent implements OnInit {
 
 
     /**
-     * Saves changes to the death recap preferences.
+     * Applies the chosen death recap mode: Off disables the trigger, the others enable it with
+     * the matching capture phrase. The radio buttons only keep the new choice once it is saved.
      */
     onDeathRecapPrefsChange(): void {
-        
-        let capturePhrase = new CapturePhrase();
+        const chosenMode = this.deathRecapPreferences.engageMode;
+        if ( chosenMode !== 'off' && chosenMode !== 'hotkey' && chosenMode !== 'automatic' ) {
+            return;
+        }
+
+        const newPreferences = new DeathRecapPreferences();
+        newPreferences.triggerId = this.savedDeathRecapPreferences.triggerId;
+        newPreferences.engageMode = chosenMode;
+        newPreferences.hotkeyPhrase = chosenMode === 'hotkey' ? '/hot "Death Recap" /em wonders how they died.' : null;
+
+        const hasStoredTrigger = newPreferences.triggerId !== null && newPreferences.triggerId !== undefined;
+        if ( !hasStoredTrigger ) {
+            this.setUpDeathRecapTriggerForMode( newPreferences );
+            return;
+        }
+
+        this.ipcService.getTrigger( newPreferences.triggerId ).subscribe( {
+            next: trigger => {
+                try {
+                    if ( trigger === null || trigger === undefined ) {
+
+                        // The trigger was deleted since the choice was saved.
+                        newPreferences.triggerId = null;
+                        this.setUpDeathRecapTriggerForMode( newPreferences );
+                        return;
+                    }
+
+                    trigger.enabled = chosenMode !== 'off';
+                    if ( chosenMode !== 'off' ) {
+                        const capturePhrase = this.buildDeathRecapCapturePhrase( chosenMode );
+                        trigger.name = this.getDeathRecapTriggerName( chosenMode );
+                        trigger.capturePhrases = [ capturePhrase ];
+                        trigger.actions = [ this.buildDeathRecapAction( capturePhrase ) ];
+                    }
+
+                    this.ipcService.updateTrigger( trigger ).subscribe( success => {
+                        if ( success !== true ) {
+                            this.revertDeathRecapChange( 'The death recap trigger could not be saved, so the setting was not changed.' );
+                            return;
+                        }
+                        this.commitDeathRecapPreferences( newPreferences, chosenMode === 'off' ? 'The death recap trigger has been turned off.' : 'The death recap trigger has been updated!' );
+                    } );
+                } catch ( error ) {
+                    this.revertDeathRecapChange( `The death recap setting could not be changed: ${error?.message ?? error}` );
+                }
+            },
+            error: error => this.revertDeathRecapChange( `The death recap setting could not be changed: ${error?.message ?? error}` ),
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Handles a mode change when there is no trigger to update: Off just saves the choice,
+     * the other modes create the trigger.
+     *
+     * @param newPreferences The preferences to save once the trigger exists.
+     */
+    private setUpDeathRecapTriggerForMode( newPreferences: DeathRecapPreferences ): void {
+        if ( newPreferences.engageMode === 'off' ) {
+            this.commitDeathRecapPreferences( newPreferences, 'Death recap is off.' );
+            return;
+        }
+
+        this.dialogService.showSelectTriggerFolderDialog( null, 'Choose a folder', 'Select the folder that will contain the generated trigger.' ).subscribe( folderId => {
+            if ( !folderId ) {
+
+                // Nothing was saved, so show the saved choice again instead of an unsaved one.
+                this.revertDeathRecapChange( null );
+                return;
+            }
+
+            const capturePhrase = this.buildDeathRecapCapturePhrase( newPreferences.engageMode );
+            const trigger = new TriggerModel();
+            trigger.name = this.getDeathRecapTriggerName( newPreferences.engageMode );
+            trigger.folderId = folderId;
+            trigger.capturePhrases = [ capturePhrase ];
+            trigger.actions = [ this.buildDeathRecapAction( capturePhrase ) ];
+
+            this.ipcService.createNewTrigger( trigger ).subscribe( triggerId => {
+                if ( triggerId === null || triggerId === undefined || triggerId === '' ) {
+                    this.revertDeathRecapChange( 'The death recap trigger could not be created, so the setting was not changed.' );
+                    return;
+                }
+                newPreferences.triggerId = triggerId;
+                this.commitDeathRecapPreferences( newPreferences, 'The death recap trigger has been created!' );
+            } );
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Builds the capture phrase that starts the death recap for a mode.
+     *
+     * @param mode The chosen mode, hotkey or automatic.
+     */
+    private buildDeathRecapCapturePhrase( mode: 'off' | 'hotkey' | 'automatic' ): CapturePhrase {
+        const capturePhrase = new CapturePhrase();
         capturePhrase.phraseId = nagId();
         capturePhrase.requirePreviousPhrase = false;
         capturePhrase.useRegEx = true;
         capturePhrase.duration = null;
 
-        if ( this.deathRecapPreferences.engageMode === 'hotkey' ) {
-            this.deathRecapPreferences.hotkeyPhrase = '/hot "Death Recap" /em wonders how they died.';
+        if ( mode === 'hotkey' ) {
+
             // Live servers prefix /emote messages with "~ "; emulators don't.
+            // Sample line: "~ Soandso wonders how they died."
             capturePhrase.phrase = '^(?:~ )?${Character} wonders how they died\\.$';
+        } else {
 
-        } else if ( this.deathRecapPreferences.engageMode === 'automatic' ) {
+            // Sample line: "You have been slain by a gnoll pup!"
             capturePhrase.phrase = '^You have been slain by (?<slayer>[^!]*)!$';
-            this.deathRecapPreferences.hotkeyPhrase = null;
-
-        } else {
-            return;
         }
 
-        if ( this.deathRecapPreferences.triggerId != null ) {
+        return capturePhrase;
+    }
 
-            this.ipcService.getTrigger( this.deathRecapPreferences.triggerId ).subscribe( trigger => {
-                
-                // Rename the trigger.
-                trigger.name = `Death Recap [${this.deathRecapPreferences.engageMode === 'hotkey' ? 'Hotkey' : 'Auto'}]`;
-                
-                // Assign the built capture phrase.
-                trigger.capturePhrases = [ capturePhrase ];
 
-                // Build the trigger action and assign to existing trigger.
-                let action = new TriggerAction();
-                action.phrases = [ capturePhrase.phraseId ];
-                action.actionType = ActionTypes.DisplayDeathRecap;
-                action.actionId = nagId();
-                trigger.actions = [ action ];
-                
-                this.ipcService.updateTrigger( trigger ).subscribe( success => {
-                    this.ipcService.updateDeathRecapPreferences( this.deathRecapPreferences );
-                    this.snackBar.open( 'The death recap trigger has been updated!', 'Dismiss', { duration: 5000 } );
-                } );
-            } );
-            
-        } else {
 
-            this.dialogService.showSelectTriggerFolderDialog( null, 'Select Trigger Folder', 'Select the folder that will contain the generated trigger.' ).subscribe( folderId => {
-                if ( folderId ) {
-                    
-                    // Initialize a new trigger model.
-                    let trigger = new TriggerModel();
-                    trigger.name = `Death Recap [${this.deathRecapPreferences.engageMode === 'hotkey' ? 'Hotkey' : 'Auto'}]`;
-                    trigger.folderId = folderId;
-            
-                    // Assign the built capture phrase.
-                    trigger.capturePhrases = [ capturePhrase ];
 
-                    // Build the trigger action.
-                    let action = new TriggerAction();
-                    action.phrases = [ capturePhrase.phraseId ];
-                    action.actionType = ActionTypes.DisplayDeathRecap;
-                    action.actionId = nagId();
-                    trigger.actions = [ action ];
 
-                    this.ipcService.createNewTrigger( trigger ).subscribe( triggerId => {
 
-                        // Save the death recap preferences.
-                        this.deathRecapPreferences.triggerId = triggerId;
 
-                        this.ipcService.updateDeathRecapPreferences( this.deathRecapPreferences );
-                        this.snackBar.open( 'The death recap trigger has been created!', 'Dismiss', { duration: 5000 } );
-                    } );
-                }
-            } );
+
+
+
+    /**
+     * Builds the trigger action that opens the death recap window.
+     *
+     * @param capturePhrase The capture phrase that fires the action.
+     */
+    private buildDeathRecapAction( capturePhrase: CapturePhrase ): TriggerAction {
+        const action = new TriggerAction();
+        action.phrases = [ capturePhrase.phraseId ];
+        action.actionType = ActionTypes.Features;
+        action.actionId = nagId();
+        return action;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Gets the name of the death recap trigger for a mode.
+     *
+     * @param mode The chosen mode, hotkey or automatic.
+     */
+    private getDeathRecapTriggerName( mode: 'off' | 'hotkey' | 'automatic' ): string {
+        return `Death Recap [${mode === 'hotkey' ? 'Hotkey' : 'Auto'}]`;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the new death recap choice and remembers it as the last saved one.
+     *
+     * @param newPreferences The preferences that were applied to the trigger.
+     * @param message What to tell the user.
+     */
+    private commitDeathRecapPreferences( newPreferences: DeathRecapPreferences, message: string ): void {
+        this.deathRecapPreferences = newPreferences;
+        this.savedDeathRecapPreferences = Object.assign( new DeathRecapPreferences(), newPreferences );
+        this.ipcService.updateDeathRecapPreferences( newPreferences );
+        this.snackBar.open( message, 'Dismiss', { duration: 5000 } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Puts the radio buttons back to the last saved choice and optionally explains why.
+     *
+     * @param message What to tell the user, or null to stay silent (the user cancelled).
+     */
+    private revertDeathRecapChange( message: string | null ): void {
+        this.deathRecapPreferences = Object.assign( new DeathRecapPreferences(), this.savedDeathRecapPreferences );
+        if ( message !== null ) {
+            this.snackBar.open( message, 'Dismiss', { duration: 8000 } );
         }
+    }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves changes to the push recap quiet gap.
+     */
+    onPushRecapGapChange(): void {
+        const gap = Math.round( +this.pushRecapPreferences.quietGapSeconds );
+        this.pushRecapPreferences.quietGapSeconds = isNaN( gap ) ? 30 : Math.min( 300, Math.max( 5, gap ) );
+        this.ipcService.updatePushRecapPreferences( this.pushRecapPreferences );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Copies the push recap hotbutton to the user's clipboard.
+     */
+    onCopyPushRecapHotkeyCommand(): void {
+        this.ipcService.sendTextToClipboard( pushRecapHotkeyCommand );
+
+        this.snackBar.open( 'The command has been copied to your clipboard!', 'Dismiss', { duration: 5000 } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves changes to the Push tab preferences.
+     */
+    onPushRecapTabPrefsChange(): void {
+        this.ipcService.updatePushRecapPreferences( this.pushRecapPreferences );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Shows a hidden push recap message again.
+     *
+     * @param {string} text The landing message.
+     */
+    onRestorePushRecapText( text: string ): void {
+        this.ipcService.setPushProcHidden( text, false );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Shows all hidden push recap messages again.
+     */
+    onRestoreAllPushRecapTexts(): void {
+        this.ipcService.clearHiddenPushProcTexts();
     }
 
 
@@ -417,6 +980,233 @@ export class SettingsComponent implements OnInit {
 
 
     
+    /**
+     * Shows one section of the page.
+     *
+     * @param id The id of the section to show.
+     */
+    selectSection( id: string ): void {
+        this.section = id;
+        if ( id === 'advanced' ) {
+            this.loadHiddenMessages();
+        }
+        this.updateStatusTimer();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Shows or hides the Advanced part of every section; the choice is remembered.
+     */
+    toggleAdvanced(): void {
+        this.setAdvanced( !this.advancedOpen );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Sets the Advanced state of every section; the choice is remembered.
+     *
+     * @param open True to show the Advanced part of every section.
+     */
+    setAdvanced( open: boolean ): void {
+        this.advancedOpen = open;
+        this.hasStoredAdvanced = true;
+        try {
+            localStorage.setItem( advancedStorageKey, JSON.stringify( this.advancedOpen ) );
+        } catch ( error ) { }
+        if ( this.rollSettings ) {
+            this.updateRollSettings( { advancedOpen: this.advancedOpen } );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the page whether the Settings tab is on screen, so the Status card only
+     * reads the log files then.
+     *
+     * @param active True while the Settings tab is the visible tab.
+     */
+    setActive( active: boolean ): void {
+        this.statusActive = active;
+        this.updateStatusTimer();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Starts or stops the Status card refresh, which only runs while the Status section is visible.
+     */
+    private updateStatusTimer(): void {
+        const needed = this.statusActive && this.section === 'status';
+        if ( needed && ( this.statusTimerId === null || this.statusTimerId === undefined ) ) {
+            this.refreshStatus();
+            this.statusTimerId = setInterval( () => this.refreshStatus(), 3000 );
+        } else if ( !needed && this.statusTimerId !== null && this.statusTimerId !== undefined ) {
+            clearInterval( this.statusTimerId );
+            this.statusTimerId = null;
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Reads which characters are being watched and when their log files last changed.
+     */
+    private refreshStatus(): void {
+        window.api.ipc.invoke( 'app:status:watching' )?.then( ( status: IWatchStatus[] ) => {
+            this.ngZone.run( () => {
+                this.watchStatus = status ?? [];
+                this.statusNow = Date.now();
+            } );
+        } ).catch( () => { } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The characters whose log is being read now.
+     */
+    get watchedCharacters(): IWatchStatus[] {
+        return this.watchStatus.filter( status => status.watching );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells whether a setting hidden behind a section's Advanced switch differs from its default.
+     *
+     * @param id The id of the section to check.
+     */
+    customised( id: string ): boolean {
+        if ( id === 'characters' ) {
+            const delays = this.fileReadDelays;
+            if ( delays === null || delays === undefined ) {
+                return false;
+            }
+            return delays.readDelayMs !== 200 || delays.readErrorDelayMs !== 1000 || delays.flushDelayMs !== 1000;
+        }
+        if ( id === 'overlays' ) {
+            const isListChanged = this.savedKeepOverlaysVisibleProgramNames !== defaultKeepOverlaysVisibleProgramNames;
+            return this.enableCheckWindowPosition === false || isListChanged;
+        }
+        if ( id === 'sound' ) {
+            const volumesChanged = this.speechVolume !== 100 || this.audioVolume !== 100;
+            return volumesChanged || this.baseSpeakingRate !== 1 || this.phoneticTransforms.length > 0;
+        }
+        if ( id === 'sharing' ) {
+            const listType = this.quickShareAuthorListType;
+            const listEnabled = listType !== null && listType !== undefined && listType !== QuickShareAuthorListTypes.Disabled;
+            const permissions = this.sharedTriggerPermissions;
+            return listEnabled || permissions.disableSharedGlowEffects === true || permissions.disableAllGlowEffects === true;
+        }
+        if ( id === 'rolls' ) {
+            const roll = this.rollSettings;
+            const defaults = this.rollDefaults;
+            if ( roll === null || roll === undefined || defaults === null || defaults === undefined ) {
+                return false;
+            }
+            const advancedKeys = [
+                'closeAfterSeconds', 'topCount', 'resultSeconds', 'rerollRule',
+                'pasteTemplate', 'speakWinnerPhrase', 'speakTiePhrase',
+            ] as ( keyof RollTrackerSettings )[];
+            return advancedKeys.some( key => roll[ key ] !== defaults[ key ] );
+        }
+        if ( id === 'push' ) {
+            const hiddenTexts = this.pushRecapPreferences.hiddenProcTexts;
+            const hasHiddenTexts = hiddenTexts !== null && hiddenTexts !== undefined && hiddenTexts.length > 0;
+            return this.pushRecapPreferences.quietGapSeconds !== 30 || hasHiddenTexts;
+        }
+        return false;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Describes how long ago the newest log file change was, or null when there is none.
+     */
+    get lastLineAge(): string | null {
+        const times = this.watchedCharacters.map( status => status.lastLineAt ).filter( time => time !== null && time !== undefined );
+        if ( times.length === 0 ) {
+            return null;
+        }
+        const seconds = Math.max( 0, Math.round( ( this.statusNow - Math.max( ...times ) ) / 1000 ) );
+        if ( seconds < 60 ) {
+            return `${seconds} s ago`;
+        } else if ( seconds < 3600 ) {
+            return `${Math.floor( seconds / 60 )} min ago`;
+        } else if ( seconds < 86400 ) {
+            return `${Math.floor( seconds / 3600 )} h ago`;
+        }
+        return `${Math.floor( seconds / 86400 )} d ago`;
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Allows the user to save a copy of their current log file, in zip form.
      */
@@ -591,18 +1381,6 @@ export class SettingsComponent implements OnInit {
 
 
     
-    /**
-     * Opens the GINA import dialog.
-     */
-    openImportGinaDialog(): void {
-        this.loadingGinaConfig = true;
-        this.ipcService.showGinaImportWindow().subscribe( loaded => {
-            this.loadingGinaConfig = false;
-            if ( !loaded ) {
-                this.dialogService.showErrorDialog( 'GINA Import', 'Could not load GINA data.' );
-            }
-        } );
-    }
 
 
 
@@ -806,11 +1584,59 @@ export class SettingsComponent implements OnInit {
 
 
     /**
-     * Resets all hidden modals, allowing them to appear again.
+     * Reads the hidden messages again; a dialog can hide one while this page is open.
+     */
+    loadHiddenMessages(): void {
+        this.ipcService.getHiddenModalIds().subscribe( hiddenModalIds => {
+            // An older or hand-edited file may hold anything; only an array counts.
+            const storedIds = Array.isArray( hiddenModalIds ) ? hiddenModalIds : [];
+            this.hiddenMessages = storedIds.map( hiddenModalId => {
+                const known = typeof hiddenModalId === 'string' && Object.prototype.hasOwnProperty.call( hiddenMessageNames, hiddenModalId );
+                return { id: hiddenModalId, name: known ? hiddenMessageNames[ hiddenModalId ] : 'Other message' };
+            } );
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Shows one hidden message again and keeps the others hidden.
+     *
+     * @param hiddenModalId The id of the message to show again.
+     */
+    showHiddenMessageAgain( hiddenModalId: string ): void {
+        // Re-read first, so a message hidden in another window meanwhile isn't lost.
+        this.ipcService.getHiddenModalIds().subscribe( hiddenModalIds => {
+            const storedIds = Array.isArray( hiddenModalIds ) ? hiddenModalIds : [];
+            this.ipcService.saveHiddenModalIds( storedIds.filter( storedId => storedId !== hiddenModalId ) );
+            this.hiddenMessages = this.hiddenMessages.filter( hiddenMessage => hiddenMessage.id !== hiddenModalId );
+            this.snackBar.open( 'That message will now appear again.', 'dismiss', { duration: 5000 } );
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Shows every hidden message again.
      */
     resetHiddenModals() {
+        this.hiddenMessages = [];
         this.ipcService.resetHiddenModalIds();
-        this.snackBar.open( 'All hidden modals will now appear again.', 'dismiss', { duration: 5000 } );
+        this.snackBar.open( 'All hidden messages will now appear again.', 'dismiss', { duration: 5000 } );
     }
 
 

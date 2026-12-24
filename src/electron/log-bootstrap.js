@@ -15,6 +15,15 @@ const customAlphabet = require( 'nanoid' ).customAlphabet;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
+/**
+ * @typedef {object} WatchStatus
+ * @property {string} characterId The character id.
+ * @property {string} name The character name, or the id when the character is unknown.
+ * @property {string|null} class The character class.
+ * @property {boolean} watching True while a log watcher window is reading the log.
+ * @property {number|null} lastLineAt When the log file last changed, in epoch milliseconds.
+ */
+
 class LogWatcherMeta {
     /** @type {BrowserWindow|null} */
     window;
@@ -190,16 +199,47 @@ class LogBootstrapper {
             }
         } );
 
+        ipcMain.on( 'trigger:reset-cooldown',
+            /**
+             * Passes the id of a trigger the user just saved to every log watcher, which ends that
+             * trigger's cooldown.  Package installs and other rewrites never send this.
+             *
+             * @param {Electron.IpcMainEvent} event Electron event args.
+             * @param {string} triggerId The id of the saved trigger.
+             */
+            ( event, triggerId ) => {
+                for ( const key of Object.keys( logWatchers ) ) {
+                    logWatchers[ key ].window?.webContents.send( 'log:reset-trigger-cooldown', triggerId );
+                }
+            } );
+
         // TODO: Extend simulation to the combat watcher as well.
         ipcMain.on( 'log:simulate:begin',
             /**
              * Runs the simulation.
              * 
              * @param {Electron.IpcMainEvent} event Electron event args.
-             * @param {{ lines: string[], characterId: string, lineIndex: number|null }} data The data to simulate.
+             * @param {{ lines: string[], characterId: string, lineIndex: number|null,
+             * clearCooldowns: boolean, clearEverything: boolean }} data The data to simulate.
              */
             function ( event, data ) {
-                
+
+                // The character may have been deleted since the simulator window picked it, and the
+                // handler below needs the character's log watcher.
+                if ( !characterDatabase.find( data.characterId ) ) {
+                    log.warn( `LogBootstrap > Simulation skipped, character not found: ${data.characterId}` );
+                    // A null id tells the simulator window the run did not start.
+                    event.sender?.send( 'log:simulate:begin', null, 'character-missing' );
+                    return;
+                }
+
+                // Lines without a [time stamp] cannot be timed; the log watcher skips them.
+                if ( !data.lines?.some( line => /^\[(.*?)\]\s*/.test( line ) ) ) {
+                    log.warn( 'LogBootstrap > Simulation skipped, no log lines with a time stamp.' );
+                    event.sender?.send( 'log:simulate:begin', null, 'no-timestamp' );
+                    return;
+                }
+
                 let powerSaveBlockerId = null;
                 const powerSaveBlocker = require( 'electron' ).powerSaveBlocker;
 
@@ -211,6 +251,8 @@ class LogBootstrapper {
                     lines: data.lines,
                     lineIndex: data.lineIndex,
                     simulationId: simulationId,
+                    clearCooldowns: data.clearCooldowns === true,
+                    clearEverything: data.clearEverything === true,
                 };
 
                 // Create a clean up function that unregisters the sim events.
@@ -425,6 +467,39 @@ class LogBootstrapper {
             }
         } );
 
+        ipcMain.on( 'log:pulse',
+            /**
+             * Closes the log watcher window that replied that it is no longer alive.
+             *
+             * @param {Electron.IpcMainEvent} event The event args.
+             * @param {boolean} alive True if the log watcher is still alive.
+             */
+            ( event, alive ) => {
+                if ( alive ) {
+                    return;
+                }
+
+                // Find the character whose window sent the reply.
+                const characterId = Object.keys( logWatchers ).find( key => {
+                    const win = logWatchers[ key ].window;
+                    return win !== null && win !== undefined && !win.isDestroyed() && win.webContents.id === event.sender.id;
+                } );
+
+                if ( characterId === undefined ) {
+                    return;
+                }
+
+                // Notify the main window.
+                mainWindowRef.reference.webContents.send( 'log:character:deactivated', characterId );
+
+                logWatchers[ characterId ].window.close();
+                logWatchers[ characterId ].window = null;
+
+                if ( this.onLogWatcherWindowClosed ) {
+                    this.onLogWatcherWindowClosed( characterId );
+                }
+            } );
+
         ipcMain.on( 'log:clear-all:done', function ( event, instanceId ) {
             for ( let key in logWatchers ) {
                 if ( logWatchers.hasOwnProperty( key ) && logWatchers[ key ].window != null ) {
@@ -517,7 +592,46 @@ class LogBootstrapper {
                 }
             } );
 
+        ipcMain.handle( 'app:status:watching', () => $this.getWatchStatus( characterDatabase ) );
+
         startCombatWatcherWindow( isDev );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Lists the characters Nag reads logs for, with whether each is being read now and
+     * when its log file last changed. The Settings Status card polls this, so a stat that
+     * fails must not break the whole list.
+     *
+     * @param {CharacterDatabaseStore} characterDatabase The character database.
+     * @returns {Promise<WatchStatus[]>} One entry per character with a log watcher.
+     */
+    async getWatchStatus( characterDatabase ) {
+        return Promise.all( Object.keys( logWatchers ).map( async characterId => {
+            const character = characterDatabase.find( characterId );
+            const logFile = logWatchers[ characterId ].logFile;
+            let lastLineAt = null;
+            try {
+                lastLineAt = ( await fsp.stat( logFile ) ).mtimeMs;
+            } catch ( error ) {
+                lastLineAt = null;
+            }
+            return {
+                characterId: characterId,
+                name: character?.name ?? characterId,
+                class: character?.class ?? null,
+                watching: logWatchers[ characterId ].window !== null && logWatchers[ characterId ].window !== undefined,
+                lastLineAt: lastLineAt,
+            };
+        } ) );
     }
 
 
@@ -810,30 +924,18 @@ class LogBootstrapper {
                 if (  !block && !logWatchers[ characterId ].simulating && logWatchers[ characterId ].nullAttemptCount >= killAfterNAttempts ) {
                     
                     logWatchers[ characterId ].window.send( 'log:check:pulse', null );
-                    ipcMain.once( 'log:pulse', function ( e, alive ) {
-                        if ( !alive ) {
-                            
-                            // Notify the main window.
-                            mainWindowRef.reference.webContents.send( 'log:character:deactivated', characterId );
-
-                            if ( logWatchers[ characterId ].window != null && !logWatchers[ characterId ].window.isDestroyed() ) {
-                                logWatchers[ characterId ].window.close();
-                                logWatchers[ characterId ].window = null;
-
-                                if ( this.onLogWatcherWindowClosed ) {
-                                    this.onLogWatcherWindowClosed( characterId );
-                                }
-                            }
-
-                        }
-                    } );
 
                 }
             }
 
             // 2e-2 => 20KB
             // this.#userPreferences.logMaintenanceRules?.maxLogFileSizeMb
-            if ( enableLogFileMaintenanceBySize && _stats != null && this.#userPreferences.everquestInstallFolder?.length > 0 && _stats.size / ( 1024 * 1024 ) > this.#userPreferences.logMaintenanceRules?.maxLogFileSizeMb ) {
+            // The saved EverQuest folder can point at an offline drive; the backup writes into it.
+            const eqFolder = this.#userPreferences.everquestInstallFolder;
+            const hasStats = _stats !== null && _stats !== undefined;
+            const maxSizeMb = this.#userPreferences.logMaintenanceRules?.maxLogFileSizeMb;
+            const overSize = enableLogFileMaintenanceBySize && hasStats && _stats.size / ( 1024 * 1024 ) > maxSizeMb;
+            if ( overSize && eqFolder?.length > 0 && fs.existsSync( eqFolder ) ) {
                 
                 // Clear the watch interval.
                 clearInterval( logWatchers[ characterId ].intervalId );
@@ -993,6 +1095,31 @@ class LogBootstrapper {
         combatWatcher.window?.webContents.send( channel, value );
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Speaks the given phrase using the first log watcher's voice settings.
+     *
+     * @param {string} phrase The phrase to speak.
+     */
+    speakPhrase( phrase ) {
+        for ( const key in logWatchers ) {
+            if ( logWatchers.hasOwnProperty( key )
+                && logWatchers[ key ].window !== null
+                && logWatchers[ key ].window !== undefined ) {
+                logWatchers[ key ].window.webContents.send( 'log:speak:phrase', { phrase: phrase, interruptSpeech: false } );
+                break;
+            }
+        }
+    }
+
 }
 
 
@@ -1024,13 +1151,19 @@ function startLogWatcherWindow( logFile, isDev, sendTick, character, logPosition
     logWatcherWindow.webContents.openDevTools( { mode: 'undocked' } );
     logWatcherWindow.loadURL( `file://${__dirname}/threads/log-watcher.html?character=${encodeURI( JSON.stringify( character ) )}&logPosition=${logPosition}` );
 
+    const closingWindow = logWatcherWindow;
     logWatcherWindow.on( 'closed', async () => {
         logWatcherWindow = null;
+
+        if ( logWatchers[ character.characterId ]?.window === closingWindow ) {
+            logWatchers[ character.characterId ].window = null;
+        }
         
         if ( combatWatcher.characterId === character.characterId ) {
             // If there is still a character being watched, then start the combat watcher for that character.
             for ( let key in logWatchers ) {
-                if ( logWatchers.hasOwnProperty( key ) && logWatchers[ key ].window != null ) {
+                if ( logWatchers.hasOwnProperty( key ) && logWatchers[ key ].window !== null
+                    && logWatchers[ key ].window !== undefined && !logWatchers[ key ].window.isDestroyed() ) {
                     changeCombatCharacter( logWatchers[ key ].model, logWatchers[ key ].logSize, sendTick );
                     break;
                 }
@@ -1114,6 +1247,10 @@ function changeCombatCharacter( character, logPosition, sendTick ) {
 
     combatWatcher.characterId = character.characterId;
     combatWatcher.character = character;
+
+    if ( !combatWatcher.window || combatWatcher.window.isDestroyed() ) {
+        return;
+    }
 
     combatWatcher.window.webContents.send( 'log:character:changed', { character: character, logPosition: logPosition } );
     sendTick();

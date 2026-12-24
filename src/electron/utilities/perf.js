@@ -14,6 +14,10 @@
 //
 //     fn = perf.wrap( 'renderer: render', fn );   // returns fn itself when disabled
 //
+//     perf.note( 'prefilter', { triggers: 12 } );   // a value for the report, e.g. a size
+//
+//     perf.sample( 'renderer: DOM nodes', () => countDomNodes() );   // a count, read every 5 s
+//
 // See tools/perf/README.md.
 
 let taps = null;
@@ -44,4 +48,6 @@ module.exports = taps ?? {
     now: () => 0,
     record: () => { },
     wrap: ( name, fn ) => fn,
+    sample: () => { },
+    note: () => { },
 };

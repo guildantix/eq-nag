@@ -1,0 +1,47 @@
+name: Feature Request
+description: Suggest a new feature or improvement
+labels: ["enhancement"]
+type: Feature
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What's your idea?
+      description: Describe the feature or improvement you'd like to see.
+      placeholder: It would be great if...
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would this be useful?
+      description: How would this help you while playing or managing things?
+      placeholder: Currently I have to...
+    validations:
+      required: false
+
+  - type: dropdown
+    id: server-type
+    attributes:
+      label: Relevant Server Type(s)
+      description: Which server types does this apply to? (Select all that apply)
+      multiple: true
+      options:
+        - All / Any
+        - Daybreak (Live)
+        - Daybreak (Test/Beta)
+        - EQ Legends
+        - P1999
+        - TAKP
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context & attachments
+      description: Add any extra notes, mockups, screenshots, or example `.nag` files (rename `.nag` to `.zip` to attach).
+    validations:
+      required: false

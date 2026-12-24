@@ -1,4 +1,4 @@
-const { TriggerAction } = require( './trigger' );
+/** @typedef {import( './trigger' ).TriggerAction} TriggerAction */
 const { StylePropertiesModel } = require( './core' );
 
 var TimerSortTypes = {
@@ -298,6 +298,7 @@ const combatModifiers = [
     'double_bow_shot',
     'deadly_strike',
     'finishing_blow',
+    'slay_undead',
 ];
 
 /**

@@ -1,0 +1,20 @@
+# Files that still touch Electron directly instead of going through IpcService.
+# This list must only shrink: remove an entry when its file is fixed, never add one or raise a count.
+# Each entry is "path count": the number of offending lines, which may only go down.
+# Checked by tools/electron-bridge-check.mjs.
+src/app/characters-list/characters-list.component.ts 1
+src/app/context-menu/context.service.ts 3
+src/app/core.model.ts 2
+src/app/dialogs/death-recap-dialog/death-recap-dialog.component.ts 1
+src/app/dialogs/dialog.service.ts 4
+src/app/dialogs/new-character-dialog/new-character-dialog.component.ts 1
+src/app/dialogs/overlay-editor-dialog/overlay-editor-dialog.component.ts 1
+src/app/dialogs/select-icon-dialog/select-icon-dialog.component.ts 1
+src/app/floating-combat-text/floating-combat-text.component.ts 5
+src/app/main.component.ts 2
+src/app/overlays/overlays.component.ts 1
+src/app/rolls/rolls.component.ts 7
+src/app/settings/settings-component/settings.component.ts 4
+src/app/utilities.ts 2
+src/app/windows/log-simulator/log-simulator.component.ts 1
+src/app/windows/update-notes-window/update-notes-window.component.ts 2

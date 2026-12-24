@@ -1,0 +1,172 @@
+.map-wrap {
+    margin: 18px 0 10px;
+}
+
+.map-area {
+    position: relative;
+    width: 100%;
+    margin: 0 auto;
+    background-color: #00000052;
+    outline: 1px solid #ffffff3d;
+    user-select: none;
+    touch-action: none;
+}
+
+.monitor {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid #ffffffa8;
+    background-color: #ffffff0d;
+    pointer-events: none;
+
+    .monitor-label {
+        position: absolute;
+        left: 0;
+        top: -17px;
+        font-size: 12px;
+        line-height: 14px;
+        white-space: nowrap;
+        color: #ffffffa8;
+    }
+}
+
+.monitor.label-inside {
+    z-index: 5;
+
+    .monitor-label {
+        top: auto;
+        bottom: 2px;
+        left: 2px;
+        padding: 0 4px;
+        border-radius: 2px;
+        background-color: #000000b3;
+    }
+}
+
+.box {
+    position: absolute;
+    box-sizing: border-box;
+    min-width: 6px;
+    min-height: 6px;
+    overflow: hidden;
+    border: 2px solid;
+    cursor: grab;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    &.selected {
+        outline: 2px solid #ffffff;
+        z-index: 2;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #ffffff;
+        z-index: 2;
+    }
+
+    &.dragging {
+        cursor: grabbing;
+        opacity: 0.8;
+        z-index: 3;
+    }
+
+    // The box holds the pointer during a resize, so its own cursor has to match the handle.
+    &.resizing-n, &.resizing-s { cursor: ns-resize; }
+    &.resizing-e, &.resizing-w { cursor: ew-resize; }
+    &.resizing-ne, &.resizing-sw { cursor: nesw-resize; }
+    &.resizing-nw, &.resizing-se { cursor: nwse-resize; }
+
+    // Invisible grab areas along the inside of the border. Corners come last so they sit on top
+    // of the edges where the two meet. The name is not "resize-handle", because a global style
+    // with that name paints the editor handles white and would cover the overlay names.
+    .map-resize-handle {
+        position: absolute;
+        z-index: 1;
+
+        &.handle-n, &.handle-s { left: 0; right: 0; height: 6px; cursor: ns-resize; }
+        &.handle-e, &.handle-w { top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+        &.handle-n, &.handle-ne, &.handle-nw { top: 0; }
+        &.handle-s, &.handle-se, &.handle-sw { bottom: 0; }
+        &.handle-e, &.handle-ne, &.handle-se { right: 0; }
+        &.handle-w, &.handle-nw, &.handle-sw { left: 0; }
+        &.handle-ne, &.handle-nw, &.handle-se, &.handle-sw { width: 10px; height: 10px; z-index: 2; }
+        &.handle-ne, &.handle-sw { cursor: nesw-resize; }
+        &.handle-nw, &.handle-se { cursor: nwse-resize; }
+    }
+
+    .box-label {
+        font-size: 12px;
+        line-height: 1.2;
+        padding: 0 4px;
+        text-align: center;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: #ffffff;
+        text-shadow: 0 0 3px #000000, 0 0 3px #000000;
+    }
+}
+
+.snap-guide {
+    position: absolute;
+    background-color: #e3b6ff;
+    box-shadow: 0 0 4px #e3b6ff;
+    pointer-events: none;
+    z-index: 2;
+
+    &.vertical {
+        width: 1px;
+        margin-left: -0.5px;
+    }
+
+    &.horizontal {
+        height: 1px;
+        margin-top: -0.5px;
+    }
+}
+
+.type-timer {
+    border-color: #66bb6a;
+    background-color: #66bb6a59;
+}
+
+.type-text {
+    border-color: #4fc3f7;
+    background-color: #4fc3f759;
+}
+
+.type-fct {
+    border-color: #ffb74d;
+    background-color: #ffb74d59;
+}
+
+.type-other {
+    border-color: #bdbdbd;
+    background-color: #bdbdbd59;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin-top: 8px;
+    font-size: 12px;
+
+    .swatch {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        vertical-align: -1px;
+        border: 2px solid;
+        box-sizing: border-box;
+    }
+
+    .swatch-guide {
+        border-color: #e3b6ff;
+        background-color: #e3b6ff;
+    }
+
+    .hint {
+        opacity: 0.7;
+    }
+}

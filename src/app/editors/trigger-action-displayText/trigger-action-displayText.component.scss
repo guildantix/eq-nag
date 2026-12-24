@@ -2,26 +2,20 @@ mat-form-field {
     width: 100%;
 }
 
-.text-preview-container {
+.text-preview-wrapper {
     flex: none;
-    display: table;
-    max-width: 100%;
-    text-align: center;
     width: 98%;
-    height: 100px;
-    background-color: #1a1a1a;
+    max-width: 100%;
+    height: 200px; // the background list down the left edge is about 170px tall, so don't go much lower
 
     .text-preview {
         display: flex;
         flex-direction: column;
         justify-content: center;
         overflow: hidden;
+        max-width: 100%;
         height: 90px;
-        margin-top: 5px;
+        text-align: center;
         white-space: nowrap;
-    }
-
-    &.colored-back {
-        background-image: linear-gradient(to bottom right, red,orange,yellow,green,blue,indigo,violet);
     }
 }

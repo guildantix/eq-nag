@@ -1,6 +1,6 @@
 
 
-<p>When using a regular expression capture phrase, the first capture group will be stored in a variable for use in other triggers.</p>
+<p>Saves a value in a variable that other triggers can use in conditions, phrases and text.</p>
 
 <mat-tab-group animationDuration="0ms" [selectedIndex]="0">
     <mat-tab label="Variable name">
@@ -21,10 +21,19 @@
                 <p>The name chosen can be used in conditions and capture phrases for other triggers or parsed into any text with $&#123;VariableName&#125;.</p>
 
                 <mat-form-field>
-                    <mat-label></mat-label>
+                    <mat-label>Variable name</mat-label>
                     <input matInput [(ngModel)]="action.variableName" name="txtVariableName" />
-                    <mat-hint>Variable Name</mat-hint>
                 </mat-form-field>
+
+                <mat-form-field>
+                    <mat-label>Value to store</mat-label>
+                    <input matInput [(ngModel)]="action.storeValueText" name="txtStoreValueText" placeholder="&#123;S1&#125;" />
+                    <mat-hint>Leave empty to store the first capture group. Takes snippets such as &#123;S2&#125;, $&#123;Name&#125;, &#123;C&#125;, or plain text such as Ready.</mat-hint>
+                </mat-form-field>
+                <br />
+                <mat-checkbox [(ngModel)]="action.alwaysReplaceValue" name="cbxAlwaysReplaceValue">Always replace value</mat-checkbox>
+                <div class="checkbox-hint"><small>Keeps only the newest value. When off, each new value is added to the variable's list.</small></div>
+
                 <br />
                 <mat-checkbox [(ngModel)]="action.onlyStoreUsedValues" name="cbxOnlyStoreUsedValues">Check if value is used?</mat-checkbox>
                 <div class="checkbox-hint"><small>If this box is checked, the value is checked against active triggers to ensure that the value is used as a condition before being saved.</small></div>
@@ -41,9 +50,8 @@
                 <!-- <p>For example, if we keep track of the cast time for players casting Ethereal Light, we could name the dictionary EtherealLightCastTimes.  We could reference the cast time for the stored value in the duration value for timers by using: <code>EtherealLightCastTimes[Azaneal]</code>.</p> -->
 
                 <mat-form-field>
-                    <mat-label></mat-label>
+                    <mat-label>Variable name</mat-label>
                     <input matInput [(ngModel)]="action.variableName" name="txtVariableName" />
-                    <mat-hint>Variable Name</mat-hint>
                 </mat-form-field>
 
                 <mat-form-field>

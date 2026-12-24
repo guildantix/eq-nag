@@ -2,6 +2,7 @@ import { Color, StringUtility } from './utilities';
 import * as _ from 'lodash-es';
 import { nagId } from './core/nag-id.util';
 import { TriggerPackageExportTypes, TriggerPackageProperty } from './core.decorators';
+import { describeCount, describeReportCounts, maxReportItems } from '../electron/utilities/share-report';
 
 
 export const availableFonts = {
@@ -13,6 +14,35 @@ export const availableFonts = {
     'Ranchers': [ 400 ],
     'Press Start 2P': [ 400 ],
 };
+
+
+
+
+
+
+
+
+
+
+/**
+ * Looks up the weights of a font family. A plain index into availableFonts 
+ * would also match inherited keys such as "constructor", which a trigger file 
+ * can contain, and return a function instead of a weight list.
+ * 
+ * @param fontFamily The font family name, which may be missing or unknown.
+ * @returns The weights of the family, or undefined if it is not an available font.
+ */
+export function getFontWeights( fontFamily: string | null | undefined ): number[] | undefined {
+    if ( fontFamily === null || fontFamily === undefined ) {
+        return undefined;
+    }
+
+    if ( Object.prototype.hasOwnProperty.call( availableFonts, fontFamily ) ) {
+        return availableFonts[ fontFamily ];
+    }
+
+    return undefined;
+}
 
 
 export const ErrorCodes = {
@@ -38,6 +68,8 @@ export enum SettingsKeys {
     allowPrerelease = 'allowPrerelease',
     voiceIndex = 'voiceIndex',
     enableCheckWindowPosition = 'enableCheckWindowPosition',
+    hideOverlaysWhenUnfocused = 'hideOverlaysWhenUnfocused',
+    keepOverlaysVisibleProgramNames = 'keepOverlaysVisibleProgramNames',
     sharedTriggerPermissions = 'sharedTriggerPermissions',
     speechVolume = 'speechVolume',
     audioVolume = 'audioVolume',
@@ -62,13 +94,61 @@ export enum ActionTypes {
     Counter = 8,
     Clipboard = 9,
     BeneficialTimer = 10,
-    DisplayDeathRecap = 11,
+    Features = 11,
     ScreenGlow = 12,
     ClearAll = 13,
     Stopwatch = 14,
     List = 15,
+    // 16 was "Display Push Recap". Never reuse it: shared triggers with 16 become Features >
+    // Push Recap. The next new action type is 17.
 
 }
+
+
+
+
+
+
+
+
+
+
+/**
+ * A feature the Features action can run.
+ * The key is stored on the action as featureKey: readable text, never renumbered, because shared
+ * triggers carry it. A missing or empty key is Death Recap, which existed before the key did.
+ */
+export interface TriggerFeature {
+    key: string;
+    label: string;
+    icon: string;
+    description: string;
+}
+
+
+
+
+
+
+
+
+
+
+/** The features the Features action can run, Death Recap first. */
+export const TriggerFeatures: TriggerFeature[] = [
+    {
+        key: '',
+        label: 'Death Recap',
+        icon: 'sick',
+        description: 'Displays the Death Recap window.',
+    },
+    {
+        key: 'push-recap',
+        label: 'Push Recap',
+        icon: 'open_with',
+        description: 'Displays the Push Recap window for the last boss kill in the log.',
+    },
+];
 
 export enum QuickShareAuthorListTypes {
     
@@ -78,6 +158,24 @@ export enum QuickShareAuthorListTypes {
 
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * Maps each action type to the overlay type its primary overlay picker lists,
+ * or '' when the action has no overlay.
+ * Find Missing Overlays and the overlay reassignment dialog read this map, so
+ * every action type needs a key: a missing key returns undefined, not '', and
+ * wrongly counts the action as an overlay user.
+ * List is '' because it has no overlay picker: it renders in its own window
+ * at a static position.
+ */
 export const actionOverlayMap: Record<number, 'Log' | 'Alert' | 'Timer' | 'FCT' | 'Chart' | ''> = {
     0: 'Alert',
     1: '',
@@ -92,13 +190,16 @@ export const actionOverlayMap: Record<number, 'Log' | 'Alert' | 'Timer' | 'FCT' 
     10: 'Timer',
     11: '',
     12: '',
+    13: '',
+    14: 'Timer',
+    15: '',
 };
 
 export function ActionTypeLabels(actionType: ActionTypes): string {
     
 
-    return actionType === ActionTypes.DisplayText ? 'Display Text' :
-        actionType === ActionTypes.PlayAudio ? 'Play Audio' :
+    return actionType === ActionTypes.DisplayText ? 'Show text' :
+        actionType === ActionTypes.PlayAudio ? 'Play sound' :
         actionType === ActionTypes.Speak ? 'Speak' :
         actionType === ActionTypes.Timer ? 'Timer' :
         actionType === ActionTypes.Countdown ? 'Countdown' :
@@ -108,7 +209,7 @@ export function ActionTypeLabels(actionType: ActionTypes): string {
         actionType === ActionTypes.Counter ? 'Counter' :
         actionType === ActionTypes.Clipboard ? 'Clipboard' :
         actionType === ActionTypes.BeneficialTimer ? 'Beneficial Timer' :
-        actionType === ActionTypes.DisplayDeathRecap ? 'Display Death Recap' :
+        actionType === ActionTypes.Features ? 'Features' :
         actionType === ActionTypes.ScreenGlow ? 'Screen Glow' :
         actionType === ActionTypes.ClearAll ? 'Clear All' :
         actionType === ActionTypes.Stopwatch ? 'Stopwatch' :
@@ -129,7 +230,7 @@ export function ActionTypeIcons( actionType: ActionTypes ): string {
         actionType === ActionTypes.Counter ? 'exposure_plus_1' :
         actionType === ActionTypes.Clipboard ? 'content_copy' :
         actionType === ActionTypes.BeneficialTimer ? 'watch_later' :
-        actionType === ActionTypes.DisplayDeathRecap ? 'sick' :
+        actionType === ActionTypes.Features ? 'extension' :
         actionType === ActionTypes.ScreenGlow ? 'brightness_5' :
         actionType === ActionTypes.ClearAll ? 'layers_clear' :
         actionType === ActionTypes.Stopwatch ? 'timer' :
@@ -718,6 +819,8 @@ export class TriggerActionProperties {
     public repeatCount: number = null;
     public variableName: string = null;
     public storeLiteralDefinition: string = null;
+    public storeValueText: string = null;
+    public alwaysReplaceValue: boolean = false;
     public onlyStoreUsedValues: boolean = false;
     public loopBackForValue: boolean = false;
     public restartBehavior: TimerRestartBehaviors = null;
@@ -890,6 +993,11 @@ export class TriggerAction extends TriggerActionProperties {
 
     public actionId: string;
     public actionType: ActionTypes;
+    /**
+     * Which feature a Features action runs. Missing or empty runs Death Recap, 'push-recap' runs
+     * Push Recap.
+     */
+    public featureKey?: string;
     public phrases: string[] = [];
     public name: string;
     public displayText: string;
@@ -1469,6 +1577,301 @@ export class QuickShareMetaModel {
 
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * One thing an install skipped or changed, as the install report lists it. For a skipped sound the
+ * trigger fields are empty and soundFileName says which sound it was.
+ */
+export class ShareReportItem {
+
+    public kind: 'skipped' | 'corrected' | 'soundSkipped' = 'skipped';
+    /** The id of the trigger a correction was made to, so a report can cover only some triggers. */
+    public triggerId?: string;
+    public triggerName: string = '';
+    /** The folders the trigger is in, such as 'Raid / Stage 2'. */
+    public folderPath: string = '';
+    /** The JSON path of the value that Nag corrected, such as 'actions[0].flash'. */
+    public field?: string;
+    /** Why the trigger or sound was skipped, or what was wrong with the field. */
+    public reason: string = '';
+    /** The names of the triggers that use a skipped sound. */
+    public usedBy?: string[];
+    public soundFileName?: string;
+
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * What the app reports after installing a package or quick share: whether it was installed, how
+ * many triggers it held and how many were installed, and what was skipped or changed on the way,
+ * item by item.
+ */
+export class ShareInstallResult {
+
+    public installComplete: boolean = false;
+    /** How many triggers the share held. */
+    public receivedCount: number = 0;
+    /** How many triggers were installed. */
+    public installedCount: number = 0;
+    /** How many triggers had a change that is worth reporting. */
+    public correctedCount: number = 0;
+    public skippedCount: number = 0;
+    public soundSkippedCount: number = 0;
+    /** What was skipped or changed. The list is cut when it is very long, see omittedItemCount. */
+    public items: ShareReportItem[] = [];
+    /** How many items were counted but left out of the list, because the list was full. */
+    public omittedItemCount: number = 0;
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns true when something was skipped or changed, so the user has a report to read.
+     *
+     * @param result The result of the install.
+     */
+    public static hasFindings( result: ShareInstallResult ): boolean {
+        return result.skippedCount > 0 || result.correctedCount > 0 || result.soundSkippedCount > 0;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns a sentence about the sender's own triggers that were left out of, or trimmed in, an
+     * outgoing share, or an empty text when everything went as is. Worded for the sender: the
+     * triggers are theirs and still work in their profile, they just can't travel in a share.
+     *
+     * @param result The result of checking the outgoing share.
+     */
+    public static describeOutgoingRepairs( result: ShareInstallResult ): string {
+
+        const sentences: string[] = [];
+
+        if ( result.skippedCount > 0 ) {
+            const isSingle = result.skippedCount === 1;
+            const skippedNames = ( result.items ?? [] ).filter( item => item.kind === 'skipped' ).slice( 0, 3 ).map( item => item.triggerName );
+            const names = skippedNames.length > 0 ? ' (' + skippedNames.join( ', ' ) + ')' : '';
+
+            sentences.push( result.skippedCount + ( isSingle ? ' trigger was' : ' triggers were' ) + ' left out because ' + ( isSingle ? 'it can\'t' : 'they can\'t' ) + ' be shared' + names + '.' );
+        }
+
+        if ( result.correctedCount > 0 ) {
+            sentences.push( result.correctedCount + ( result.correctedCount === 1 ? ' trigger was' : ' triggers were' ) + ' trimmed to fit the share limits.' );
+        }
+
+        return sentences.join( ' ' );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Adds several results together. The total is complete only when every result is complete.
+     *
+     * @param results The results to add together.
+     */
+    public static combine( results: ShareInstallResult[] ): ShareInstallResult {
+
+        const total = new ShareInstallResult();
+
+        total.installComplete = results.every( result => result.installComplete );
+
+        results.forEach( result => {
+            total.receivedCount += result.receivedCount ?? 0;
+            total.installedCount += result.installedCount ?? 0;
+            total.correctedCount += result.correctedCount ?? 0;
+            total.skippedCount += result.skippedCount ?? 0;
+            total.soundSkippedCount += result.soundSkippedCount ?? 0;
+            total.omittedItemCount += result.omittedItemCount ?? 0;
+            total.items = total.items.concat( result.items ?? [] );
+        } );
+
+        // The list stays as short as the one the cleaning builds, and what does not fit is counted.
+        if ( total.items.length > maxReportItems ) {
+            total.omittedItemCount += total.items.length - maxReportItems;
+            total.items = total.items.slice( 0, maxReportItems );
+        }
+
+        return total;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Adds the sounds that could not be installed to the result, so they are reported with the
+     * triggers.
+     *
+     * @param result The result to add the sounds to.
+     * @param soundItems The report items of the skipped sounds.
+     */
+    public static addSoundItems( result: ShareInstallResult, soundItems: ShareReportItem[] ): void {
+        result.items = result.items.concat( soundItems );
+        result.soundSkippedCount += soundItems.length;
+
+        if ( result.items.length > maxReportItems ) {
+            result.omittedItemCount += result.items.length - maxReportItems;
+            result.items = result.items.slice( 0, maxReportItems );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the text to show the user after an install. This is the success message when all
+     * went well. It is a sentence about what was skipped or corrected when something was. It is a
+     * failure message when nothing could be installed.
+     *
+     * @param result The result of the install.
+     * @param successMessage The message to show when the install worked and nothing was left out.
+     * @param shareName The name of what was installed.
+     */
+    public static describeOutcome( result: ShareInstallResult, successMessage: string, shareName: string ): string {
+
+        if ( !result.installComplete ) {
+            return 'The install failed because the shared data is damaged.';
+        }
+
+        if ( !ShareInstallResult.hasFindings( result ) ) {
+            return successMessage;
+        }
+
+        return `Installed "${shareName}": ${result.installedCount} of ${describeCount( result.receivedCount, 'trigger' )}. ${describeReportCounts( result )}.`;
+    }
+
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * The report of one install, as the report window shows it and the app log records it. It has
+ * the name of what was installed, the counts, and what was skipped or changed.
+ */
+export class ShareInstallReport {
+
+    public shareName: string = '';
+    /** False when the install failed, so the report says so instead of "0 of N". */
+    public isInstallComplete: boolean = true;
+    public receivedCount: number = 0;
+    public installedCount: number = 0;
+    public skippedCount: number = 0;
+    public correctedCount: number = 0;
+    public soundSkippedCount: number = 0;
+    public items: ShareReportItem[] = [];
+    public omittedItemCount: number = 0;
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Creates the report of an install.
+     *
+     * @param shareName The name of what was installed.
+     * @param result The result of the install, with its skipped sounds added.
+     */
+    public static fromResult( shareName: string, result: ShareInstallResult ): ShareInstallReport {
+        return Object.assign( new ShareInstallReport(), {
+            shareName: shareName,
+            isInstallComplete: result.installComplete,
+            receivedCount: result.receivedCount,
+            installedCount: result.installedCount,
+            skippedCount: result.skippedCount,
+            correctedCount: result.correctedCount,
+            soundSkippedCount: result.soundSkippedCount,
+            items: result.items,
+            omittedItemCount: result.omittedItemCount,
+        } );
+    }
+
+}
+
+
+
+
+
+
+
+
+
+
+/** A quick share model after it was cleaned (null when unusable), with the repair report. */
+export class SanitizedQuickShare {
+
+    public model: QuickShareModel | null = null;
+    public repairReport: ShareInstallResult = new ShareInstallResult();
+
+}
+
+
+
+
+
+
+
+
+
+
 export class QuickShareTransferModel {
 
     public model: any;
@@ -1492,12 +1895,124 @@ export class QuickShareVersion {
 
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * The payload stored in a .nag file's share.json. It is exactly the data the receive quick
+ * share dialog opens with.
+ */
+export class ShareFilePayload {
+
+    public quickShares: QuickShareMetaModel[] = [];
+    public files: QuickShareFileModel[] = [];
+
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * The manifest.json of a .nag file, which says which app and version wrote it and what it
+ * holds.
+ */
+export class ShareFileManifest {
+
+    public app: string;
+    public version: string;
+    public type: string;
+
+}
+
+
+
+
+
+
+
+
+
+
+/** A non-fatal problem found while reading a share file, shown to the user before the import. */
+export class ShareFileWarning {
+
+    /** The warning code: 'newerVersion'. */
+    public code: string;
+    public fileVersion: string;
+    /** Unknown action keys and types, up to 10; null when the check could not run. */
+    public unknownKeys: string[] | null = [];
+    /** The true number of unknown entries, which can exceed the 10 listed. */
+    public unknownCount = 0;
+
+}
+
+
+
+
+
+
+
+
+
+
+/** The result of opening or reading a share file. */
+export class ShareFileReadResult {
+
+    public ok: boolean;
+    public payload?: ShareFilePayload;
+    /** Null when the file was a raw json share. */
+    public manifest?: ShareFileManifest | null;
+    public warnings?: ShareFileWarning[];
+    /**
+     * One of: wrongType, tooLarge, unpackTooLarge, notNagFile, damaged, zipUnavailable,
+     * cancelled.
+     */
+    public code?: string;
+    public fileName: string;
+    public details?: string;
+
+}
+
+
+
+
+
+
+
+
+
+
+/** The result of saving a share file. */
+export class ShareFileSaveResult {
+
+    public ok: boolean;
+    public filePath?: string;
+    /** One of: cancelled, tooLarge, writeFailed. */
+    public code?: string;
+    public details?: string;
+
+}
+
 export class OverlayBoundsChangedEventArgs {
 
     public overlayId: string;
     public bounds: Rectangle;
     public displayId: number;
     public displayBounds: Electron.Rectangle;
+    /** True when the main process already saved this position, so it is not an unsaved edit. */
+    public persisted?: boolean;
 
 }
 
@@ -1528,9 +2043,44 @@ export class IpcMessage<T> {
 }
 
 export class DeathRecapPreferences {
-    triggerId: string;
-    engageMode: 'hotkey' | 'automatic';
-    hotkeyPhrase: string;
+    triggerId: string = null;
+    engageMode: 'off' | 'hotkey' | 'automatic' = 'off';
+    hotkeyPhrase: string = null;
+}
+
+const pushRecapEmote = 'wonders who is pushing';
+export const pushRecapHotkeyCommand = `/hot "Push Recap" /em ${pushRecapEmote}.`;
+
+/**
+ * Settings for the Push Recap hotkey pop-up, mirrored from the main process
+ * so the Settings tab can edit them.
+ */
+export class PushRecapPreferences {
+    quietGapSeconds: number = 30;
+    showTab: boolean = false;
+    saveRecaps: boolean = true;
+    /** Landing messages (the text after the mob name) that the proc tables, the timeline and the
+     * Procs column leave out. */
+    hiddenProcTexts: string[] = [];
+    /** The minimum damage slider and table sorts the Push tab remembers; null until first save. */
+    tabView: PushTabView | null = null;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * What the Push tab remembers between sessions.  A sort is stored per table, by column key.
+ */
+export interface PushTabView {
+    minDamage: number;
+    sorts: { [ table: string ]: { key: string, direction: 'asc' | 'desc' } };
 }
 
 export class VersionNumber {
@@ -1694,6 +2244,9 @@ export class ConsoleMessageModel {
     public payload: any;
     public present: boolean | undefined = undefined;
 
+    /** Text the console shows after the message as a link that copies it to the clipboard. */
+    public copyableText: string | undefined = undefined;
+
 }
 
 export class TriggerParseHistoryModel extends ConsoleMessageModel {
@@ -1822,6 +2375,7 @@ export const CombatModifiers: string[] = [
     'double_bow_shot',
     'deadly_strike',
     'finishing_blow',
+    'slay_undead',
 ];
 
 export class FctCombatGroup {
@@ -1843,7 +2397,7 @@ export class FctCombatGroup {
 
     public displayValue: number = 255;
     public displayType: string = 'hit';
-    public displayBackground: 'light' | 'dark' = 'dark';
+    public displayBackground: 'light' | 'dark' | 'white' | 'black' | 'colors' | 'cycle' | 'chaos' = 'black';
     public editStylesType: 'value' | 'source' | 'animations' = 'value';
 
     public _animationCompletePercent: number = 0;
@@ -2012,11 +2566,11 @@ export function generateRenderToken(triggerId: string, action: TriggerAction): R
     if ( action.actionType === ActionTypes.List ) {
         token.objectModel = new ListObjectModel();
         token.objectModel.listTitle = action.displayText;
-        token.objectModel.fontSize = action.textSize;
-        token.objectModel.fontFamily = action.textFont;
-        token.objectModel.fontWeight = action.textWeight;
+        token.objectModel.fontSize = action.textUseCustomSize ? action.textSize : undefined;
+        token.objectModel.fontFamily = action.textUseCustomFont ? action.textFont : undefined;
+        token.objectModel.fontWeight = action.textUseCustomFont ? action.textWeight : undefined;
         token.objectModel.listCssClass = action.useBackground ? 'background' : 'no-background';
-        token.objectModel.textSpacing = action.textSpacing ?? undefined;
+        token.objectModel.textSpacing = action.textUseCustomSize ? ( action.textSpacing ?? undefined ) : undefined;
         token.objectModel.items = [
             { name: 'Player 1', iconCssClass: 'fa-chevron-right', textCssClass: 'success' },
             { name: 'Player 2' },
@@ -2040,4 +2594,135 @@ export class TokenChangeModel {
     public actionId: string;
     public bounds: Rectangle;
 
+}
+
+export interface PushRecapSpellCount {
+    events: number;
+    assumed: number;
+    /** The push value of one hit. Missing on recaps saved by older versions. */
+    push?: number;
+}
+
+export interface PushRecapProc {
+    /**
+     * The landing message, after the name of the mob. Missing on recaps saved by older versions.
+     * In the list, only text and count are set.
+     */
+    text?: string;
+    name: string;
+    /** The spells the landing message can belong to. Missing on recaps saved by older versions. */
+    names?: string[];
+    /** The push of one hit, or null when the landing message fits spells with different values. */
+    push: number | null;
+    pushMin: number | null;
+    pushMax: number | null;
+    count: number;
+    /** On a possible proc, the first spells with no push that use the same message. */
+    alsoNames?: string[];
+    /** On a possible proc, how many spells with no push use the same message. */
+    alsoCount?: number;
+}
+
+export interface PushRecapNpcAbility {
+    actor: string;
+    name: string;
+    count: number;
+    push: number;
+}
+
+export interface PushRecapPlayerSummary {
+    name: string;
+    events: number;
+    assumed: number;
+    pushValue: number;
+    spells: Record<string, PushRecapSpellCount>;
+}
+
+export interface PushRecapSummary {
+    id: string;
+    savedAt: string;
+    characterName: string;
+    mob: string;
+    killTime: string;
+    fightSeconds: number;
+    damageTaken: number;
+    named: boolean;
+    events: number;
+    assumed: number;
+    pushValue: number;
+    topPusher: string | null;
+    /** Only on a recap fetched by id, not in the list. */
+    players?: PushRecapPlayerSummary[];
+    /** The procs are only on a recap fetched by id, and not on recaps saved by older versions. */
+    unattributed: { events: number, pushValue: number, procs?: PushRecapProc[], possibleEvents?: number, possible?: PushRecapProc[] };
+    /** The NPC abilities are only on a recap fetched by id, and not on older saved recaps. */
+    npcAbilities?: PushRecapNpcAbility[];
+    /** False when no spell damage from other players was in the log. Missing on older recaps. */
+    othersSeen?: boolean;
+    /** True when the fight may have started before the part of the log that was read. */
+    startsAtLogEdge?: boolean;
+    /** True when the part of the log that was read began at the start of the log. */
+    reachedStart?: boolean;
+    /** When the fight started, as an ISO date that holds the log's clock as UTC. */
+    fightStart?: string;
+    /**
+     * Every counted hit: seconds into the fight, kind (0 hit, 1 assumed cast, 2 proc,
+     * 3 possible proc), index in players or -1, spell name or index in timelineTexts, push.
+     * Only on a recap fetched by id, and not on older saved recaps.
+     */
+    timeline?: [ number, number, number, string | number, number ][];
+    /** The landing messages the timeline refers to. */
+    timelineTexts?: string[];
+    /** True when a long fight had entries left out of the timeline. */
+    timelineTruncated?: boolean;
+}
+
+export interface PushScanProgress {
+    bytes: number;
+    total: number;
+    kills: number;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * What the file dialog of the scan gave back.  It never holds the path,
+ * because the main process keeps that.
+ */
+export interface PushScanPickedFile {
+    picked: boolean;
+    cancelled: boolean;
+    fileName: string;
+    characterName: string;
+    pickId: number | null;
+    message: string;
+}
+
+
+
+
+
+
+
+
+
+
+export interface PushScanStatus extends PushScanProgress {
+    status: 'idle' | 'running' | 'done' | 'cancelled' | 'error';
+    characterId: string | null;
+    characterName: string | null;
+    logFileName: string | null;
+    pickId: number | null;
+    minDamage: number;
+    capped: boolean;
+    resumed: boolean;
+    elapsedMs: number;
+    message: string;
 }

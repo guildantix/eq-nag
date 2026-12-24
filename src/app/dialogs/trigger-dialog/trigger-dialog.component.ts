@@ -1,13 +1,18 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, ViewChild } from '@angular/core';
 import { animate, state, style, transition, trigger } from '@angular/animations';
 import { ActivatedRoute } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { MatTabChangeEvent } from '@angular/material/tabs';
 
 import { IpcService } from 'src/app/ipc.service';
 import { DialogService } from '../dialog.service';
 import { ColorUtility } from 'src/app/utilities';
 import { TriggerModel, ActionTypes, TriggerAction, OverlayWindowModel, OperatorTypes, ImportTypes, ExternalDataSources } from 'src/app/core.model';
 import { Observable } from 'rxjs';
+import { TriggerActionsComponent } from 'src/app/editors/trigger-actions/trigger-actions.component';
+
+/** Label of the Actions tab, compared by label so inserting a tab never breaks the New button. */
+const actionsTabLabel = 'Actions';
 
 @Component( {
     selector: 'app-trigger-dialog',
@@ -29,6 +34,8 @@ export class TriggerDialogComponent implements OnInit {
     public actionTypes: typeof ActionTypes = ActionTypes;
     public operatorTypes: typeof OperatorTypes = OperatorTypes;
     public isDev: boolean = false;
+    public isActionsTabSelected: boolean = false;
+    @ViewChild( TriggerActionsComponent ) private triggerActions?: TriggerActionsComponent;
     private _fullName: string = '';
     public get fullName(): string {
         return this._fullName;
@@ -68,16 +75,25 @@ export class TriggerDialogComponent implements OnInit {
             return false;
         }
         if ( this.model.externalSource === ExternalDataSources.Allakhazam ) {
-            // Allakhazam triggers move to EQ Spell Resources, which has no raid
+            // Allakhazam triggers move to EQResource, which has no raid
             // ability generator.
             return this.model.importType !== ImportTypes.Ability;
         }
         return this.model.externalSource === ExternalDataSources.EqSpellResources;
     }
 
-    /** Re-imports always come from EQ Spell Resources; Allakhazam is no longer used. */
+
+
+
+
+
+
+
+
+
+    /** Re-imports always come from EQResource; Allakhazam is no longer used. */
     public get serviceName(): string {
-        return this.model.importType != ImportTypes.None ? 'EQ Spell Resources' : 'None';
+        return this.model.importType !== ImportTypes.None ? 'EQResource' : 'None';
     }
 
     constructor( private ipcService: IpcService, private route: ActivatedRoute, public dialogService: DialogService, private snackBar: MatSnackBar ) { }
@@ -107,8 +123,39 @@ export class TriggerDialogComponent implements OnInit {
         this.ipcService.closeThisChild();
     }
 
-    public onChangeTabs( index: number ): void {
-        
+
+
+
+
+
+
+
+
+
+    /**
+     * Tracks the selected tab so the Actions tab's New button is only shown there.
+     *
+     * @param event Tab change event carrying the newly selected tab.
+     */
+    public onChangeTabs( event: MatTabChangeEvent ): void {
+        this.isActionsTabSelected = event.tab.textLabel === actionsTabLabel;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Adds an action through the actions editor, because the button sits in the tab row
+     * outside that editor.
+     */
+    public addNewAction(): void {
+        this.triggerActions?.addNewAction();
     }
 
     public save(): Observable<boolean> {
@@ -127,7 +174,10 @@ export class TriggerDialogComponent implements OnInit {
             this.model.actions?.forEach( ( action: TriggerAction ) => {
     
                 if ( action.actionType === ActionTypes.StoreVariable ) {
-                    // No special processing operations are required for store variable actions.
+                    // A blank value text means "store the first capture group".
+                    if ( typeof action.storeValueText !== 'string' || action.storeValueText.trim() === '' ) {
+                        action.storeValueText = null;
+                    }
                     
                 } else {
     
@@ -177,6 +227,11 @@ export class TriggerDialogComponent implements OnInit {
                 } );
             } else {
                 this.ipcService.updateTrigger( this.model ).subscribe( success => {
+                    // Apply and Save mean "test this trigger again", so the cooldown ends even
+                    // when nothing changed.
+                    if ( success ) {
+                        this.ipcService.resetTriggerCooldown( this.model.triggerId );
+                    }
                     observer.next( success );
                     observer.complete();
                 } );

@@ -3,15 +3,18 @@ import { FlatTreeControl } from '@angular/cdk/tree';
 import { Component, OnInit, Inject } from '@angular/core';
 import { MatDialog, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatTreeFlattener, MatTreeFlatDataSource } from '@angular/material/tree';
-import { PackageFolder, PackageTrigger, QuickShareFileModel, QuickShareMetaModel, QuickShareModel, TriggerFolder, TriggerModel } from 'src/app/core.model';
+import { PackageFolder, PackageTrigger, QuickShareAuthorListTypes, QuickShareFileModel, QuickShareMetaModel, QuickShareModel, TriggerFolder, TriggerModel, ShareInstallResult } from 'src/app/core.model';
 import * as _ from 'lodash-es';
 import { IpcService } from 'src/app/ipc.service';
-import { combineLatest, forkJoin, Observable, timer } from 'rxjs';
+import { combineLatest, forkJoin, Observable, of, timer } from 'rxjs';
+import { catchError } from 'rxjs/operators';
 import { nagId } from 'src/app/core/nag-id.util';
 import { NotificationDialogModel, NotificationTypes } from '../notification-dialog/notification-dialog.model';
 import { NotificationDialogComponent } from '../notification-dialog/notification-dialog.component';
 import { ColoredString } from '../dialog.model';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { buildFileIdMap, buildSkippedSoundItems, findSoundTotalProblem, getSkippedSounds, remapAudioFileIds, toSkippedSound } from '../../utilities/package-file-ids';
+import { ShareInstallReportService } from '../share-install-report-dialog/share-install-report.service';
 
 interface QuickShareTreeNode {
     expandable: boolean;
@@ -27,6 +30,8 @@ interface QuickShareTreeNode {
     overwrite: boolean;
     update: boolean;
     duplicate: boolean;
+    replaces?: string;
+    untrusted?: boolean;
 }
 
 class QuickShareTreeObject {
@@ -39,6 +44,8 @@ class QuickShareTreeObject {
     overwrite: boolean;
     update: boolean;
     duplicate: boolean;
+    replaces?: string;
+    untrusted?: boolean;
 }
 
 @Component( {
@@ -69,6 +76,8 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             overwrite: node.overwrite,
             update: node.update,
             duplicate: node.duplicate,
+            replaces: node.replaces,
+            untrusted: node.untrusted,
         };
     }
     public treeControl = new FlatTreeControl<QuickShareTreeNode>( node => node ? node.level : 1, node => node.expandable );
@@ -78,11 +87,27 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
     public stageNewTriggers: boolean = false;
     private _shownOverwriteWarning: boolean = false;
     private _overwriteExistingTriggers: boolean = true;
+    /** The authors declared by shares that came from a file, which are not verified. */
+    public get fileShareAuthors(): string[] {
+        return _.uniq( this.data.quickShares
+            .filter( quickShare => quickShare.quickShareId?.startsWith( 'file-' ) )
+            .map( quickShare => quickShare.author || 'Unknown author' ) );
+    }
+
     public get overwriteExistingTriggers(): boolean {
         return this._overwriteExistingTriggers;
     }
     public set overwriteExistingTriggers( value: boolean ) {
         this._overwriteExistingTriggers = value;
+
+        // Triggers that start unselected because they would replace one of the user's triggers
+        // follow the toggle.
+        this.treeControl.dataNodes?.forEach( f => {
+            if ( !f.isFolder && f.update && f.untrusted && !this.manuallySelectedIds.has( f.id ) ) {
+                f.selected = !value;
+            }
+        } );
+        this.updateFolderStates();
 
         if ( !value && !this._shownOverwriteWarning ) {
             this.dialog.open( NotificationDialogComponent, {
@@ -105,6 +130,18 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
     private overwriteTriggerIds: string[] = [];
     /** Keeps track of the ids of all new triggers. */
     private newTriggerIds: string[] = [];
+    /** Keeps track of the ids of all triggers from authors who are not verified or whitelisted. */
+    private untrustedTriggerIds = new Set<string>();
+    /**
+     * Keeps track of the ids of triggers the user ticked or unticked by hand, so toggling the
+     * overwrite option does not undo that choice.
+     */
+    private manuallySelectedIds = new Set<string>();
+    /**
+     * Keeps track of the name of the existing trigger that each untrusted trigger would replace,
+     * by package trigger id.
+     */
+    private replacedTriggerNames: Record<string, string> = {};
     /** Keeps track of possible duplicate triggers. */
     private possibleDuplicateTriggers: Record<string, string[]> = {};
     /** Keeps track of the folders, whose descendants contain an updated trigger. */
@@ -115,6 +152,8 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
     private packageTriggerOriginalFolderIds: Record<string, string> = {};
     private _realTriggers: TriggerModel[] = [];
     private _realFolders: TriggerFolder[] = [];
+    /** What was corrected or skipped in each share, before the dialog was shown. */
+    private sanitizeReports: ShareInstallResult[] = [];
 
     constructor(
         public dialogRef: MatDialogRef<ReceiveQuickShareDialogComponent, boolean>,
@@ -122,14 +161,66 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
         public dialog: MatDialog,
         private ipcService: IpcService,
         private snackBar: MatSnackBar,
+        private shareInstallReportService: ShareInstallReportService,
     ) { }
 
     ngOnInit(): void {
+
+        // Clean the shares first, because the dialog reads their triggers right away and a damaged
+        // share could break that.
+
+        this.ipcService.sanitizeQuickShares( this.data.quickShares ).subscribe( sanitizedShares => {
+
+            const usableShares: QuickShareMetaModel[] = [];
+
+            this.data.quickShares.forEach( ( quickShare, index ) => {
+                if ( sanitizedShares[ index ]?.model !== null && sanitizedShares[ index ]?.model !== undefined ) {
+                    quickShare.model = sanitizedShares[ index ].model;
+                    usableShares.push( quickShare );
+                    this.sanitizeReports.push( sanitizedShares[ index ].repairReport );
+                }
+            } );
+
+            this.data.quickShares = usableShares;
+
+            if ( usableShares.length === 0 ) {
+                this.snackBar.open( 'This quick share can not be imported because its data is damaged.', 'dismiss', { duration: 8000 } );
+                this.dialogRef.close( false );
+                return;
+            }
+
+            this.loadQuickShareData();
+
+        } );
+
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Loads the existing triggers and folders and builds the list of shared triggers to pick from.
+     */
+    private loadQuickShareData(): void {
         
         forkJoin( {
             folders: this.ipcService.getTriggerFolders(),
             triggers: this.ipcService.getTriggers(),
+            authorListType: this.ipcService.getQuickShareAuthorsListType(),
+            authorList: this.ipcService.getQuickShareAuthorsList(),
         } ).subscribe( result => {
+
+            // An author on the user's own whitelist counts as trusted, the same as one the server
+            // has verified, so a trusted raid leader re-sharing a fixed trigger still opens ticked.
+            const whitelistedAuthors = result.authorListType === QuickShareAuthorListTypes.Whitelist
+                ? ( result.authorList ?? [] ).map( f => f.toLowerCase() )
+                : [];
 
             this._realTriggers = result.triggers;
             this._realFolders = result.folders;
@@ -138,6 +229,11 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             this.data.quickShares.forEach( quickShare => {
                 this.allFolders = _.concat( this.allFolders, quickShare.model.folders );
                 this.allTriggers = _.concat( this.allTriggers, quickShare.model.triggers );
+
+                const isWhitelisted = !!quickShare.author && whitelistedAuthors.includes( quickShare.author.toLowerCase() );
+                if ( !quickShare.trustedAuthor && !isWhitelisted ) {
+                    quickShare.model.triggers.forEach( f => this.untrustedTriggerIds.add( f.triggerId ) );
+                }
             } );
             
             this.processExistingTriggers( result.triggers, result.folders ); // This one here
@@ -181,14 +277,13 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             if ( folders[ i ].children == null || folders[ i ].children.length === 0 ) {
                 let c = this.allTriggers.filter( f => f.folderId === folders[ i ].folderId ).length;
                 if ( c === 0 ) {
-                    console.log( 'remove', folders[ i ].name );
                     ri.push( i );
                 }
             }
         }
 
         for ( let i = ri.length - 1; i >= 0; i-- ) {
-            folders.splice( i, 1 );
+            folders.splice( ri[ i ], 1 );
         }
 
     }
@@ -218,6 +313,7 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             let matchedById = realTriggers.find( f => f.triggerId === pt.triggerId );
             if ( matchedById ) {
                 this.updateTriggerIds.push( pt.triggerId );
+                this.replacedTriggerNames[ pt.triggerId ] = matchedById.name;
 
                 let t: string = matchedById.folderId;
                 while ( t != null ) {
@@ -233,6 +329,7 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             let matchedByName = realTriggers.find( f => f.folderId === pt.folderId && f.name === pt.name );
             if ( matchedByName ) {
                 this.overwriteTriggerIds.push( pt.triggerId );
+                this.replacedTriggerNames[ pt.triggerId ] = matchedByName.name;
 
                 let t: string = matchedByName.folderId;
                 while ( t != null ) {
@@ -401,11 +498,16 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             triggerNode.name = trigger.name;
             triggerNode.children = [];
             triggerNode.trigger = trigger;
-            triggerNode.selected = true;
             triggerNode.exists = myRealTriggers.indexOf( trigger.name ) > -1;
             triggerNode.overwrite = this.overwriteTriggerIds.indexOf( trigger.triggerId ) > -1;
             triggerNode.duplicate = this.possibleDuplicateTriggers[ trigger.triggerId ]?.length > 0;
             triggerNode.update = this.updateTriggerIds.indexOf( trigger.triggerId ) > -1;
+
+            // A trigger from an author who is not trusted does not replace one of the user's
+            // triggers unless the user selects it.
+            triggerNode.untrusted = this.untrustedTriggerIds.has( trigger.triggerId );
+            triggerNode.replaces = triggerNode.update || triggerNode.overwrite ? this.replacedTriggerNames[ trigger.triggerId ] : undefined;
+            triggerNode.selected = !( triggerNode.update && triggerNode.untrusted && this.overwriteExistingTriggers );
             node.children.push( triggerNode );
         } );
     }
@@ -424,6 +526,10 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
      * selection state based on the direct and descendant selected triggers.
      */
      private updateFolderStates(): void {
+
+        if ( !this.treeControl.dataNodes ) {
+            return;
+        }
 
         this.treeControl.dataNodes.forEach( f => {
             if ( f.isFolder ) {
@@ -466,7 +572,10 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
         let familyIds = PackageFolder.getDescendantFolderIds( folder );
         for ( let i = 0; i < familyIds?.length; i++ ) {
             let triggers = this.treeControl.dataNodes.filter( t => !t.isFolder && t.item.folderId === familyIds[ i ] );
-            triggers.forEach( f => f.selected = value );
+            triggers.forEach( f => {
+                f.selected = value;
+                this.manuallySelectedIds.add( f.id );
+            } );
         }
         
         this.updateFolderStates();
@@ -482,9 +591,13 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
 
     
     /**
-     * Triggers the update folder states method.
+     * Remembers that the user chose the selection of the given trigger and triggers the update
+     *     folder states method.
+     *
+     * @param node The tree node for the trigger.
      */
-    onTriggerSelectChange(): void {
+    onTriggerSelectChange( node: QuickShareTreeNode ): void {
+        this.manuallySelectedIds.add( node.id );
         this.updateFolderStates();
     }
 
@@ -506,6 +619,7 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
         let trigger = <TriggerModel>node.item;
         if ( trigger.triggerId ) {
             node.selected = !node.selected;
+            this.manuallySelectedIds.add( node.id );
         }
     }
 
@@ -543,17 +657,41 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
 
 
 
+
+    /**
+     * Returns true if at least one trigger is ticked, so there is something to install.
+     */
+    get hasSelectedTriggers(): boolean {
+        return this.treeControl.dataNodes?.some( f => f.selected && !f.isFolder ) === true;
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Imports the selected quick share triggers.
      */
     receiveSelectedTriggers(): void {
 
+        if ( !this.hasSelectedTriggers ) {
+            this.snackBar.open( 'Nothing is selected, so nothing was installed.', 'dismiss', { duration: 5000 } );
+            return;
+        }
+
         let importTriggerIds = this.treeControl.dataNodes.filter( f => f.selected && !f.isFolder ).map( f => f.id );
         let importFolderIds = this.treeControl.dataNodes.filter( f => f.selected && f.isFolder ).map( f => f.id );
         let fileIds = [];
 
+        const selectedTriggers = this.allTriggers.filter( f => importTriggerIds.indexOf( f.triggerId ) > -1 );
+
         // For all selected triggers, create a list of used file ids.
-        this.allTriggers.filter( f => importTriggerIds.indexOf( f.triggerId ) > -1 )?.forEach( trigger => {
+        selectedTriggers.forEach( trigger => {
             trigger.actions?.forEach( action => {
                 if ( action.audioFileId ) {
                     fileIds.push( action.audioFileId );
@@ -570,12 +708,21 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
         // Ensure each id exists once.
         fileIds = _.uniq( fileIds );
 
+        const sizeProblem = findSoundTotalProblem( this.data.files?.filter( f => fileIds.indexOf( f.fileId ) > -1 ) );
+        if ( sizeProblem ) {
+            this.snackBar.open( `${sizeProblem} Nothing was installed.`, 'dismiss', { duration: 8000 } );
+            return;
+        }
+
         // Adding a timer makes the following easier (you can't forkjoin an empty array) and I'm being lazy today.
         let importTasks: Observable<any>[] = [ timer( 1 ) ];
+        const importedFiles: { fileId: string }[] = [];
 
         this.data.files?.forEach( file => {
             if ( fileIds.indexOf( file.fileId ) > -1 ) {
-                importTasks.push( this.ipcService.importPackageFile( file ) );
+                importedFiles.push( file );
+                const skipOnError = catchError( error => of( toSkippedSound( file, error ) ) );
+                importTasks.push( this.ipcService.importPackageFile( file ).pipe( skipOnError ) );
             }
         } );
         
@@ -585,6 +732,13 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
         forkJoin( importTasks ).subscribe( results => {
 
             let installTasks: Observable<any>[] = [ timer( 1 ) ];
+
+            // Files that collided with a different local file were stored under new ids.
+            // Skipped files are removed from the actions that use them.
+            const fileIdMap = buildFileIdMap( importedFiles, results.slice( 1 ) );
+
+            // The users of a skipped sound are found before the remap clears its id from them.
+            const soundItems = buildSkippedSoundItems( getSkippedSounds( results.slice( 1 ) ), selectedTriggers );
             
             this.data.quickShares?.forEach( quickShare => {
 
@@ -593,6 +747,8 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
                 // Remove from the model triggers and folders that are left un-selected.
                 quickShare.model.triggers = quickShare.model.triggers.filter( f => importTriggerIds.indexOf( f.triggerId ) > -1 );
                 quickShare.model.folders = quickShare.model.folders.filter( f => importFolderIds.indexOf( f.folderId ) > -1 );
+
+                remapAudioFileIds( quickShare.model.triggers, fileIdMap );
 
                 // If the user opts to not overwrite existing triggers, then triggers that already exist in the database will be duplicated.
                 if ( !this.overwriteExistingTriggers ) {
@@ -636,14 +792,95 @@ export class ReceiveQuickShareDialogComponent implements OnInit {
             } );
 
             forkJoin( installTasks ).subscribe( results => {
-                this.snackBar.open( 'Quick Share(s) installed!', 'dismiss', { duration: 2500 } );
+                // The first result belongs to the timer that keeps the list from being empty.
+                const installResults: ShareInstallResult[] = results.slice( 1 );
+                const installResult = this.buildInstallResult( installResults, importTriggerIds );
+
+                ShareInstallResult.addSoundItems( installResult, soundItems );
+
+                this.shareInstallReportService.showOutcome( this.describeShares(), installResult, 'Quick Share(s) installed!' );
                 this.ipcService.requestTick();
                 
                 this.dialogRef.close( true );
             } );
 
+        }, error => {
+            console.error( 'Could not save a sound from a quick share.', error );
+            this.snackBar.open( 'A sound from this quick share could not be saved, so it was not installed.', 'dismiss', { duration: 5000 } );
         } );
 
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Builds the result the report is made from. The report covers what the user chose. This
+     * means the triggers that were ticked, and the triggers of the share that were skipped and so
+     * could not be ticked. Installed plus skipped is always the received count.
+     * Corrections come from the cleaning step, and only those of ticked triggers are kept. The
+     * install step cleans the same triggers again and finds nothing more. So the report uses only
+     * its skipped triggers and its installed count, and no trigger is counted twice.
+     *
+     * @param installResults The result of each install.
+     * @param selectedTriggerIds The ids of the triggers the user ticked.
+     */
+    private buildInstallResult( installResults: ShareInstallResult[], selectedTriggerIds: string[] ): ShareInstallResult {
+
+        const cleaned = ShareInstallResult.combine( this.sanitizeReports );
+        const selectedIds = new Set( selectedTriggerIds );
+
+        // The triggers of corrections that were never installed are left out of the report.
+        const leftOutIds = new Set<string>();
+        cleaned.items.forEach( item => {
+            if ( item.kind === 'corrected' && !selectedIds.has( item.triggerId ) ) {
+                leftOutIds.add( item.triggerId );
+            }
+        } );
+
+        const result = new ShareInstallResult();
+
+        result.installComplete = installResults.every( installResult => installResult.installComplete );
+        result.installedCount = installResults.reduce( ( total, installResult ) => total + installResult.installedCount, 0 );
+        result.skippedCount = cleaned.skippedCount
+            + installResults.reduce( ( total, installResult ) => total + installResult.skippedCount, 0 );
+        result.receivedCount = result.installedCount + result.skippedCount;
+        result.correctedCount = Math.max( 0, cleaned.correctedCount - leftOutIds.size );
+        result.omittedItemCount = cleaned.omittedItemCount;
+        result.items = cleaned.items
+            .filter( item => item.kind !== 'corrected' || selectedIds.has( item.triggerId ) )
+            .concat( installResults.flatMap( installResult => installResult.items.filter( item => item.kind === 'skipped' ) ) );
+
+        return result;
+
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the name the install report gives to the shares that are being installed.
+     */
+    private describeShares(): string {
+        if ( this.data.quickShares.length !== 1 ) {
+            return `${this.data.quickShares.length} quick shares`;
+        }
+
+        const author = this.data.quickShares[ 0 ].author;
+
+        return author ? `Quick Share from ${author}` : 'Quick Share';
     }
 
 

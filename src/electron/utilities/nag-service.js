@@ -90,7 +90,7 @@ class NagService {
      * @param {string} chatRoomId The id of the chatroom.
      */
     joinChatRoom( chatRoomId ) {
-        let url = `${this.url}/chat-room/${chatRoomId}/join`;
+        const url = `${this.url}/chat-room/${encodeURIComponent( chatRoomId )}/join`;
         return fetch( url, {
             method: 'POST',
         } ).then( async response => this.#handleResponse( response ) );
@@ -113,7 +113,7 @@ class NagService {
      * @param {string} chatRoomId The id of the chat room.
      */
     getChatRoomPeers( chatRoomId ) {
-        let url = `${this.url}/chat-room/${chatRoomId}/peers`;
+        const url = `${this.url}/chat-room/${encodeURIComponent( chatRoomId )}/peers`;
         return fetch( url ).then( response => this.#handleResponse( response ) );
     }
 
@@ -135,7 +135,7 @@ class NagService {
      * @param {string} peerId My peer id.
      */
     getMyOffers( chatRoomId, peerId ) {
-        let url = `${this.url}/chat-room/${chatRoomId}/peer/${peerId}/offers`;
+        const url = `${this.url}/chat-room/${encodeURIComponent( chatRoomId )}/peer/${encodeURIComponent( peerId )}/offers`;
         return fetch( url ).then( response => this.#handleResponse( response ) );
     }
 
@@ -158,7 +158,7 @@ class NagService {
      * @param {ChatRoomOfferModel} offer The offer.
      */
     postChatRoomOffer( chatRoomId, peerId, offer ) {
-        let url = `${this.url}/chat-room/${chatRoomId}/peer/${peerId}/offer`;
+        const url = `${this.url}/chat-room/${encodeURIComponent( chatRoomId )}/peer/${encodeURIComponent( peerId )}/offer`;
         return fetch( url, {
             method: 'POST',
             mode: 'cors', // this cannot be 'no-cors'
@@ -190,7 +190,7 @@ class NagService {
      * @param {string} peerId My peer id.
      */
     deleteChatRoomPeer( chatRoomId, peerId ) {
-        let url = `${this.url}/chat-room/${chatRoomId}/peer/${peerId}`;
+        const url = `${this.url}/chat-room/${encodeURIComponent( chatRoomId )}/peer/${encodeURIComponent( peerId )}`;
         return fetch( url, {
             method: 'DELETE',
             headers: {
@@ -219,7 +219,7 @@ class NagService {
      * @param {string} offerId The offer id.
      */
     deleteChatRoomOffer( chatRoomId, peerId, offerId ) {
-        let url = `${this.url}/chat-room/${chatRoomId}/peer/${peerId}/offer/${offerId}`;
+        const url = `${this.url}/chat-room/${encodeURIComponent( chatRoomId )}/peer/${encodeURIComponent( peerId )}/offer/${encodeURIComponent( offerId )}`;
         return fetch( url, {
             method: 'DELETE',
             headers: {

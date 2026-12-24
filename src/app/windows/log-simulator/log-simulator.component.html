@@ -21,7 +21,7 @@
             </span>
             
             <mat-form-field style="width: 220px;">
-                <mat-label></mat-label>
+                <mat-label>Characters to test with</mat-label>
                 <mat-select [(ngModel)]="characterId" name="ddlCharacters">
                     <mat-select-trigger>
                         {{getSelectValue()}}
@@ -38,7 +38,11 @@
             <button mat-icon-button class="color-blue" [disabled]="characterId == null || true"><mat-icon>fast_forward</mat-icon></button>
 
         </div>
-        <div class="table-container">
+        <div class="clear-options">
+            <mat-checkbox [(ngModel)]="clearCooldownsBeforeTest" name="clearCooldownsBeforeTest" (change)="saveClearOptions()">Clear cooldowns before test</mat-checkbox>
+            <mat-checkbox [(ngModel)]="clearEverythingBeforeTest" name="clearEverythingBeforeTest" (change)="saveClearOptions()">Clear everything before test</mat-checkbox>
+        </div>
+        <div class="table-container nag-scrollbar">
             
             <table (wheel)="onTableScroll($event)" *ngIf="lines?.length < 50000">
                 <!-- [ngClass]="{'current': i === simulationLineIndex}" -->
@@ -48,7 +52,7 @@
                 </tr>
             </table>
             <div *ngIf="lines?.length >= 1000" style="padding-left: 3em;">
-                <h1 style="font-weight: 100;">Data set too large to preview during simulation.</h1>
+                <h1 style="font-weight: 500;">Data set too large to preview during simulation.</h1>
                 <div style="padding: 0 15px;">Current line: {{simulationLineIndex < 0 ? 0 : simulationLineIndex}}</div>
             </div>
         </div>

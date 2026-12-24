@@ -13,17 +13,46 @@ console.log = ( ...args ) => {
 
 log.info( 'Logging initialized' );
 
+let storeReadFailureShown = false;
+
+/**
+ * Tells the user a data file could not be read and exits, so the file is never replaced with
+ * defaults.
+ *
+ * @param {any} err The error to check.
+ * @returns {boolean} Returns true if the error was a data file read failure and the app is exiting.
+ */
+function handleStoreReadFailure( err ) {
+    if ( err?.name !== 'StoreReadError' ) {
+        return false;
+    }
+
+    if ( !storeReadFailureShown ) {
+        storeReadFailureShown = true;
+        dialog.showErrorBox(
+            'Nag could not read its data',
+            `Nag could not read this file (${err.code || 'unknown error'}):\n\n${err.filePath}\n\n` +
+            'Nag closed so your data is not overwritten. Check that the file is not locked or blocked, for example by antivirus, then start Nag again.'
+        );
+    }
+
+    app.exit( 1 );
+    return true;
+}
+
 process.on( 'uncaughtException', ( err ) => {
     console.error( 'Uncaught Exception:', err );
     log.error( 'Uncaught Exception:', err );
+    handleStoreReadFailure( err );
 } );
 
 process.on( 'unhandledRejection', ( reason ) => {
     console.error( 'Unhandled Rejection:', reason );
     log.error( 'Unhandled Rejection:', reason );
+    handleStoreReadFailure( reason );
 } );
 
-import { app, BrowserWindow, ipcMain, protocol, session, screen, Tray, Menu, globalShortcut, clipboard, shell } from "electron";
+import { app, BrowserWindow, ipcMain, protocol, session, screen, Tray, Menu, globalShortcut, clipboard, shell, dialog } from "electron";
 import * as url from "url";
 import * as path from "path";
 
@@ -38,8 +67,14 @@ import WindowManager from "./src/electron/window-manager.js";
 import CharacterDatabaseStore from "./src/electron/data/character-database.js";
 import LogBootstrapper from "./src/electron/log-bootstrap.js";
 import GameResources from "./src/electron/data/game-resources.js";
+import PushRecapStore from './src/electron/data/push-recap-store.js';
+import PushScanService from './src/electron/data/push-scan.js';
 import FilesDatabaseStore from "./src/electron/data/files-database.js";
 import GinaImporter from "./src/electron/gina-importer.js";
+import RollTracker from "./src/electron/roll-tracker.js";
+import ShareFile from './src/electron/utilities/share-file.js';
+import FileShareOrigin from './src/electron/utilities/file-share-origin.js';
+import { showSplashWindow, closeSplashWindow, closeSplashWindowAndRunPendingCallback, closeSplashWindowWhenShownLongEnough } from './src/electron/utilities/splash-window.js';
 
 import {
   IpcMessage,
@@ -72,7 +107,14 @@ const __dirname = path.dirname( __filename );
 /** @type {BrowserWindow} */
 var mainWindow, logWatcherWindow, testWindow;
 var enableDevMode = false;
+/**
+ * True once the main window has finished loading and may be shown. A second launch must not show
+ * the window before that, because it would appear blank.
+ */
+let mainWindowReadyToShow = false;
 const updateCheckInterval = 10 * 60 * 1000;
+/** @type {NodeJS.Timeout | undefined} The id of the timer that periodically checks for updates. */
+let updateCheckTimerId = undefined;
 const winManager = new WindowManager(__dirname);
 const userPreferences = new UserPreferencesStore( {} );
 const dkpDatabase = new DkpDatabaseStore();
@@ -81,8 +123,12 @@ const overlayDatabase = new OverlayDatabaseStore();
 const characterDatabase = new CharacterDatabaseStore();
 const logBootstrap = new LogBootstrapper();
 const gameResources = new GameResources();
+const pushRecapStore = new PushRecapStore( app.getPath( 'userData' ) );
+const pushScanService = new PushScanService( app.getPath( 'userData' ), characterDatabase, userPreferences );
+pushScanService.setResultsListener( results => pushRecapStore.refresh( results ).catch( error => log.error( 'Could not refresh the saved push recaps.', error ) ) );
 const fileDatabase = new FilesDatabaseStore();
 const ginaImporter = new GinaImporter();
+const rollTracker = new RollTracker();
 // const verifiedPlayersDatabase = new VerifiedPlayersStore();
 const combatDatabase = new CombatDatabase();
 /** @type {Tray} */
@@ -94,7 +140,13 @@ autoUpdater.logger = log;
 var nagProcessId = undefined;
 const allowMultipleInstances = false;
 const fs = await import( 'fs' );
-var doUpdateCheck = true;
+// A portable exe cannot replace itself, and portable and test builds ship without app-update.yml,
+// so there is nothing to check against.
+let doUpdateCheck = !process.env.PORTABLE_EXECUTABLE_DIR && fs.existsSync( path.join( process.resourcesPath, 'app-update.yml' ) );
+
+if ( !doUpdateCheck ) {
+    log.info( 'Update check disabled: this is a portable build or app-update.yml is missing.' );
+}
 
 
 const configRootPath = path.join( __dirname, 'config.json' );
@@ -173,6 +225,52 @@ const getDefaultMainWindowBounds = () => {
     return nagBounds;
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * Tells whether the title bar of a window is on a screen, so the window can be grabbed and moved.
+ * Only the top strip is tested, not the whole rectangle: the window is frameless, so a window
+ * whose body is on a screen but whose title bar is above it (for example its upper monitor was
+ * unplugged) could never be dragged back. A window on any monitor, including ones with negative
+ * coordinates, is kept.
+ * @param {Electron.Rectangle} windowBounds The window rectangle to test.
+ * @param {Electron.Display[]} displays The displays to test against, using their work areas.
+ * @returns {boolean} True when the title bar strip overlaps a work area enough to grab.
+ */
+function isWindowReachableOnAnyDisplay( windowBounds, displays ) {
+    // The strip is taller than a title bar so it covers the grab area.
+    const titleBarStripHeight = 50;
+    // A window saved maximized has bounds a few pixels above the work area (for example y = -8),
+    // which leaves a little under the full strip visible. 30 px still counts as grabbable.
+    const minimumVisibleStripHeight = 30;
+    const minimumVisibleStripWidth = 100;
+    const stripHeight = Math.min( titleBarStripHeight, windowBounds.height );
+
+    return displays.some( display => {
+        const area = display.workArea;
+        const overlapWidth = Math.min( windowBounds.x + windowBounds.width, area.x + area.width ) - Math.max( windowBounds.x, area.x );
+        const overlapHeight = Math.min( windowBounds.y + stripHeight, area.y + area.height ) - Math.max( windowBounds.y, area.y );
+
+        return overlapWidth >= minimumVisibleStripWidth && overlapHeight >= minimumVisibleStripHeight;
+    } );
+}
+
+
+
+
+
+
+
+
+
+
 function createWindow() {
     let nagBounds = {
         width: userPreferences.windowWidth,
@@ -184,24 +282,18 @@ function createWindow() {
     // If the nag window bounds any of the dimensions are undefined or less than 100, then we need to reset the bounds.
     let widthInvalid = nagBounds.width == null || nagBounds.width < 100;
     let heightInvalid = nagBounds.height == null || nagBounds.height < 100;
-    let xInvalid = nagBounds.x == null || nagBounds.x < 0;
-    let yInvalid = nagBounds.y == null || nagBounds.y < 0;
+    // Negative x/y are valid: monitors left of or above the primary have negative coordinates.
+    // The reachability check below judges the position.
+    const xInvalid = !Number.isFinite( nagBounds.x );
+    const yInvalid = !Number.isFinite( nagBounds.y );
     if ( widthInvalid || heightInvalid || xInvalid || yInvalid ) {
         log.warn( '[main:createWindow] Main window bounds are invalid. Resetting window bounds.' );
         nagBounds = getDefaultMainWindowBounds();
     }
 
-    // If the main window has any part that is not on any screen, then we need to reset the bounds.
-    const displays = screen.getAllDisplays();
-    let isWindowOutOfBounds = false;
-    displays.forEach( display => {
-        if ( !isWindowOutOfBounds ) {
-            let out = nagBounds.x + nagBounds.width < display.bounds.x || nagBounds.x > display.bounds.x + display.bounds.width || nagBounds.y + nagBounds.height < display.bounds.y || nagBounds.y > display.bounds.y + display.bounds.height;
-            isWindowOutOfBounds = out;
-        }
-    } );
-
-    if ( isWindowOutOfBounds ) {
+    // If the main window cannot be grabbed on any screen (for example its monitor was unplugged),
+    // then we need to reset the bounds.
+    if ( !isWindowReachableOnAnyDisplay( nagBounds, screen.getAllDisplays() ) ) {
         log.warn( '[main:createWindow] Main window is out of bounds. Resetting window bounds.' );
         nagBounds = getDefaultMainWindowBounds();
     }
@@ -238,6 +330,7 @@ function createWindow() {
     }
 
     mainWindow.on( 'closed', function () {
+        closeSplashWindow();
         mainWindow = null;
     } );
 
@@ -261,7 +354,7 @@ function createWindow() {
     mainWindow.webContents.once( 'dom-ready', () => {
         sendTick();
         checkForUpdates();
-        setInterval( () => {
+        updateCheckTimerId = setInterval( () => {
             checkForUpdates();
         }, updateCheckInterval );
 
@@ -274,15 +367,40 @@ function createWindow() {
         checkCombatGroups();
     } );
 
-    mainWindow.once( 'ready-to-show', () => {
-        if ( !userPreferences.minimizeToTrayOnLoad ) {
-            mainWindow.show();
+    // A load failure or crash while the splash waits out its minimum time must not leave the main
+    // window hidden: the splash closes and the pending "show the main window" step runs now, so the
+    // user sees the failed window instead of nothing. Electron can still fire ready-to-show after a
+    // failed load; that second call finds no splash and simply runs.
+    mainWindow.webContents.on( 'did-fail-load', ( event, errorCode, errorDescription, validatedUrl, isMainFrame ) => {
+        if ( isMainFrame ) {
+            closeSplashWindowAndRunPendingCallback();
         }
+    } );
+    mainWindow.webContents.once( 'render-process-gone', () => {
+        closeSplashWindowAndRunPendingCallback();
+    } );
+
+    mainWindow.once( 'ready-to-show', () => {
+        // The main window appears as the splash closes, so the two never overlap. Nag keeps
+        // loading in the background meanwhile; only the window waits.
+        closeSplashWindowWhenShownLongEnough( () => {
+            if ( !mainWindow || mainWindow.isDestroyed() ) {
+                return;
+            }
+
+            mainWindowReadyToShow = true;
+            if ( !userPreferences.minimizeToTrayOnLoad ) {
+                mainWindow.show();
+            }
+        } );
     } );
 
     if ( userPreferences.setup ) {
         // Set the last viewed version to the current version.
         userPreferences.lastViewedUpdateNotes = app.getVersion();
+        // A brand-new profile has no old FCT or combat group styles to migrate. Without this the
+        // migration dialog would appear on the second launch, once `setup` is no longer true.
+        userPreferences.askForCombatGroupMigrations = false;
     }
     
 };
@@ -290,6 +408,9 @@ function createWindow() {
 app.commandLine.appendSwitch( 'enable-speech-dispatcher' );
 
 app.on( 'before-quit', async () => {
+    closeSplashWindow();
+    pushRecapStore.flushSync();
+    pushScanService.shutdown();
     trayMenu.destroy();
     trayMenu = null;
 } );
@@ -300,7 +421,7 @@ app.on( 'child-process-gone', ( event, details ) => {
 
 // Websites Nag's own pages link to (target="_blank"); these open in the user's
 // browser.
-const externalLinkOrigins = [ 'https://spells.eqresource.com' ];
+const externalLinkOrigins = [ 'https://spells.eqresource.com', 'https://guildantix.github.io' ];
 
 // Nag's windows only ever load pages from Nag itself (via loadURL), so links
 // in trigger or package text must not open new windows or navigate a window
@@ -355,6 +476,14 @@ const checkCombatGroups = () => {
 // --== App Initialization ==--
 // --========================--
 
+if ( process.argv?.includes( '--no-trigger-prefilter' ) ) {
+    process.env.NAG_NO_TRIGGER_PREFILTER = '1';
+}
+
+if ( process.argv?.includes( '--no-trigger-gate' ) ) {
+    process.env.NAG_NO_TRIGGER_GATE = '1';
+}
+
 if ( process.argv?.length > 1 && process.argv.includes( '--no-gpu' ) ) {
     
     log.info( '[main:app-initialization] Disabling hardware acceleration. --no-gpu' );
@@ -375,7 +504,13 @@ if ( process.env.NAG_DEV !== '0' && ( runningLocal || ( process.argv?.length > 1
 const bootstrapApp = () => {
 
     app.whenReady().then( () => {
-        
+
+        // Shown first, before any startup work, so a slow start never looks like a frozen PC.
+        // Skipped when Nag starts minimized to the tray, where no window is expected.
+        if ( !userPreferences.minimizeToTrayOnLoad ) {
+            showSplashWindow();
+        }
+
         winManager.onReady();
         for ( const displayEvent of [ 'display-metrics-changed', 'display-added', 'display-removed' ] ) {
             screen.on( displayEvent, ( e, display ) => {
@@ -442,6 +577,30 @@ const bootstrapApp = () => {
     
 }
 
+
+
+
+
+
+
+
+
+
+/** A share file path, from the command line, that has not been sent to the main window yet. */
+let pendingSharePath = ShareFile.findShareFileArg( process.argv );
+/** True once the main window's Angular app is ready to receive a share file path. */
+let shareFileRendererReady = false;
+
+/**
+ * Sends the pending share file path to the main window, once the window is ready.
+ */
+function sendPendingSharePath() {
+    if ( pendingSharePath && shareFileRendererReady && mainWindow && !mainWindow.isDestroyed() ) {
+        mainWindow.webContents.send( 'fileshare:open-path', pendingSharePath );
+        pendingSharePath = null;
+    }
+}
+
 // Using the instance lock we can prevent multiple Nag instances from opening.
 const instanceLock = allowMultipleInstances || app.requestSingleInstanceLock();
 
@@ -453,7 +612,9 @@ if ( !allowMultipleInstances && !instanceLock ) {
     if ( !allowMultipleInstances ) {
         app.on( 'second-instance', ( event, argv, workingDir, addtnlData ) => {
 
-            if ( mainWindow ) {
+            // Before ready-to-show the splash is already on screen, and showing the main window now
+            // would only show it blank.
+            if ( mainWindow && mainWindowReadyToShow ) {
                 // If the main window has been loaded, then let's make sure that 
                 // appears for the user so they don't think Nag isn't running.
 
@@ -465,7 +626,13 @@ if ( !allowMultipleInstances && !instanceLock ) {
                 mainWindow.show();
                 mainWindow.setAlwaysOnTop( false );
                 mainWindow.focus();
-            
+
+            }
+
+            const sharePath = ShareFile.findShareFileArg( argv );
+            if ( sharePath ) {
+                pendingSharePath = sharePath;
+                sendPendingSharePath();
             }
         } );
     }
@@ -585,6 +752,12 @@ ipcMain.on( 'app:log:exception', ( event, data ) => {
 
 ipcMain.on( 'app:log:info', ( event, data ) => {
     log.info( data );
+} );
+
+// The log watcher window cannot read the Windows region setting, so it asks for it here.
+// The {S1.number} short code uses it for digit groups.
+ipcMain.on( 'app:get:system-locale', ( event ) => {
+    event.sender.send( 'app:get:system-locale', app.getSystemLocale() );
 } );
 
 var quitCalled = false;
@@ -751,9 +924,12 @@ autoUpdater.on( 'update-downloaded', () => {
 
     }
 
-    if ( updateCheckInterval > 0 ) {
-        // Once an update is loaded, stop checking for updates.
-        clearInterval( updateCheckInterval );
+    // Once an update is loaded, stop checking for updates.  Otherwise, every check finds the same
+    // newer version and downloads the full installer again.
+    doUpdateCheck = false;
+    if ( updateCheckTimerId !== undefined ) {
+        clearInterval( updateCheckTimerId );
+        updateCheckTimerId = undefined;
     }
 } );
 
@@ -794,6 +970,108 @@ ipcMain.on( 'quickshare_captured', ( event, quickShareId ) => {
 ipcMain.on( 'quicksharePackage_captured', ( event, packageId ) => {
     mainWindow.webContents.send( 'quicksharePackage_captured', packageId );
 } );
+
+ipcMain.on( 'main:angular-ready', () => {
+    shareFileRendererReady = true;
+    sendPendingSharePath();
+} );
+
+ipcMain.handle( 'fileshare:save',
+    /**
+     * Asks the user where to save a .nag file, then writes the share to it.
+     *
+     * @param {Electron.IpcMainInvokeEvent} event The event args.
+     * @param {any} payload The share payload.
+     * @param {string} suggestedName The suggested file name.
+     */
+    async ( event, payload, suggestedName ) => {
+        try {
+            const baseName = String( suggestedName ?? '' ).replace( /\.nag$/i, '' ).replace( /[<>:"/\\|?*\x00-\x1f]/g, '_' ).trim();
+            const result = await dialog.showSaveDialog( BrowserWindow.fromWebContents( event.sender ), {
+                title: 'Save trigger share',
+                defaultPath: `${baseName || 'Nag triggers'}.nag`,
+                filters: [ { name: 'Nag trigger files', extensions: [ 'nag' ] } ],
+            } );
+
+            if ( result.canceled || !result.filePath ) {
+                return { ok: false, code: 'cancelled' };
+            }
+
+            const filePath = path.extname( result.filePath ).toLowerCase() === '.nag' ? result.filePath : `${result.filePath}.nag`;
+            const writeResult = ShareFile.writeShareFile( filePath, payload, app.getVersion() );
+
+            if ( !writeResult.ok ) {
+                return { ok: false, code: writeResult.code };
+            }
+
+            return { ok: true, filePath: filePath };
+        } catch ( error ) {
+            log.error( '[fileshare:save] Failed to save the share file.', error );
+            return { ok: false, code: 'writeFailed', details: error?.message };
+        }
+    } );
+
+ipcMain.handle( 'fileshare:open',
+    /**
+     * Asks the user for a share file, then reads and validates it.
+     *
+     * @param {Electron.IpcMainInvokeEvent} event The event args.
+     */
+    async ( event ) => {
+        try {
+            const result = await dialog.showOpenDialog( BrowserWindow.fromWebContents( event.sender ), {
+                title: 'Import trigger share',
+                properties: [ 'openFile' ],
+                filters: [ { name: 'Nag trigger files', extensions: [ 'nag', 'zip', 'json' ] } ],
+            } );
+
+            if ( result.canceled || !result.filePaths?.length ) {
+                return { ok: false, code: 'cancelled', fileName: '' };
+            }
+
+            // Only a share read here is marked as coming from a file, which is what earns it the
+            // file size limits when it is cleaned and installed.
+            return logShareResult( FileShareOrigin.markFileShares( ShareFile.readShareFile( result.filePaths[ 0 ], app.getVersion() ) ) );
+        } catch ( error ) {
+            log.error( '[fileshare:open] Failed to open the share file.', error );
+            return { ok: false, code: 'damaged', fileName: '', details: 'The file could not be read.' };
+        }
+    } );
+
+/**
+ * Logs a share file read that failed because the zip library is unsupported, and returns
+ * the result unchanged.
+ *
+ * @returns {object} Returns the same result.
+ *
+ * @param {object} result The share file read result.
+ */
+function logShareResult( result ) {
+    if ( result?.details === 'zip support unavailable' ) {
+        log.error( '[fileshare] The zip library does not provide the expected internals. Share files cannot be read.' );
+    }
+    return result;
+}
+
+ipcMain.handle( 'fileshare:read-path',
+    /**
+     * Reads and validates the share file at the given absolute path.
+     *
+     * @param {Electron.IpcMainInvokeEvent} event The event args.
+     * @param {string} filePath The absolute file path, from a drag and drop.
+     */
+    async ( event, filePath ) => {
+        try {
+            if ( typeof filePath !== 'string' || !path.isAbsolute( filePath ) ) {
+                return { ok: false, code: 'damaged', fileName: '', details: 'The path is not valid.' };
+            }
+
+            return logShareResult( FileShareOrigin.markFileShares( ShareFile.readShareFile( filePath, app.getVersion() ) ) );
+        } catch ( error ) {
+            log.error( '[fileshare:read-path] Failed to read the share file.', error );
+            return { ok: false, code: 'damaged', fileName: '', details: 'The file could not be read.' };
+        }
+    } );
 
 var pseudoClipboard = {};
 ipcMain.on( 'context:store:pseudo-clipboard', ( event, model ) => {
@@ -1062,12 +1340,15 @@ app.whenReady().then( () => {
     dkpDatabase.attachIpcEvents( mainWindowRef, sendTick );
     combatDatabase.attachIpcEvents( mainWindowRef, sendTick );
     fileDatabase.attachIpcEvents( mainWindowRef );
-    triggerDatabase.attachIpcEvents( mainWindowRef, sendTick, fileDatabase, userPreferences );
+    triggerDatabase.attachIpcEvents( mainWindowRef, sendTick, fileDatabase, userPreferences, overlayDatabase );
     overlayDatabase.attachIpcEvents( mainWindowRef, sendTick, triggerDatabase, userPreferences );
     characterDatabase.attachIpcEvents( mainWindowRef, sendTick );
     logBootstrap.boostrapLogWatchers( mainWindowRef, app.isDev(), characterDatabase, sendTick, userPreferences, appLogException, combatDatabase );
     gameResources.attachIpcEvents( mainWindowRef, userPreferences );
+    pushRecapStore.attachIpcEvents( mainWindowRef );
+    pushScanService.attachIpcEvents( mainWindowRef );
     ginaImporter.initGinaImporter( mainWindowRef, app.isDev() );
+    rollTracker.attachIpcEvents( mainWindowRef, userPreferences, ( channel, data ) => winManager.sendToRenderer( channel, data ), phrase => logBootstrap.speakPhrase( phrase ) );
 
     // TODO: Update this method with the new mouse.js implementation.
     // TODO: There may still be some renderer forwarding that needs to be removed.
@@ -1108,8 +1389,27 @@ ipcMain.on( 'main:active-window:unsubscribe', ( event ) => {
     }
 } );
 
+/** True once a failure was logged, so a problem that repeats every 100 ms is logged once. */
+let hasLoggedActiveWindowFailure = false;
+
+/** True once an overlay visibility failure was logged, for the same reason. */
+let hasLoggedOverlayVisibilityFailure = false;
+
 const checkActiveWindow = async () => {
-    let data = await activeWindow();
+    const perfStart = perf.enabled ? perf.now() : 0;
+    let data = undefined;
+    try {
+        data = await activeWindow();
+    } catch ( error ) {
+        // The loop must go on, and this tick must not decide anything. With no answer, the
+        // overlays keep their state. They do not hide because "no program is in front".
+        if ( !hasLoggedActiveWindowFailure ) {
+            hasLoggedActiveWindowFailure = true;
+            log.error( 'Could not read the active window.', error );
+        }
+        setTimeout( checkActiveWindow, 100 );
+        return;
+    }
 
     if ( nagProcessId == undefined && (data?.owner?.name === 'Electron' || data?.owner?.name === 'EQ Nag') && data?.title === 'Nag' ) {
         nagProcessId = data?.owner?.processId;
@@ -1128,6 +1428,19 @@ const checkActiveWindow = async () => {
         }
     }
 
+    try {
+        winManager.updateOverlayVisibility( activeWinInfo );
+    } catch ( error ) {
+        // A failure here must not stop the active window checks that the DPS meter also relies on.
+        if ( !hasLoggedOverlayVisibilityFailure ) {
+            hasLoggedOverlayVisibilityFailure = true;
+            log.error( 'Could not update the overlay visibility.', error );
+        }
+    }
+
+    if ( perf.enabled ) {
+        perf.record( 'main: active window poll (elapsed)', perfStart );
+    }
     setTimeout( checkActiveWindow, 100 );
 };
 

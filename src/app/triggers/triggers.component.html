@@ -1,10 +1,8 @@
 <mat-toolbar>
     <span>Triggers</span>
     <span class="spacer"></span>
-    <mat-form-field style="width: 275px; color: #7b1fa2;">
-        <mat-label></mat-label>
-        <input matInput [(ngModel)]="searchTerm" (ngModelChange)="searchTriggers()" />
-        <mat-hint>Search for triggers by name, description, phrase, etc...</mat-hint>
+    <mat-form-field class="toolbar-field" floatLabel="never" style="width: 275px;">
+        <input matInput placeholder="Search by name, description or phrase" [(ngModel)]="searchTerm" (ngModelChange)="searchTriggers()" />
     </mat-form-field>
     <!-- <button mat-button (click)="getAllTriggerfiles()">Download All Files</button> TODO: Remove button -->
     <button mat-button class="color-blue" (click)="openTriggerLibrary()"><mat-icon class="material-icons">local_library</mat-icon> Trigger Library</button>
@@ -14,7 +12,7 @@
     </button>
     <mat-menu #autoGenMenu="matMenu" class="trigger-main-menu sub-menu">
         <h3 class="color-blue">Trigger Generators</h3>
-        <h2>EQ Spell Resources</h2>
+        <h2>EQResource Spell</h2>
         <button mat-menu-item (click)="showNewDotTimerEqsrDialog()">
             <!-- <mat-icon>system_update_alt</mat-icon> -->
             <span>DoT Timer</span>
@@ -34,11 +32,15 @@
             <!-- <mat-icon>system_update_alt</mat-icon> -->
             <span>Clear All</span>
         </button>
+        <button mat-menu-item (click)="copyPushRecapHotkey()">
+            <!-- <mat-icon>system_update_alt</mat-icon> -->
+            <span>Push Recap</span>
+        </button>
     </mat-menu>
     <mat-menu #menu="matMenu" class="trigger-main-menu" xPosition="before">
         <button mat-menu-item [matMenuTriggerFor]="autoGenMenu">
             <!-- <mat-icon>system_update_alt</mat-icon> -->
-            <span>Auto Generation</span>
+            <span>Timer from spell</span>
         </button>
         <hr />
         <button mat-menu-item [matMenuTriggerFor]="hotkeyMenu">
@@ -57,7 +59,11 @@
         <hr />
         <button mat-menu-item (click)="installMultiCode()">
             <!-- <mat-icon>system_update_alt</mat-icon> -->
-            <span>Install Quick Share Code</span>
+            <span>Enter a share code</span>
+        </button>
+        <hr />
+        <button mat-menu-item (click)="importFromFile()">
+            <span>Import from File&hellip;</span>
         </button>
         <hr />
         <button mat-menu-item (click)="ginaImporter()">
@@ -74,12 +80,12 @@
         </button> -->
     </mat-menu>
 </mat-toolbar>
-<div class="tab-content">
+<div class="tab-content nag-scrollbar">
 
     <mat-progress-bar mode="indeterminate" *ngIf="processing"></mat-progress-bar>
 
-    <div class="ft-row" style="position: fixed; top: 200px; left: 10px; right: 0; bottom: 10px;">
-        <div class="ft-item" style="margin: 3px; width: 32%;">
+    <div class="ft-row" style="position: fixed; top: 200px; left: 10px; right: 0; bottom: calc(10px + var(--nag-console-height, 24px));">
+        <div class="ft-item" style="margin: 3px; width: 32%; flex: 0 0 auto; min-width: 160px;" #folderPane>
 
             <div class="ft-content">
 
@@ -88,7 +94,7 @@
                     <span>Trigger folders</span>
                     <span class="spacer"></span>
                     <button mat-icon-button class="small" class="color-red" (click)="restoreFolderHierarchy()" *ngIf="restoreFolderHierarchy != null" matTooltip="Undo changes to the folder hierarchy."><mat-icon [inline]="true">replay</mat-icon></button>
-                    <button mat-icon-button class="small" (click)="addTriggerFolderDialog()"><mat-icon [inline]="true">add</mat-icon></button>
+                    <button mat-icon-button class="small" (click)="addTriggerFolderDialog()" matTooltip="Create a folder"><mat-icon [inline]="true">create_new_folder</mat-icon></button>
                     <button mat-icon-button class="small" (click)="toggleTree()"><mat-icon *ngIf="!allExpanded" [inline]="true">unfold_more</mat-icon><mat-icon *ngIf="allExpanded" [inline]="true">unfold_less</mat-icon></button>
                 </div>
 
@@ -96,7 +102,7 @@
                 <div class="instructions" *ngIf="dataSource.data?.length === 0">
                     <span>You have no trigger folders. Click on the <mat-icon [inline]="true">create_new_folder</mat-icon> to start adding folders.</span>
                 </div>
-                <cdk-virtual-scroll-viewport tvsItemSize itemSize="27" class="wrapper mat-elevation-z2" style="height: 100%">
+                <cdk-virtual-scroll-viewport tvsItemSize itemSize="27" class="wrapper mat-elevation-z2 nag-scrollbar" style="height: 100%">
                     <mat-tree [dataSource]="dataSource" [treeControl]="treeControl">
 
                         <!-- This is the tree node template for leaf nodes -->
@@ -127,9 +133,12 @@
 
         </div>
 
-        <div class="ft-item" style="margin: 3px; width: 66%;">
+        <div class="ft-divider" nagPaneDivider [paneTarget]="folderPane" [paneSibling]="triggerPane" storageKey="nagTriggerFolderPaneWidth"
+            role="separator" aria-orientation="vertical" aria-label="Resize the folder pane" tabindex="0"></div>
+
+        <div class="ft-item" style="margin: 3px; flex: 1 1 0; min-width: 300px;" #triggerPane>
             <div class="ft-content">
-                <cdk-virtual-scroll-viewport tvsItemSize itemSize="27" class="wrapper mat-elevation-z2" style="height: 100%" #triggerScroller>
+                <cdk-virtual-scroll-viewport tvsItemSize itemSize="27" class="wrapper mat-elevation-z2 nag-scrollbar" style="height: 100%" #triggerScroller>
                     <table mat-table #triggersTable="matTable" style="width: 100%; min-width: 600px;" 
                         [dataSource]="dataSourceTest"
                         class="capture-phrases">

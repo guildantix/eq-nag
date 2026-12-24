@@ -8,6 +8,7 @@ const { ActionTypes, TriggerAction, TriggerConditionTypes, OperatorTypes, TimerR
 const { ipcRenderer } = require( 'electron' );
 const Handlebars = require( "handlebars" );
 const { sanitizeHtml } = require( '../utilities/html' );
+const { isDisplayableTimerIcon } = require( '../utilities/icons' );
 const perf = require( '../utilities/perf' );
 const _ = require( 'lodash' );
 const customAlphabet = require( 'nanoid' ).customAlphabet;
@@ -246,7 +247,6 @@ var overlayTemplate;
 var overlayFctTemplate;
 var displayTextTemplate;
 var timerTemplate;
-var timerIconTemplate;
 var targetGroupTemplate;
 var targetGroupTimerTemplate;
 /** @type {HandlebarsTemplateDelegate<any>} */
@@ -289,6 +289,12 @@ let actionPermissions = null;
 let installedTriggerIds = [];
 /** @type {FctCombatGroup[]} */
 let combatGroups = [];
+
+/**
+ * The overlay ids of combat groups already reported as missing, so each is logged once.
+ * Cleared when groups or overlays change.
+ */
+const reportedMissingGroupOverlayIds = new Set();
 
 /** @type {Record<string, Record<string, number[]>>} */
 var combatGroupHits = {};
@@ -358,6 +364,13 @@ let currentEncounterId = undefined;
 
 /** @type {DpsMeterSettings} */
 let dpsMeterSettings = new DpsMeterSettings();
+
+/** Live encounter updates redraw the dps window at most this often. */
+const dpsLiveRenderMs = 1000;
+/** @type {number | null} */
+let dpsLiveRenderTimeoutId = null;
+/** @type {string | undefined} */
+let dpsLiveRenderCharacter = undefined;
 
 /** @type {WinInfo} */
 let activeWinInfo = undefined;
@@ -465,7 +478,6 @@ function setCombatGroupHits( characterId, combatGroupId, value ) {
 
 
 
-
 /**
  * Returns true if the dom rect is inside a display.
  * 
@@ -555,6 +567,323 @@ function moveResizeDomElement( dom, bounds ) {
 
 
 
+/** @type {HTMLDivElement} The roll tracker panel. */
+let rollPanel = undefined;
+/** @type {HTMLDivElement} The panel's content, rebuilt on each render. */
+let rollContent = undefined;
+/** The last state sent by the roll tracker. */
+let rollState = undefined;
+let rollArranging = false;
+/** @type {number | null} */
+let rollCountdownId = null;
+/** The open contest whose countdown is shown. */
+let rollCountdownContest = undefined;
+
+/**
+ * Creates the roll tracker panel.  It is display only: outside of arrange
+ * mode it never has the dynamic-mouse class, so it never takes clicks meant
+ * for the game.
+ *
+ * @returns {HTMLDivElement} Returns the panel.
+ */
+function createRollPanel() {
+    const panelElement = document.createElement( 'div' );
+    panelElement.classList.add( 'roll-panel' );
+    panelElement.style.zIndex = overlayTopZIndex + 1;
+
+    rollContent = document.createElement( 'div' );
+    panelElement.appendChild( rollContent );
+    document.body.appendChild( panelElement );
+
+    ipcRenderer.invoke( 'rolls:position:get' ).then( bounds => {
+        if ( bounds ) {
+            panelElement.style.left = bounds.x + 'px';
+            panelElement.style.top = bounds.y + 'px';
+            panelElement.style.width = bounds.width + 'px';
+
+            waitForDisplaysLoaded( () => {
+                if ( !verifyDomRectOnDisplay( { x: bounds.x, y: bounds.y, width: bounds.width, height: 200 } ) ) {
+                    placeRollPanelDefault( panelElement );
+                }
+            } );
+        } else {
+            placeRollPanelDefault( panelElement );
+        }
+    } );
+
+    return panelElement;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Places the roll panel on the left side of the primary monitor.
+ *
+ * @param {HTMLDivElement} panelElement The panel.
+ */
+function placeRollPanelDefault( panelElement ) {
+    const workArea = screen.getPrimaryDisplay().workArea;
+    panelElement.style.left = ( origin.x + Math.round( workArea.width * 0.15 ) ) + 'px';
+    panelElement.style.top = ( origin.y + Math.round( workArea.height * 0.2 ) ) + 'px';
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a new element with the given class and text.
+ *
+ * @param {string} tagName The tag name.
+ * @param {string | null} className The class name.
+ * @param {string | undefined} text The text content.
+ * @returns {HTMLElement} The new element.
+ */
+function rollElement( tagName, className, text ) {
+    const element = document.createElement( tagName );
+
+    if ( className ) {
+        element.className = className;
+    }
+
+    if ( text !== null && text !== undefined ) {
+        element.textContent = text;
+    }
+
+    return element;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns the time left before the contest closes, as m:ss.
+ *
+ * @param {object} contest The roll contest to count down for.
+ * @returns {string} The time left, as m:ss.
+ */
+function getRollCountdownText( contest ) {
+    const remaining = Math.max( 0, rollState.settings.closeAfterSeconds * 1000 - ( Date.now() - contest.lastRollAt ) );
+    const seconds = Math.ceil( remaining / 1000 );
+    return `${Math.floor( seconds / 60 )}:${`${seconds % 60}`.padStart( 2, '0' )}`;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Updates only the countdown text once a second while a contest is open.
+ */
+function startRollCountdown() {
+    if ( rollCountdownId === null ) {
+        rollCountdownId = window.setInterval( () => {
+            const countdownElement = rollContent.querySelector( '.roll-countdown' );
+            if ( countdownElement && rollCountdownContest ) {
+                countdownElement.textContent = getRollCountdownText( rollCountdownContest );
+            }
+        }, 1000 );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Stops the countdown timer and forgets the contest it was counting down for.
+ */
+function stopRollCountdown() {
+    if ( rollCountdownId !== null ) {
+        window.clearInterval( rollCountdownId );
+        rollCountdownId = null;
+    }
+    rollCountdownContest = undefined;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Renders the roll tracker panel from the last state.  Player names come
+ * from the log, so everything is set as text, never as html.
+ */
+function renderRollPanel() {
+    if ( !rollPanel ) {
+        return;
+    }
+
+    const minRollers = rollState?.minRollers ?? 2;
+    const contests = rollState?.settings?.enabled === false
+        ? []
+        : ( rollState?.contests ?? [] ).filter( contest => contest.ranked.length >= minRollers );
+    const open = contests
+        .filter( contest => contest.closedAt === null || contest.closedAt === undefined )
+        .sort( ( first, second ) => second.lastRollAt - first.lastRollAt );
+    const shown = open[ 0 ] ?? contests.find(
+        contest => contest.closedAt !== null && contest.closedAt !== undefined && !contest.dismissed
+    );
+
+    rollContent.replaceChildren();
+    rollPanel.classList.toggle( 'arranging', rollArranging );
+
+    if ( !shown && !rollArranging ) {
+        rollPanel.style.display = 'none';
+        stopRollCountdown();
+        return;
+    }
+    rollPanel.style.display = 'block';
+
+    const card = rollElement( 'div', 'roll-card' );
+    const title = rollElement( 'div', 'roll-title' );
+    card.appendChild( title );
+    rollContent.appendChild( card );
+
+    if ( !shown ) {
+        title.appendChild( rollElement( 'span', 'roll-title-name', 'Rolls' ) );
+        title.appendChild( rollElement( 'span', 'roll-title-info', 'Drag to place' ) );
+        stopRollCountdown();
+        return;
+    }
+
+    const ranked = shown.ranked;
+    title.appendChild( rollElement( 'span', 'roll-title-name', `Rolls ${shown.min}–${shown.max}` ) );
+    const info = rollElement( 'span', 'roll-title-info' );
+    title.appendChild( info );
+
+    if ( shown.closedAt === null || shown.closedAt === undefined ) {
+        info.append( `${ranked.length} rolls · closes in ` );
+        info.appendChild( rollElement( 'span', 'roll-countdown roll-value', getRollCountdownText( shown ) ) );
+        rollCountdownContest = shown;
+        startRollCountdown();
+    } else {
+        const winners = ranked.filter( entry => entry.rank === 1 );
+        info.textContent = winners.length > 1 ? `${ranked.length} rolls · tie` : `${ranked.length} rolls · winner`;
+        stopRollCountdown();
+    }
+
+    const rows = rollElement( 'div', 'roll-rows' );
+    ranked.filter( entry => entry.rank <= rollState.settings.topCount ).forEach( entry => {
+        const isTie = ranked.some( other => other !== entry && other.roll === entry.roll );
+        const row = rollElement( 'div', entry.rank === 1 ? 'roll-row leader' : 'roll-row' );
+        row.appendChild( rollElement( 'span', 'roll-rank', `${entry.rank}` ) );
+        row.appendChild( rollElement( 'span', 'roll-player', entry.player ) );
+        if ( isTie ) {
+            row.appendChild( rollElement( 'span', 'roll-tie', 'TIE' ) );
+        }
+        row.appendChild( rollElement( 'span', 'roll-value', `${entry.roll}` ) );
+        rows.appendChild( row );
+    } );
+    card.appendChild( rows );
+
+    const more = ranked.filter( entry => entry.rank > rollState.settings.topCount ).length;
+    const rerolls = shown.rolls.filter( roll => roll.status === 'reroll' ).length;
+    if ( more + rerolls > 0 ) {
+        const footer = rollElement( 'div', 'roll-footer' );
+        if ( more > 0 ) {
+            footer.appendChild( rollElement( 'span', null, `+${more} more` ) );
+        }
+        if ( rerolls > 0 ) {
+            footer.appendChild( rollElement( 'span', null, `${rerolls} ${rerolls === 1 ? 'reroll' : 'rerolls'} ignored` ) );
+            footer.appendChild( rollElement( 'span', null, 'details in Nag › Rolls' ) );
+        }
+        card.appendChild( footer );
+    }
+
+    open.filter( contest => contest !== shown ).forEach( contest => {
+        const collapsedCard = rollElement( 'div', 'roll-card roll-collapsed' );
+        collapsedCard.appendChild( rollElement( 'span', null, `Rolls ${contest.min}–${contest.max}` ) );
+        const lead = rollElement( 'span', null, `${contest.ranked.length} rolls · leader ` );
+        if ( contest.ranked[ 0 ] ) {
+            lead.appendChild( rollElement( 'strong', null, `${contest.ranked[ 0 ].player} ${contest.ranked[ 0 ].roll}` ) );
+        }
+        collapsedCard.appendChild( lead );
+        rollContent.appendChild( collapsedCard );
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Lets the roll panel be dragged while overlays are being arranged.
+ */
+function beginArrangeRollPanel() {
+    rollArranging = true;
+    renderRollPanel();
+    enableMoveResize( rollPanel, null, bounds => {
+        ipcRenderer.send( 'rolls:position:set', bounds );
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Makes the roll panel display only again.
+ */
+function endArrangeRollPanel() {
+    rollArranging = false;
+    disableMoveResize( rollPanel );
+    rollPanel.style.height = '';
+    renderRollPanel();
+}
+
+
+
+
+
+
+
+
+
+
 /**
  * Creates a new dps window.
  * 
@@ -621,7 +950,7 @@ function createDpsWindow() {
             let dropdownHtml = dropdownMenuTemplate( menuObject );
 
             let menuDiv = document.createElement( 'div' );
-            menuDiv.innerHTML = sanitizeHtml( dropdownHtml );
+            menuDiv.innerHTML = dropdownHtml;
             document.body.appendChild( menuDiv );
 
             let dropdown = menuDiv.firstElementChild;
@@ -784,8 +1113,25 @@ function clearDpsItems() {
 
 
 /**
+ * Renders the dps items for a live encounter update, at most once every
+ * dpsLiveRenderMs.  The combat watcher sends updates several times a second
+ * during combat, and each render rebuilds every row in the dps window.
+ *
+ * @param {string} characterName The name of the character. Used to highlight the character's name.
+ */
+function scheduleLiveDpsRender( characterName ) {
+    dpsLiveRenderCharacter = characterName;
+    if ( dpsLiveRenderTimeoutId === null ) {
+        dpsLiveRenderTimeoutId = window.setTimeout( () => {
+            dpsLiveRenderTimeoutId = null;
+            renderDpsItems( dpsLiveRenderCharacter );
+        }, dpsLiveRenderMs );
+    }
+}
+
+/**
  * Renders the current dps items.
- * 
+ *
  * @param {string} characterName The name of the character. Used to highlight the character's name.
  */
 function renderDpsItems( characterName ) {
@@ -808,8 +1154,10 @@ function renderDpsItems( characterName ) {
             dpsItem.damage += pDps.damage + ( pDps.pets?.length > 0 ? pDps.pets.reduce( ( a, b ) => a + b.damage, 0 ) : 0 );
             dpsItem.time += pDps.time;
             dpsItem.hasPets = dpsItem.hasPets || pDps.pets.length > 0;
-            dpsItem.classIsDefined = dpsItem.classIsDefined || pDps.class != null;
-            dpsItem.className = dpsItem.className ?? pDps.class;
+            // An anonymous player has an empty class. The row then shows the unknown-class icon.
+            const hasClass = pDps.class !== null && pDps.class !== undefined && pDps.class !== '';
+            dpsItem.classIsDefined = dpsItem.classIsDefined || hasClass;
+            dpsItem.className = dpsItem.className || pDps.class;
         } );
 
         dpsItem.dps = dpsItem.damage / ( dpsItem.time > 0 ? dpsItem.time : 1 );
@@ -836,7 +1184,7 @@ function renderDpsItems( characterName ) {
 
         // Create a new DPS item dom.
         let model = {
-            iconImage: `${imagesPath}/${getEverQuestClassIcon( classAbbr )}`,
+            iconImage: `${imagesPath}/eq-class-icons/${getEverQuestClassIcon( classAbbr )}`,
             label: dpsItem.hasPets ? `${dpsItem.name} + pet(s)` : `${dpsItem.name}`,
             value: `${NumberUtilities.toShorthandString( damageDone )} (${NumberUtilities.toShorthandString( dpsDone )}, ${pctDone}%)`,
             damage: NumberUtilities.toShorthandString( damageDone ),
@@ -847,7 +1195,7 @@ function renderDpsItems( characterName ) {
         dpsItem.dom = createElement( 'div' );
         dpsItem.dom.classList.add( 'dps-item' );
         dpsMeterSettings?.highlightMyName && mine && dpsItem.dom.classList.add( 'mine' );
-        dpsItem.dom.innerHTML = sanitizeHtml( dpsWindowItemTemplate( model ) );
+        dpsItem.dom.innerHTML = dpsWindowItemTemplate( model );
         dpsItemsDom.appendChild( dpsItem.dom );
 
         let bar = dpsItem.dom.querySelector( '.determinate' );
@@ -863,25 +1211,13 @@ function renderDpsItems( characterName ) {
         topBorder.style.background = `linear-gradient(to right, transparent, ${borderColor})`;
         bottomBorder.style.background = `linear-gradient(to right, transparent, ${borderColor})`;
         
-        if ( dpsItem.classIsDefined ) {
-            
-            /** @type {HTMLSpanElement} */
-            let placeholderSpan = dpsItem.dom.querySelector( '.dps-item-icon-placeholder' );
-            placeholderSpan != null && ( placeholderSpan.style.display = 'none' );
-
+        if ( !dpsItem.classIsDefined ) {
             /** @type {HTMLImageElement} */
             let iconImg = dpsItem.dom.querySelector( '.dps-item-icon' );
-            iconImg != null && ( iconImg.style.display = 'inline' );
-
-        } else {
-
-            /** @type {HTMLSpanElement} */
-            let placeholderSpan = dpsItem.dom.querySelector( '.dps-item-icon-placeholder' );
-            placeholderSpan != null && ( placeholderSpan.style.display = 'inline' );
-
-            /** @type {HTMLImageElement} */
-            let iconImg = dpsItem.dom.querySelector( '.dps-item-icon' );
-            iconImg != null && ( iconImg.style.display = 'none' );
+            if ( iconImg !== null ) {
+                iconImg.src = `${imagesPath}/eq-class-icons/UNK-icon.webp`;
+                iconImg.style.display = 'inline';
+            }
         }
 
         if ( ( damageDone ) > 0 ) {
@@ -897,7 +1233,7 @@ function renderDpsItems( characterName ) {
         if ( dpsWindowDisplayType === EncounterDisplayTypes.allData ) {
             encounterName.innerHTML = 'All Encounters';
         } else {
-            encounterName.innerHTML = sanitizeHtml( displayedEncounter.npcs.join( ', ' ) );
+            encounterName.textContent = displayedEncounter.npcs.join( ', ' );
         }
     }
 
@@ -1045,7 +1381,6 @@ function Renderer( originX, originY, glowOnStart ) {
         overlayFctTemplate = Handlebars.compile( document.querySelector( '#overlayFct' ).innerHTML );
         displayTextTemplate = Handlebars.compile( document.querySelector( '#displayTextTemplate' ).innerHTML );
         timerTemplate = Handlebars.compile( document.querySelector( '#timerTemplate' ).innerHTML );
-        timerIconTemplate = Handlebars.compile( document.querySelector( '#timerIconTemplate' ).innerHTML );
         fctTemplate = Handlebars.compile( document.querySelector( '#fctTemplate' ).innerHTML );
         fct2Template = Handlebars.compile( document.querySelector( '#fct2Template' ).innerHTML );
         fctCriticalTemplate = Handlebars.compile( document.querySelector( '#fctCriticalTemplate' ).innerHTML );
@@ -1068,6 +1403,8 @@ function Renderer( originX, originY, glowOnStart ) {
         MouseUtilities.trackDynamicMouse( origin );
                 
         dpsWindow = createDpsWindow();
+        rollPanel = createRollPanel();
+        ipcRenderer.send( 'rolls:get' );
 
         ipcRenderer.send( 'main:active-window:subscribe', undefined );
 
@@ -1246,8 +1583,8 @@ function Renderer( originX, originY, glowOnStart ) {
 
             // Update the current encounter id.
             currentEncounterId = data.encounter.encounterId;
-    
-            renderDpsItems( data.characterName );
+
+            scheduleLiveDpsRender( data.characterName );
         } );
     
     ipcRenderer.on( 'renderer:encounter-reset',
@@ -1346,6 +1683,7 @@ function Renderer( originX, originY, glowOnStart ) {
          */
         ( event, groups ) => {
             combatGroups = groups;
+            reportedMissingGroupOverlayIds.clear();
             combatGroups.forEach( group => {
                 group._combatTypesFlags = CombatTypes.getFlagsValue( group.combatTypes );
                 group._combatModifiersFlags = getCombatModifiersFlags( group.combatModifiers );
@@ -1431,15 +1769,15 @@ function Renderer( originX, originY, glowOnStart ) {
          * @param {{overlays: OverlayWindow[], origin: import('electron').Point}} data The list of overlays.
          */
         function ( event, data ) {
-            origin = data.origin;
+            origin = data.origin ?? origin;
             
             data.overlays.forEach( function ( overlay ) {
                 let div = overlayInstances[ overlay.overlayId ]?.dom;
 
                 // TODO: This runs too early when the overlays haven't been loaded yet.
                 if ( div ) {
-                    div.style.left = ( overlay.x + origin.x + overlay.displayBounds.x ) + 'px';
-                    div.style.top = ( overlay.y + origin.y + overlay.displayBounds.y ) + 'px';
+                    div.style.left = ( overlay.x + origin.x + ( overlay.displayBounds?.x ?? 0 ) ) + 'px';
+                    div.style.top = ( overlay.y + origin.y + ( overlay.displayBounds?.y ?? 0 ) ) + 'px';
                     div.style.height = ( overlay.windowHeight ) + 'px';
                     div.style.width = ( overlay.windowWidth ) + 'px';
                 }
@@ -1492,6 +1830,7 @@ function Renderer( originX, originY, glowOnStart ) {
          * @param {string} overlayId The new overlay.
          */
         ( event, overlayId ) => {
+            reportedMissingGroupOverlayIds.clear();
             deleteOverlay( overlayId );
         } );
 
@@ -1572,7 +1911,7 @@ function Renderer( originX, originY, glowOnStart ) {
             
             if ( component ) {
                 if ( model.action === 'setStart' ) {
-                    component.start = model.timestamp;
+                    restartTimerFromStart( component, model.timestamp );
                 } else if ( model.action === 'extendDuration' ) {
                     component.start = DateUtilities.addSeconds( component.start, model.duration );
                 } else if ( model.action === 'clipTimer' ) {
@@ -1607,6 +1946,11 @@ function Renderer( originX, originY, glowOnStart ) {
         } );
 
     ipcRenderer.on( 'renderer:window:enable-edit', function ( event, overlayId ) {
+        if ( !overlayInstances[ overlayId ] ) {
+            logInfo( `[Error:Undefined:Overlay] (renderer:window:enable-edit) Overlay does not exit! {overlayId: '${overlayId}'}` );
+            return;
+        }
+
         moveToTop( overlayInstances[ overlayId ].dom );
         enableMoveResize( overlayInstances[ overlayId ].dom );
         MouseUtilities.refreshDom();
@@ -1627,8 +1971,8 @@ function Renderer( originX, originY, glowOnStart ) {
                 return;
             }
             
-            overlayInstances[ data.overlayId ].dom.style.left = `${data.x + origin.x + data.displayBounds.x}px`;
-            overlayInstances[ data.overlayId ].dom.style.top = `${data.y + origin.y + data.displayBounds.y}px`;
+            overlayInstances[ data.overlayId ].dom.style.left = `${data.x + origin.x + ( data.displayBounds?.x ?? 0 )}px`;
+            overlayInstances[ data.overlayId ].dom.style.top = `${data.y + origin.y + ( data.displayBounds?.y ?? 0 )}px`;
         } );
 
     ipcRenderer.on( 'renderer:window:disable-edit', function ( event, overlayId ) {
@@ -1642,6 +1986,9 @@ function Renderer( originX, originY, glowOnStart ) {
         eachOverlay( function ( overlay ) {
             enableMoveResize( overlay.dom );
         } );
+        if ( rollPanel ) {
+            beginArrangeRollPanel();
+        }
         MouseUtilities.refreshDom();
     } );
 
@@ -1649,7 +1996,15 @@ function Renderer( originX, originY, glowOnStart ) {
         eachOverlay( function ( overlay ) {
             disableMoveResize( overlay.dom );
         } );
+        if ( rollPanel ) {
+            endArrangeRollPanel();
+        }
         MouseUtilities.refreshDom();
+    } );
+
+    ipcRenderer.on( 'rolls:state', function ( event, state ) {
+        rollState = state;
+        renderRollPanel();
     } );
 
     ipcRenderer.on( 'renderer:window:highlight', function ( event, overlayId ) {
@@ -1821,8 +2176,8 @@ function Renderer( originX, originY, glowOnStart ) {
                     return;
                 }
                 
-                overlayInstances[ d.overlayId ].dom.style.left = `${d.x + origin.x + d.displayBounds.x}px`;
-                overlayInstances[ d.overlayId ].dom.style.top = `${d.y + origin.y + d.displayBounds.y}px`;
+                overlayInstances[ d.overlayId ].dom.style.left = `${d.x + origin.x + ( d.displayBounds?.x ?? 0 )}px`;
+                overlayInstances[ d.overlayId ].dom.style.top = `${d.y + origin.y + ( d.displayBounds?.y ?? 0 )}px`;
                 overlayInstances[ d.overlayId ].dom.style.width = `${d.windowWidth}px`;
                 overlayInstances[ d.overlayId ].dom.style.height = `${d.windowHeight}px`;
             } );
@@ -1972,13 +2327,13 @@ function renderToken( token ) {
         let listHtml = listTemplate( listObj );
 
         let listDiv = document.createElement( 'div' );
-        listDiv.innerHTML = sanitizeHtml( listHtml );
+        listDiv.innerHTML = listHtml;
         document.body.appendChild( listDiv );
         token.dom = listDiv;
 
         listDiv.style.fontSize = `${listObj.fontSize ?? 16}px`;
         listDiv.style.fontWeight = `${listObj.fontWeight ?? 400}`;
-        listDiv.style.fontFamily = listObj.fontFamily ?? 'Oswald';
+        listDiv.style.fontFamily = listObj.fontFamily ? `"${listObj.fontFamily}"` : 'Oswald';
         listDiv.style.position = 'fixed';
         
         if ( listObj.textSpacing != undefined && listObj.textSpacing > 0 ) {
@@ -2140,8 +2495,8 @@ function initializeOverlay( overlay ) {
         }
     }
 
-    div.style.left = ( overlay.x + overlay.displayBounds.x + origin.x ) + 'px';
-    div.style.top = ( overlay.y + overlay.displayBounds.y + origin.y ) + 'px';
+    div.style.left = ( overlay.x + ( overlay.displayBounds?.x ?? 0 ) + origin.x ) + 'px';
+    div.style.top = ( overlay.y + ( overlay.displayBounds?.y ?? 0 ) + origin.y ) + 'px';
     div.style.height = ( overlay.windowHeight ) + 'px';
     div.style.width = ( overlay.windowWidth ) + 'px';
                 
@@ -2191,7 +2546,8 @@ function initializeOverlay( overlay ) {
  * @param {string} overlayId The overlay id.
  */
 function deleteOverlay( overlayId ) {
-    overlayInstances[ overlayId ].dom.remove();
+    // The instance is missing when the overlay was never initialized or is deleted twice.
+    overlayInstances[ overlayId ]?.dom.remove();
     delete overlayInstances[ overlayId ];
 }
 
@@ -2212,11 +2568,15 @@ function deleteOverlay( overlayId ) {
  */
 function updateOverlay( overlayId, model ) {
     
+    if ( !overlayInstances[ overlayId ] ) {
+        return;
+    }
+
     overlayInstances[ overlayId ].model = model;
     overlayInstances[ overlayId ].title.innerText = model.name ? model.name : 'Overlay';
 
-    overlayInstances[ overlayId ].dom.style.left = `${model.x + origin.x + model.displayBounds.x}px`;
-    overlayInstances[ overlayId ].dom.style.top = `${model.y + origin.y + model.displayBounds.y}px`;
+    overlayInstances[ overlayId ].dom.style.left = `${model.x + origin.x + ( model.displayBounds?.x ?? 0 )}px`;
+    overlayInstances[ overlayId ].dom.style.top = `${model.y + origin.y + ( model.displayBounds?.y ?? 0 )}px`;
     overlayInstances[ overlayId ].dom.style.width = `${model.windowWidth}px`;
     overlayInstances[ overlayId ].dom.style.height = `${model.windowHeight}px`;
 
@@ -2595,6 +2955,36 @@ function groupIgnoresHit( characterId, renderGroup, hitAmount ) {
 
 
 /**
+ * Returns true when the overlay of the given combat group exists. A group whose overlay was
+ * deleted is reported once, not for every hit, because hits arrive many times a second.
+ *
+ * @returns {boolean} True when the group can show its hits.
+ *
+ * @param {FctCombatGroup} group The combat group to check.
+ */
+function isGroupOverlayAvailable( group ) {
+    if ( overlayInstances[ group.overlayId ] ) {
+        return true;
+    }
+
+    if ( !reportedMissingGroupOverlayIds.has( group.overlayId ) ) {
+        reportedMissingGroupOverlayIds.add( group.overlayId );
+        logError( { errorMessage: `[Error:Undefined:Overlay] (getRenderGroup) The overlay of combat group "${group.name}" does not exist.` }, 'fct', group.overlayId, undefined );
+    }
+
+    return false;
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Finds a matching render group for the given FCT model.
  * 
  * @returns {FctCombatGroup | undefined} Returns the render group, or undefined if no render group was found.
@@ -2610,6 +3000,11 @@ function getRenderGroup( model ) {
 
         if ( ( model.combatTypesFlags & group._combatTypesFlags ) === model.combatTypesFlags && !groupIgnoresHit( model.characterId, group, model.amount ) ) {
             // Found a group with matching combat flags.
+            if ( !isGroupOverlayAvailable( group ) ) {
+                // The group's overlay was deleted, so let another matching group take the hit.
+                continue;
+            }
+
             if ( ( model.combatModifiersFlags & group._combatModifiersFlags ) === model.combatModifiersFlags ) {
 
                 // If we're here, we're rendering this group.
@@ -2725,7 +3120,7 @@ function tryAccumulateHit( renderGroup, model ) {
                                 }
 
                                 // Apply the text change.
-                                accumlationTarget.dom.querySelector( '.fctSource' ).innerHTML = sanitizeHtml( `(${c.action})` );
+                                accumlationTarget.dom.querySelector( '.fctSource' ).textContent = `(${c.action})`;
                             }
 
                             break;
@@ -2795,7 +3190,7 @@ function renderFct2( model ) {
 
         let fctOverlay = overlayInstances[ renderGroup.overlayId ];
         if ( !fctOverlay ) {
-            logError( { errorMessage: '[Error:Undefined:Overlay] (renderFct2) fctOverlay is undefined!' }, 'fct', overlayId, model );
+            logError( { errorMessage: '[Error:Undefined:Overlay] (renderFct2) fctOverlay is undefined!' }, 'fct', renderGroup.overlayId, model );
             return;
         }
         fctOverlay.overlayFctComponents.push( model );
@@ -2838,7 +3233,7 @@ function renderFct2( model ) {
         let content = fct2Template( { value: text, damageSource: damageSourceText } );
         let div = createElement( 'div' );
 
-        div.innerHTML = sanitizeHtml( content );
+        div.innerHTML = content;
         div.classList.add( 'fct-values' );
 
         /** @type {string} */
@@ -3122,7 +3517,7 @@ function renderFct( overlayId, comp ) {
 
         if ( comp.critical && !showCriticalsInline ) {
             let content = fctCriticalTemplate( { value: comp.text, damageSource: comp.attack } );
-            div.innerHTML = sanitizeHtml( content );
+            div.innerHTML = content;
 
             div.classList.add( 'animate-fade-shrink' );
             div.style.animation = `animate-fadeshrink ${animateFadeShrinkDuration}ms ease-out`;
@@ -3161,7 +3556,7 @@ function renderFct( overlayId, comp ) {
                     
                     let _textEl = overlayInstances[ overlayId ].criticalComp.dom.querySelector( '.fct-text' );
                     if ( _textEl ) {
-                        _textEl.innerHTML = sanitizeHtml( overlayInstances[ overlayId ].criticalComp.text );
+                        _textEl.textContent = overlayInstances[ overlayId ].criticalComp.text;
                     }
 
                 }
@@ -3192,7 +3587,7 @@ function renderFct( overlayId, comp ) {
             }
         
             let content = fctTemplate( { value: comp.text, damageSource: damageSourceText } );
-            div.innerHTML = sanitizeHtml( content );
+            div.innerHTML = content;
 
             div.classList.add( 'animate-fade-out' );
             div.style.animation = `animate-fadeout ${animateFadeOutDuration}ms ease`;
@@ -3284,9 +3679,10 @@ function render( overlayId, comp ) {
 
             if ( comp?.action?.actionType === ActionTypes.DisplayText ) {
                 comp.removeAt = new Date( now.setSeconds( comp.action.duration ) );
-                let content = displayTextTemplate( { value: StringUtilities.format( comp.action.displayText, comp.matches ) } );
+                const formattedText = StringUtilities.format( comp.action.displayText, comp.matches );
+                const content = displayTextTemplate( { value: sanitizeHtml( formattedText ) } );
                 let div = createElement( 'div' );
-                div.innerHTML = sanitizeHtml( content );
+                div.innerHTML = content;
                 div.style.animation = `animate-fadeout ${comp.action.duration * 1.05}s ease`;
                 comp.dom = div;
 
@@ -3352,12 +3748,12 @@ function render( overlayId, comp ) {
                     let group;
             
                     if ( comp.action.actionType === ActionTypes.DotTimer || comp.action.actionType === ActionTypes.BeneficialTimer ) {
-                        group = getTimerGroup( overlayId, contentArea, comp.matches.groups.target );
+                        group = getTimerGroup( overlayId, contentArea, getTimerGroupName( comp ) );
             
                         createGroupedDotTimer( overlayId, contentArea, group, comp );
 
                     } else {
-                        group = getTimerGroup( overlayId, contentArea, 'General' );
+                        group = getTimerGroup( overlayId, contentArea, getTimerGroupName( comp ) );
                 
                         createGroupedTimer( overlayId, contentArea, group, comp );
                 
@@ -3408,7 +3804,7 @@ function executeListTimer( instanceId, name, timer, duration ) {
     const list = rendererComponents.find( f => f.instanceId === instanceId );
 
     if ( list ) {
-        const listItem = list.dom.querySelector( `.list-item[data-name=${name}]` );
+        const listItem = list.dom.querySelector( `.list-item[data-name="${CSS.escape( name )}"]` );
 
         if ( listItem ) {
             const timerDom = timer === 'top' ? listItem.querySelector( '.list-determinate.top' ) : timer === 'bottom' ? listItem.querySelector( '.list-determinate.bottom' ) : null;
@@ -3609,6 +4005,38 @@ function killListTimers( instanceId, timers, index ) {
 
 
 /**
+ * Returns true if the given renderer space point is on a known display.  If the
+ * displays have not been loaded, the point is assumed to be valid.
+ * 
+ * @param {number} x The x coordinate.
+ * @param {number} y The y coordinate.
+ */
+function isPointOnDisplay( x, y ) {
+    if ( !( displayMetas?.length > 0 ) ) {
+        return true;
+    }
+
+    x -= origin.x;
+    y -= origin.y;
+
+    return displayMetas.some( display => {
+        const isWithinX = x >= display.bounds.x && x <= display.bounds.x + display.bounds.width;
+        const isWithinY = y >= display.bounds.y && y <= display.bounds.y + display.bounds.height;
+
+        return isWithinX && isWithinY;
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Renders a list action component.
  * 
  * @param {RendererComponent} component The component to render.
@@ -3640,11 +4068,11 @@ function renderListAction( component, restore ) {
     let successes = component.successNames ?? [];
 
     listObj.listTitle = component.action.displayText;
-    listObj.fontSize = component.action.textSize;
-    listObj.fontFamily = component.action.textFont;
-    listObj.fontWeight = component.action.textWeight;
+    listObj.fontSize = component.action.textUseCustomSize ? component.action.textSize : undefined;
+    listObj.fontFamily = component.action.textUseCustomFont ? component.action.textFont : undefined;
+    listObj.fontWeight = component.action.textUseCustomFont ? component.action.textWeight : undefined;
     listObj.listCssClass = component.action.useBackground ? 'background' : 'no-background';
-    listObj.textSpacing = component.action.textSpacing || undefined;
+    listObj.textSpacing = component.action.textUseCustomSize ? ( component.action.textSpacing || undefined ) : undefined;
 
     listObj.items = component.listNames.map( name => {
         return {
@@ -3655,14 +4083,18 @@ function renderListAction( component, restore ) {
     } );
 
     if ( component.action.staticPosition != null ) {
-        listObj.bounds = component.action.staticPosition;
+        if ( isPointOnDisplay( component.action.staticPosition.x, component.action.staticPosition.y ) ) {
+            listObj.bounds = component.action.staticPosition;
+        } else {
+            listObj.bounds = null;
+        }
     }
 
     if ( !existing ) {
         let listHtml = listTemplate( listObj );
         let listDiv = document.createElement( 'div' );
 
-        listDiv.innerHTML = sanitizeHtml( listHtml );
+        listDiv.innerHTML = listHtml;
         document.body.appendChild( listDiv );
 
         component.dom = listDiv;
@@ -3682,7 +4114,7 @@ function renderListAction( component, restore ) {
 
     for ( let i = 0; i < component.listNames.length; i++ ) {
         const name = component.listNames[ i ];
-        let listItem = component.dom.querySelector( `.list-item[data-name=${name}]` );
+        let listItem = component.dom.querySelector( `.list-item[data-name="${CSS.escape( name )}"]` );
 
         if ( listItem == null ) {
             let itemHtml = listItemTemplate( {
@@ -3692,7 +4124,7 @@ function renderListAction( component, restore ) {
             } );
 
             let itemDiv = document.createElement( 'div' );
-            itemDiv.innerHTML = sanitizeHtml( itemHtml );
+            itemDiv.innerHTML = itemHtml;
             itemDiv = itemDiv.querySelector( 'div' );
 
             if ( component.listNames.indexOf( name ) === component.listNames.length - 1 ) {
@@ -3706,7 +4138,7 @@ function renderListAction( component, restore ) {
                 
             } else {
                 // Get the index of the previous item.
-                let previousItem = component.dom.querySelector( `.list-item[data-name=${component.listNames[ i - 1 ]}]` );
+                const previousItem = component.dom.querySelector( `.list-item[data-name="${CSS.escape( component.listNames[ i - 1 ] )}"]` );
                 previousItem.after( itemDiv );
                 
             }
@@ -3751,7 +4183,7 @@ function renderListAction( component, restore ) {
 
     component.dom.style.fontSize = `${listObj.fontSize ?? 16}px`;
     component.dom.style.fontWeight = `${listObj.fontWeight ?? 400}`;
-    component.dom.style.fontFamily = listObj.fontFamily ?? 'Oswald';
+    component.dom.style.fontFamily = listObj.fontFamily ? `"${listObj.fontFamily}"` : 'Oswald';
     component.dom.style.position = 'fixed';
 
     if ( listObj.textSpacing != undefined && listObj.textSpacing > 0 ) {
@@ -3766,15 +4198,15 @@ function renderListAction( component, restore ) {
         component.dom.style.minWidth = listObj.bounds.width + 'px';
     } else {
         // Put it on the center of the main monitor.
-        component.dom.style.left = ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( component.dom.offsetWidth / 2 ) + 'px';
-        component.dom.style.top = ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( component.dom.offsetHeight / 2 ) + 'px';
+        component.dom.style.left = ( origin.x + ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( component.dom.offsetWidth / 2 ) ) + 'px';
+        component.dom.style.top = ( origin.y + ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( component.dom.offsetHeight / 2 ) ) + 'px';
     }
 
     // Re-apply the css classes
     if ( errors.length > 0 ) {
         for ( let i = 0; i < errors.length; i++ ) {
             const name = errors[ i ];
-            const listItemDom = component.dom.querySelector( `.list-item[data-name=${name}]` );
+            const listItemDom = component.dom.querySelector( `.list-item[data-name="${CSS.escape( name )}"]` );
             const iconDom = listItemDom.querySelector( '.list-item-icon' );
             const textDom = listItemDom.querySelector( '.list-item-title' );
 
@@ -3787,7 +4219,7 @@ function renderListAction( component, restore ) {
     if ( warns.length > 0 ) {
         for ( let i = 0; i < warns.length; i++ ) {
             const name = warns[ i ];
-            const listItemDom = component.dom.querySelector( `.list-item[data-name=${name}]` );
+            const listItemDom = component.dom.querySelector( `.list-item[data-name="${CSS.escape( name )}"]` );
             const iconDom = listItemDom.querySelector( '.list-item-icon' );
             const textDom = listItemDom.querySelector( '.list-item-title' );
 
@@ -3800,7 +4232,7 @@ function renderListAction( component, restore ) {
     if ( successes.length > 0 ) {
         for ( let i = 0; i < successes.length; i++ ) {
             const name = successes[ i ];
-            const listItemDom = component.dom.querySelector( `.list-item[data-name=${name}]` );
+            const listItemDom = component.dom.querySelector( `.list-item[data-name="${CSS.escape( name )}"]` );
             const iconDom = listItemDom.querySelector( '.list-item-icon' );
             const textDom = listItemDom.querySelector( '.list-item-title' );
 
@@ -3886,6 +4318,66 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         y: 0,
     };
 
+    // The overlay this element belongs to, or null for other elements (roll panel, lists).
+    let movingOverlayId = null;
+    let movingTimer = null;
+    let lastMovingSentAt = 0;
+    let hasSentMoving = false;
+    // Only the pressed element may report; pointer-up reaches every overlay on the page.
+    let isPressed = false;
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Sends the box position to the open overlay editors right now. It reads the element itself,
+     * so a resize the display check refused does not show numbers the box does not have.
+     */
+    const sendMovingNow = function () {
+        hasSentMoving = true;
+        lastMovingSentAt = Date.now();
+        ipcRenderer.send( 'overlay:event:bounds-moving', {
+            overlayId: movingOverlayId,
+            bounds: {
+                x: dom.offsetLeft - origin.x,
+                y: dom.offsetTop - origin.y,
+                width: dom.offsetWidth,
+                height: dom.offsetHeight,
+            },
+        } );
+    };
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the open overlay editors where the box is during a drag, at most every 50 ms, so their
+     * position boxes follow along. The mouse-up event stays the final, authoritative one.
+     */
+    const notifyMoving = function () {
+        if ( movingOverlayId === null || movingTimer !== null ) {
+            return;
+        }
+
+        const waitMilliseconds = Math.max( 0, 50 - ( Date.now() - lastMovingSentAt ) );
+        movingTimer = setTimeout( () => {
+            movingTimer = null;
+            sendMovingNow();
+        }, waitMilliseconds );
+    };
+
     let trackN = function ( evt ) {
         const dy = bounds.y - evt.y;
         bounds.y = evt.y;
@@ -3895,6 +4387,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
             dom.style.top = `${bounds.y}px`;
             dom.style.height = `${bounds.height}px`;
         }
+        notifyMoving();
     }
 
     let trackS = function ( evt ) {
@@ -3904,6 +4397,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         if ( verifyDomRectOnDisplay( bounds ) ) {
             dom.style.height = `${bounds.height}px`;
         }
+        notifyMoving();
     }
 
     let trackE = function ( evt ) {
@@ -3913,6 +4407,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         if ( verifyDomRectOnDisplay( bounds ) ) {
             dom.style.width = `${bounds.width}px`;
         }
+        notifyMoving();
     }
 
     let trackW = function ( evt ) {
@@ -3924,6 +4419,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
             dom.style.left = `${bounds.x}px`;
             dom.style.width = `${bounds.width}px`;
         }
+        notifyMoving();
     }
 
     let trackMoveX = function ( evt ) {
@@ -3936,6 +4432,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         }
 
         dom.style.left = `${bounds.x}px`;
+        notifyMoving();
     }
 
     let trackMoveY = function ( evt ) {
@@ -3948,6 +4445,7 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         }
 
         dom.style.top = `${bounds.y}px`;
+        notifyMoving();
     }
 
     /**
@@ -3956,6 +4454,22 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
      * @param {PointerEvent} evt The pointer event.
      */
     let onMouseDown = function ( evt ) {
+        // The overlay can be moved or resized from outside while edit mode is on (the editor's
+        // position fields, Center on monitor), so the bounds captured at start-up may be stale.
+        bounds.x = dom.offsetLeft;
+        bounds.y = dom.offsetTop;
+        bounds.width = dom.offsetWidth;
+        bounds.height = dom.offsetHeight;
+
+        movingOverlayId = null;
+        hasSentMoving = false;
+        isPressed = true;
+        for ( const overlayId in overlayInstances ) {
+            if ( overlayInstances.hasOwnProperty( overlayId ) && dom === overlayInstances[ overlayId ].dom ) {
+                movingOverlayId = overlayId;
+            }
+        }
+
         const dx = evt.x - bounds.x;
         const dy = evt.y - bounds.y;
 
@@ -3998,6 +4512,13 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
     }
 
     let onMouseUp = function ( evt ) {
+        // Pointer-up reaches every overlay, but only the pressed one has anything to report.
+        // Without this, an overlay moved from the editor's boxes would report its stale bounds.
+        if ( !isPressed ) {
+            return;
+        }
+
+        isPressed = false;
         // We'll be using the fact that we can happily call remove event 
         // listener all day long and the js engine doesn't care if it's 
         // actually attached.
@@ -4008,17 +4529,30 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         document.removeEventListener( 'pointermove', trackMoveX );
         document.removeEventListener( 'pointermove', trackMoveY );
 
+        // The final bounds-changed below replaces any drag update still waiting.
+        clearTimeout( movingTimer );
+        movingTimer = null;
+
         // Next, lets check if the user made any changes.  If they have, then 
         // we need to let the overlay database know.
         for ( let overlayId in overlayInstances ) {
             if ( overlayId && overlayInstances.hasOwnProperty( overlayId ) ) {
                 if ( dom === overlayInstances[ overlayId ].dom ) {
                     let changes = false;
+                    const instanceModel = overlayInstances[ overlayId ].model;
+                    const instanceDisplayX = instanceModel.displayBounds?.x ?? 0;
+                    const instanceDisplayY = instanceModel.displayBounds?.y ?? 0;
 
-                    changes = changes ? changes : overlayInstances[ overlayId ].model.x !== ( bounds.x - origin.x - overlayInstances[ overlayId ].model.displayBounds.x );
-                    changes = changes ? changes : overlayInstances[ overlayId ].model.y !== ( bounds.y - origin.y - overlayInstances[ overlayId ].model.displayBounds.y );
+                    changes = changes ? changes : instanceModel.x !== ( bounds.x - origin.x - instanceDisplayX );
+                    changes = changes ? changes : instanceModel.y !== ( bounds.y - origin.y - instanceDisplayY );
                     changes = changes ? changes : overlayInstances[ overlayId ].model.windowWidth !== bounds.width;
                     changes = changes ? changes : overlayInstances[ overlayId ].model.windowHeight !== bounds.height;
+
+                    // A drag back to the start sends no bounds-changed, so the editor would
+                    // keep the last drag position without this.
+                    if ( !changes && hasSentMoving ) {
+                        sendMovingNow();
+                    }
 
                     if ( changes ) {
                         overlayInstances[ overlayId ].model.x = bounds.x - origin.x;
@@ -4048,6 +4582,9 @@ function enableMoveResize( dom, moveHandle, onMoveResize, skipDynamicMouse ) {
         dom.removeEventListener( 'pointerdown', onMouseDown );
         dom.removeEventListener( 'stop-tracking-mr', stopTracking );
         document.removeEventListener( 'pointerup', onMouseUp );
+        clearTimeout( movingTimer );
+        movingTimer = null;
+        isPressed = false;
         document.removeEventListener( 'pointermove', trackN );
         document.removeEventListener( 'pointermove', trackS );
         document.removeEventListener( 'pointermove', trackE );
@@ -4226,6 +4763,32 @@ function getTimerLabel( overlayId, comp ) {
 
 
 /**
+ * Puts the timer icon in front of the content of the given element.  Only
+ * embedded base64 images are shown.
+ *
+ * @param {HTMLElement} div The element for the timer.
+ * @param {string} icon The icon of the timer action.
+ */
+function prependTimerIcon( div, icon ) {
+    if ( isDisplayableTimerIcon( icon ) ) {
+        const img = document.createElement( 'img' );
+        img.src = icon;
+        img.classList.add( 'dot-icon' );
+        img.style.cssText = 'position: absolute; margin-left: -1.7em;  height: 1.5em;';
+        div.insertBefore( img, div.firstChild );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Creates a new grouped overlay component.
  * 
  * @param {string} overlayId The id of the desired overlay.
@@ -4235,14 +4798,14 @@ function getTimerLabel( overlayId, comp ) {
  */
 function createGroupedDotTimer( overlayId, contentArea, group, comp ) {
     let displayText = getTimerLabel( overlayId, comp );
-    let content = targetGroupTimerTemplate( { value: displayText } );
+    const content = targetGroupTimerTemplate( { value: sanitizeHtml( displayText ) } );
 
     let div = createElement( 'div' );
-    div.innerHTML = sanitizeHtml( content );
+    div.innerHTML = content;
     comp.dom = div;
     
     if ( comp.action.timerIcon != null ) {
-        div.innerHTML = sanitizeHtml( timerIconTemplate( { icon: comp.action.timerIcon, iconStyle: `"style="position: absolute; margin-left: -1.7em;  height: 1.5em;` } ) ) + div.innerHTML;
+        prependTimerIcon( div, comp.action.timerIcon );
     }
 
     comp.dom = div;
@@ -4252,7 +4815,7 @@ function createGroupedDotTimer( overlayId, contentArea, group, comp ) {
     let groupKey = group.name;
     comp.removeComponent = () => {
         comp.dom.parentNode && comp.dom.parentNode.removeChild( comp.dom );
-        window.clearInterval( comp.intervalId );
+        stopTimerTick( comp );
         ArrayUtilities.remove( overlayInstances[ overlayId ].overlayGroups[ groupKey ].components, f => f.instanceId == comp.instanceId );
 
         window.setTimeout( () => {
@@ -4291,14 +4854,14 @@ function createGroupedDotTimer( overlayId, contentArea, group, comp ) {
  */
 function createGroupedTimer( overlayId, contentArea, group, comp ) {
     let displayText = getTimerLabel( overlayId, comp );
-    let content = targetGroupTimerTemplate( { value: displayText } );
+    const content = targetGroupTimerTemplate( { value: sanitizeHtml( displayText ) } );
 
     let div = createElement( 'div' );
-    div.innerHTML = sanitizeHtml( content );
+    div.innerHTML = content;
     comp.dom = div;
     
     if ( comp.action.timerIcon != null ) {
-        div.innerHTML = sanitizeHtml( timerIconTemplate( { icon: comp.action.timerIcon, iconStyle: `"style="position: absolute; margin-left: -1.7em;  height: 1.5em;` } ) ) + div.innerHTML;
+        prependTimerIcon( div, comp.action.timerIcon );
     }
 
     comp.dom = div;
@@ -4308,7 +4871,7 @@ function createGroupedTimer( overlayId, contentArea, group, comp ) {
     let groupKey = group.name;
     comp.removeComponent = () => {
         comp.dom.parentNode && comp.dom.parentNode.removeChild( comp.dom );
-        window.clearInterval( comp.intervalId );
+        stopTimerTick( comp );
         ArrayUtilities.remove( overlayInstances[ overlayId ].overlayGroups[ groupKey ]?.components, f => f.instanceId == comp.instanceId );
 
         window.setTimeout( () => {
@@ -4338,6 +4901,31 @@ function createGroupedTimer( overlayId, contentArea, group, comp ) {
 
 
 /**
+ * Returns the name of the group a timer belongs in on an overlay that groups by target. DoT and
+ * beneficial timers go under their target; every other timer, and a DoT or beneficial timer whose
+ * phrase has no (?<target>...) group, goes under General. Both placing and restarting a timer use
+ * this, so they always agree on the group.
+ *
+ * @param {OverlayComponent} comp The timer component.
+ * @returns {string} The group name.
+ */
+function getTimerGroupName( comp ) {
+    const isTargetTimer = comp.action.actionType === ActionTypes.DotTimer
+        || comp.action.actionType === ActionTypes.BeneficialTimer;
+
+    return isTargetTimer ? comp.matches?.groups?.target ?? 'General' : 'General';
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Returns the group for the specified name.  If the group is not found, 
  * then a new group is created.
  * 
@@ -4353,10 +4941,10 @@ function getTimerGroup( overlayId, contentArea, groupName ) {
         }
     }
 
-    let content = targetGroupTemplate( { name: groupName } );
+    const content = targetGroupTemplate( { name: sanitizeHtml( groupName ) } );
     let div = createElement( 'div' );
     div.classList.add( 'mob-dot-group' );
-    div.innerHTML = sanitizeHtml( content );
+    div.innerHTML = content;
     let h6 = div.querySelector( 'h6' );
 
     h6.style.fontSize = `${overlayInstances[ overlayId ].groupHeaderSize}px`;
@@ -4423,14 +5011,14 @@ function getTimerGroup( overlayId, contentArea, groupName ) {
  */
 function createUngroupedDotTimer( overlayId, contentArea, comp ) {
     let displayText = getTimerLabel( overlayId, comp );
-    let content = timerTemplate( { value: displayText } );
+    const content = timerTemplate( { value: sanitizeHtml( displayText ) } );
 
     // Create the component's dom element and append it to the content area.
     let div = createElement( 'div' );
-    div.innerHTML = sanitizeHtml( content );
+    div.innerHTML = content;
     
     if ( comp.action.timerIcon != null ) {
-        div.innerHTML = sanitizeHtml( timerIconTemplate( { icon: comp.action.timerIcon, iconStyle: `"style="position: absolute; margin-left: -1.7em;  height: 1.5em;` } ) ) + div.innerHTML;
+        prependTimerIcon( div, comp.action.timerIcon );
     }
 
     comp.dom = div;
@@ -4439,7 +5027,7 @@ function createUngroupedDotTimer( overlayId, contentArea, comp ) {
     // Create a method that will remove the component from the overlay.
     comp.removeComponent = () => {
         comp.dom.parentNode && comp.dom.parentNode.removeChild( comp.dom );
-        window.clearInterval( comp.intervalId );
+        stopTimerTick( comp );
         ArrayUtilities.remove( overlayInstances[ overlayId ].overlayComponents, f => f.instanceId == comp.instanceId );
     };
     
@@ -4468,14 +5056,14 @@ function createUngroupedDotTimer( overlayId, contentArea, comp ) {
  */
 function createUngroupedTimer( overlayId, contentArea, comp ) {
     let displayText = getTimerLabel( overlayId, comp );
-    let content = timerTemplate( { value: displayText } );
+    const content = timerTemplate( { value: sanitizeHtml( displayText ) } );
 
     // Create the component's dom element and append it to the content area.
     let div = createElement( 'div' );
-    div.innerHTML = sanitizeHtml( content );
+    div.innerHTML = content;
     
     if ( comp.action.timerIcon != null ) {
-        div.innerHTML = sanitizeHtml( timerIconTemplate( { icon: comp.action.timerIcon, iconStyle: `"style="position: absolute; margin-left: -1.7em;  height: 1.5em;` } ) ) + div.innerHTML;
+        prependTimerIcon( div, comp.action.timerIcon );
     }
 
     comp.dom = div;
@@ -4484,7 +5072,7 @@ function createUngroupedTimer( overlayId, contentArea, comp ) {
     // Create a method that will remove the component from the overlay.
     comp.removeComponent = () => {
         comp.dom.parentNode && comp.dom.parentNode.removeChild( comp.dom );
-        window.clearInterval( comp.intervalId );
+        stopTimerTick( comp );
         ArrayUtilities.remove( overlayInstances[ overlayId ].overlayComponents, f => f.instanceId == comp.instanceId );
     };
     
@@ -4493,6 +5081,211 @@ function createUngroupedTimer( overlayId, contentArea, comp ) {
     contentArea.appendChild( comp.dom );
     overlayInstances[ overlayId ].overlayComponents.push( comp );
 
+}
+
+
+
+
+
+
+
+
+
+
+/** @type {OverlayComponent[]} */
+const timerTickComponents = [];
+/** @type {number | null} */
+let timerTickIntervalId = null;
+
+/**
+ * Registers a timer component with the shared timer ticker.
+ *
+ * @param {OverlayComponent} comp The timer component.
+ * @param {() => void} tick The per-tick update function.
+ */
+function startTimerTick( comp, tick ) {
+    comp.tick = tick;
+    timerTickComponents.push( comp );
+    window.setTimeout( () => {
+        if ( timerTickComponents.includes( comp ) ) {
+            tick();
+        }
+    } );
+
+    if ( timerTickIntervalId === null ) {
+        timerTickIntervalId = window.setInterval( runTimerTicks, 250 );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Removes a timer component from the shared timer ticker and stops the ticker when no timers
+ * remain.
+ *
+ * @param {OverlayComponent} comp The timer component.
+ */
+function stopTimerTick( comp ) {
+    const index = timerTickComponents.indexOf( comp );
+
+    if ( index > -1 ) {
+        timerTickComponents.splice( index, 1 );
+    }
+
+    if ( timerTickComponents.length === 0 && timerTickIntervalId !== null ) {
+        window.clearInterval( timerTickIntervalId );
+        timerTickIntervalId = null;
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Updates every live timer component in a single pass.
+ */
+function runTimerTicks() {
+    timerTickComponents.slice().forEach( comp => {
+        if ( timerTickComponents.includes( comp ) ) {
+            try {
+                comp.tick();
+            } catch ( error ) {
+                console.error( error );
+            }
+        }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Sets the fill of a timer bar.
+ *
+ * @param {OverlayComponent} comp The timer component.
+ * @param {number} fraction The filled fraction, from 0 to 1.
+ * @param {boolean} jump When true, the bar moves without a transition.
+ */
+function setTimerBar( comp, fraction, jump ) {
+    const f = fraction > 0 ? Math.min( 1, fraction ) : 0;
+
+    if ( !jump && comp.barFraction === f ) {
+        return;
+    }
+
+    comp.barFraction = f;
+    const bar = comp.dom.querySelector( 'div.determinate' );
+
+    if ( jump ) {
+        bar.style.transition = 'none';
+        bar.style.transform = `scaleX( ${f} )`;
+        void bar.offsetWidth;
+        bar.style.transition = '';
+    } else {
+        bar.style.transform = `scaleX( ${f} )`;
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Sets the time label of a timer component when it differs from the last written text.
+ *
+ * @param {OverlayComponent} comp The timer component.
+ * @param {string} text The label text.
+ */
+function setTimerLabel( comp, text ) {
+    if ( comp.labelText !== text ) {
+        comp.labelText = text;
+        comp.dom.querySelector( 'span.time-remaining' ).textContent = text;
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Hides the timer when its action is hidden until ending soon or ended and the hide conditions
+ * are met.
+ *
+ * @param {OverlayComponent} comp The timer component.
+ * @returns {boolean} True when the timer was hidden.
+ */
+function applyTimerHidden( comp ) {
+    if ( !comp.action.hideTimer ) {
+        return false;
+    }
+
+    let doHide = true;
+
+    if ( comp.action.hideConditions?.length > 0 ) {
+        // A trigger phrase without named groups like (?<target>...) has no groups object, so treat
+        // it as having no variables instead of letting Object.keys throw.
+        const namedGroups = Object.keys( comp.matches?.groups ?? {} );
+
+        for ( let i = 0; i < comp.action.hideConditions.length; i++ ) {
+            const hideCondition = comp.action.hideConditions[ i ];
+
+            if ( hideCondition.operatorType === OperatorTypes.Equals ) {
+                // If it does not exist or the values do not match, then bad.
+                if ( namedGroups.indexOf( hideCondition.variableName ) === -1
+                    || !StringUtilities.compare( hideCondition.variableValue, comp.matches.groups[ hideCondition.variableName ] ) ) {
+                    doHide = false;
+                    break;
+                }
+
+            } else if ( hideCondition.operatorType === OperatorTypes.DoesNotEqual ) {
+                // If it exists and the value matches, then bad.
+                if ( namedGroups.indexOf( hideCondition.variableName ) > -1
+                    && StringUtilities.compare( hideCondition.variableValue, comp.matches.groups[ hideCondition.variableName ] ) ) {
+                    doHide = false;
+                    break;
+                }
+
+            }
+
+        }
+
+    }
+
+    if ( doHide ) {
+        comp.hidden = comp.action.hideTimer;
+        comp.dom.style.display = 'none';
+    }
+
+    return doHide;
 }
 
 
@@ -4534,59 +5327,24 @@ function applyTimerSettings( overlayId, contentArea, comp, group ) {
     comp.stopwatchState = 'running';
 
     if ( comp.start == null ) {
-        comp.dom.querySelector( 'span.time-remaining' ).innerHTML = `(??)&nbsp;`;
+        setTimerLabel( comp, '(??)\u00a0' );
     } else if ( overlayInstances[ overlayId ].showDuration || comp.action.showDuration ) {
-        comp.dom.querySelector( 'span.time-remaining' ).innerHTML = `(${comp.action.duration})&nbsp;`;
+        setTimerLabel( comp, `(${comp.action.duration})\u00a0` );
     } else {
-        comp.dom.querySelector( 'span.time-remaining' ).innerHTML = ``;
+        setTimerLabel( comp, '' );
     }
 
     // Update visibility
-    if ( comp.action.hideTimer ) {
-        let doHide = true;
-
-        if ( comp.action.hideConditions?.length > 0 ) {
-            let namedGroups = Object.keys( comp.matches?.groups );
-
-            for ( let i = 0; i < comp.action.hideConditions.length; i++ ) {
-                let hc = comp.action.hideConditions[ i ];
-
-                if ( hc.operatorType === OperatorTypes.Equals ) {
-                    // If it does not exist or the values do not match, then bad.
-                    if ( namedGroups.indexOf( hc.variableName ) === -1 || !StringUtilities.compare( hc.variableValue, comp.matches.groups[ hc.variableName ] ) ) {
-                        doHide = false;
-                        break;
-                    }
-
-                } else if ( hc.operatorType === OperatorTypes.DoesNotEqual ) {
-                    // If it exists and the value matches, then bad.
-                    if ( namedGroups.indexOf( hc.variableName ) > -1 && StringUtilities.compare( hc.variableValue, comp.matches.groups[ hc.variableName ] ) ) {
-                        doHide = false;
-                        break;
-                    }
-
-                }
-
-            }
-
-        }
-
-        if ( doHide ) {
-            comp.hidden = comp.action.hideTimer;
-            comp.dom.style.display = 'none';
-        }
-    }
+    applyTimerHidden( comp );
 
     // Setting the initial state of the determinate will prevent the progress 
     // bar from jumping from the end to the beginning when shown.
-    if ( comp.action.actionType === ActionTypes.Countdown || comp.action.actionType === ActionTypes.BeneficialTimer ) {
-        comp.dom.querySelector( 'div.determinate' ).style.width = `100%`;
-    } else {
-        comp.dom.querySelector( 'div.determinate' ).style.width = `0%`;
-    }
+    const startsFull = comp.action.actionType === ActionTypes.Countdown
+        || comp.action.actionType === ActionTypes.BeneficialTimer;
+    setTimerBar( comp, startsFull ? 1 : 0, true );
 
     // Set the update method.
-    comp.intervalId = startInterval( perf.wrap( 'renderer: timer update', () => {
+    startTimerTick( comp, perf.wrap( 'renderer: timer update', () => {
 
         let perc = 0;
         let infinite = false;
@@ -4646,21 +5404,21 @@ function applyTimerSettings( overlayId, contentArea, comp, group ) {
         if ( infinite ) {
             // Do nothing.
         } else if ( comp.action.actionType === ActionTypes.Countdown || comp.action.actionType === ActionTypes.BeneficialTimer ) {
-            comp.dom.querySelector( 'div.determinate' ).style.width = `${100 - ( perc * 100 )}%`;
+            setTimerBar( comp, 1 - perc );
         } else {
-            comp.dom.querySelector( 'div.determinate' ).style.width = `${perc * 100}%`;
+            setTimerBar( comp, perc );
         }
 
         if ( infinite ) {
-            comp.dom.querySelector( 'span.time-remaining' ).innerHTML = `(??)&nbsp;`;
+            setTimerLabel( comp, '(??)\u00a0' );
         } else if ( overlayInstances[ overlayId ].showDuration || comp.action.showDuration ) {
             if ( isStopwatch ) {
-                comp.dom.querySelector( 'span.time-remaining' ).innerHTML = `(${getDurationLabel( Math.round( comp.timeRemaining / 1000 ) )})&nbsp;`;
+                setTimerLabel( comp, `(${getDurationLabel( Math.round( comp.timeRemaining / 1000 ) )})\u00a0` );
             } else {
-                comp.dom.querySelector( 'span.time-remaining' ).innerHTML = `(${getDurationLabel( comp.timeRemaining )})&nbsp;`;
+                setTimerLabel( comp, `(${getDurationLabel( comp.timeRemaining )})\u00a0` );
             }
         } else {
-            comp.dom.querySelector( 'span.time-remaining' ).innerHTML = ``;
+            setTimerLabel( comp, '' );
         }
 
         const allowEndingSoon = [ ActionTypes.Timer, ActionTypes.Countdown, ActionTypes.BeneficialTimer, ActionTypes.DotTimer ].includes( comp.action.actionType );
@@ -4786,7 +5544,10 @@ function applyTimerSettings( overlayId, contentArea, comp, group ) {
             // When conditions met that require the timer be removed from the 
             // overlay, then call the remove comonponent method.
             
-            delayRemoveComponent( overlayId, comp );
+            // A timer with no ended actions has nothing left to show at zero, so remove it right
+            // away.
+            const plainEnd = !isStopwatch && !comp.action.remainAfterEnded && !comp.action.notifyWhenEnded && !comp.action.repeatTimer;
+            delayRemoveComponent( overlayId, comp, plainEnd ? 1 : undefined );
 
         } else if ( comp.timeRemaining <= 0 && comp.action.repeatTimer ) {
             
@@ -4799,7 +5560,7 @@ function applyTimerSettings( overlayId, contentArea, comp, group ) {
             }
         }
 
-    } ), 250 );
+    } ) );
 }
 
 
@@ -4857,6 +5618,67 @@ function resetTimerComponentClock( overlayId, comp, repeatCount ) {
 
     // Reset the start duration
     comp.start = new Date( comp.timestamp.getTime() + ( repeatCount * comp.action.duration ) * 1000 );
+    resetTimerComponentState( overlayId, comp );
+
+    return comp;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Restarts a running timer from the given time, as when the first damage of a DoT arrives.
+ *
+ * @param {OverlayComponent} comp The overlay component to restart.
+ * @param {Date} start The new start time.
+ */
+function restartTimerFromStart( comp, start ) {
+    if ( destroySchedule[ comp.instanceId ] ) {
+        window.clearTimeout( destroySchedule[ comp.instanceId ] );
+        destroySchedule[ comp.instanceId ] = null;
+    }
+
+    comp.timestamp = start;
+    comp.start = start;
+    comp.repeatCount = 0;
+    comp.endingAudioPlayed = false;
+    comp.endingCopied = false;
+    comp.endedAudioPlayed = false;
+    comp.endedCopied = false;
+    resetTimerComponentState( comp.overlayId, comp );
+
+    if ( !comp.hidden && applyTimerHidden( comp ) ) {
+        const overlayInstance = overlayInstances[ comp.overlayId ];
+        const groupName = getTimerGroupName( comp );
+
+        if ( overlayInstance?.groupByTarget ) {
+            overlayInstance.overlayGroups[ groupName ]?.updateVisibility();
+        }
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Resets the remaining time, sub action flags and styles of a timer component.
+ *
+ * @param {string} overlayId The id of the desired overlay.
+ * @param {OverlayComponent} comp The overlay component to reset.
+ */
+function resetTimerComponentState( overlayId, comp ) {
     comp.timeRemaining = comp.action.duration;
 
     // Reset the ending conditions
@@ -4884,7 +5706,9 @@ function resetTimerComponentClock( overlayId, comp, repeatCount ) {
         }
     }
 
-    return comp;
+    const startsFull = comp.action.actionType === ActionTypes.Countdown
+        || comp.action.actionType === ActionTypes.BeneficialTimer;
+    setTimerBar( comp, startsFull ? 1 : 0, true );
 }
 
 
@@ -4909,7 +5733,11 @@ function restartTimerComponent( overlayId, comp ) {
     if ( comp.action.restartBehavior === TimerRestartBehaviors.RestartOnDuplicate ) {
         
         if ( comp.action.actionType === ActionTypes.BeneficialTimer || comp.action.actionType === ActionTypes.DotTimer ) {
-            destroyComponents( overlayId, c => c.action.actionId == comp.action.actionId && c.matches.groups?.target === comp.matches.groups?.target );
+            destroyComponents(
+                overlayId,
+                existing => existing.action.actionId === comp.action.actionId
+                    && existing.matches?.groups?.target === comp.matches?.groups?.target
+            );
 
         } else if ( comp.action.actionType === ActionTypes.Timer || comp.action.actionType === ActionTypes.Countdown ) {
             // If a timer's displayText property was not supplied by the user, 
@@ -5479,19 +6307,6 @@ function createElement( tagName, id ) {
 
 
 
-/**
- * Executes fn and sets an interval for continuous execution.
- * 
- * @returns {number} Returns the interval id.
- * 
- * @param {() => void} fn The interval function.
- * @param {number} delay The delay, in milliseconds.
- */
-function startInterval(fn, delay) {
-    window.setTimeout( fn );
-    return window.setInterval( fn, delay );
-}
-
 
 
 
@@ -5543,6 +6358,11 @@ function clearAll() {
 }
 
 // Performance taps (no-ops unless Nag is started with --perf; see utilities/perf.js).
+// These counts are read every 5 seconds, to see how much the overlay window has to draw.
+perf.sample( 'renderer: DOM nodes', () => document.getElementsByTagName( '*' ).length );
+perf.sample( 'renderer: running CSS animations', () => document.getAnimations().length );
+perf.sample( 'renderer: active timers', () => timerTickComponents.length );
+perf.sample( 'renderer: floating combat text elements', () => document.getElementsByClassName( 'fct-values' ).length );
 render = perf.wrap( 'renderer: render', render );
 renderFct = perf.wrap( 'renderer: render FCT', renderFct );
 renderFct2 = perf.wrap( 'renderer: render FCT2', renderFct2 );

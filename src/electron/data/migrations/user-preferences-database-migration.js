@@ -3,11 +3,12 @@ const { DpsMeterSettings } = require( '../models/combat-parser' );
 const { UserPreferencesStoreModel, StyleProperties, QuickShareAuthorListTypes } = require( '../models/common' );
 const { FctStylesModel } = require( '../models/fct' );
 const { backupDatafile } = require( './backup-data-file' );
+const { defaultKeepVisibleProgramNames } = require( '../../utilities/overlay-visibility' );
 const customAlphabet = require( 'nanoid' ).customAlphabet;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
-const currentUserPreferencesDbVersion = 11;
+const currentUserPreferencesDbVersion = 12;
 
 /**
  * 
@@ -158,6 +159,16 @@ function executeDataMigration( data ) {
         }
 
         data.version = 11;
+
+    }
+    if ( !data.version || data.version < 12 ) {
+
+        // Add the settings for hiding the overlays while EverQuest is not in front. A value
+        // that is already saved stays.
+        data.hideOverlaysWhenUnfocused = data.hideOverlaysWhenUnfocused ?? false;
+        data.keepOverlaysVisibleProgramNames = data.keepOverlaysVisibleProgramNames ?? defaultKeepVisibleProgramNames;
+
+        data.version = 12;
 
     }
     

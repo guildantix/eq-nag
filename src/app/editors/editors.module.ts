@@ -22,12 +22,13 @@ import { TriggerActionSpeakComponent } from './trigger-action-speak/trigger-acti
 import { TriggerActionsComponent } from './trigger-actions/trigger-actions.component';
 import { TriggerClassesComponent } from './trigger-classes/trigger-classes.component';
 import { StylePropertiesComponent } from './style-properties/style-properties.component';
-import { TriggerActionDeathRecapComponent } from './trigger-action-death-recap/trigger-action-death-recap.component';
+import { TriggerActionFeaturesComponent } from './trigger-action-features/trigger-action-features.component';
 import { WebComponentsModule } from '../web-components/web-components.module';
 import { CoreModule } from '../core/core.module';
 import { TriggerActionScreenGlowComponent } from './trigger-action-screen-glow/trigger-action-screen-glow.component';
 import { TriggerActionStopwatchComponent } from './trigger-action-stopwatch/trigger-action-stopwatch.component';
-import { GamePreviewComponent } from './game-preview/game-preview.component';
+import { PreviewBackgroundComponent } from './preview-background/preview-background.component';
+import { TimerOverlayPreviewComponent } from './timer-overlay-preview/timer-overlay-preview.component';
 import { TriggerActionListComponent } from './trigger-action-list/trigger-action-list.component';
 import { TriggerHotkeysComponent } from './trigger-hotkeys/trigger-hotkeys.component';
 import { PipesModule } from '../pipes/pipes.module';
@@ -61,10 +62,11 @@ import { PipesModule } from '../pipes/pipes.module';
         TriggerActionSpeakComponent,
         TriggerActionsComponent,
         StylePropertiesComponent,
-        TriggerActionDeathRecapComponent,
+        TriggerActionFeaturesComponent,
         TriggerActionScreenGlowComponent,
         TriggerActionStopwatchComponent,
-        GamePreviewComponent,
+        PreviewBackgroundComponent,
+        TimerOverlayPreviewComponent,
         TriggerHotkeysComponent,
     ],
     declarations: [
@@ -83,11 +85,12 @@ import { PipesModule } from '../pipes/pipes.module';
         TriggerActionSpeakComponent,
         TriggerActionsComponent,
         StylePropertiesComponent,
-        TriggerActionDeathRecapComponent,
+        TriggerActionFeaturesComponent,
         TriggerActionScreenGlowComponent,
         TriggerActionStopwatchComponent,
-        GamePreviewComponent,
+        PreviewBackgroundComponent,
         TriggerActionListComponent,
+        TimerOverlayPreviewComponent,
         TriggerHotkeysComponent,
     ],
     providers: [],

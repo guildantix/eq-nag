@@ -9,13 +9,15 @@ const { StyleProperties, LogMaintenanceRules, LogMaintenanceHistory, UserPrefere
 const archiver = require( 'archiver' );
 const FsUtilities = require( '../utilities/file-system' );
 const LogBootstrapper = require( "../log-bootstrap" );
-const { DeathRecapPreferences } = require( '../data/models/death-recap' );
+const { DeathRecapPreferences, resolveDeathRecapPreferences } = require( '../data/models/death-recap' );
+const { PushRecapPreferences, sanitizeHiddenProcTexts, sanitizePushTabView } = require( '../data/models/push-recap' );
 const { QuickShareAuthorListTypes } = require( '../data/models/common' );
 const { GinaToNagOverlay } = require( "./models/trigger" );
 const log = require( 'electron-log' );
 const { DpsMeterSettings } = require( "./models/combat-parser" );
 const { migrateUserPreferencesData } = require( "./migrations/user-preferences-database-migration" );
 const { FileReadDelays } = require( "./models/core" );
+const { defaultKeepVisibleProgramNames, parseKeepVisibleProgramNames } = require( '../utilities/overlay-visibility' );
 
 const possibleEqFolders = [
     '\\users\\public\\Everquest',
@@ -80,6 +82,12 @@ class UserPreferencesStore extends Store {
      */
     #data;
 
+    /** The saved program list last checked, so the list is validated once, not on every read. */
+    #checkedProgramNames = undefined;
+
+    /** The result of checking #checkedProgramNames: the list, or the default when it is invalid. */
+    #validProgramNames = defaultKeepVisibleProgramNames;
+
     /** @type {booleana} This will only be true when the user preferences database file is not found.  This is set by having the default for the user preferences. */
     get setup() {
         return this.#data.setup === true;
@@ -143,6 +151,138 @@ class UserPreferencesStore extends Store {
         this.storeDataFile( this.#data );
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * The Push Recap pop-up settings.
+     *
+     * @type {PushRecapPreferences}
+     */
+    get pushRecap() {
+        return this.#data.pushRecap;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Stores the Push Recap pop-up settings.
+     *
+     * @param {PushRecapPreferences} val The settings to store.
+     */
+    set pushRecap( val ) {
+        this.#data.pushRecap = val;
+        this.storeDataFile( this.#data );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the push recap messages that are hidden from the proc tables.
+     *
+     * @returns {string[]} The messages.
+     */
+    get hiddenProcTexts() {
+        return sanitizeHiddenProcTexts( this.#data.pushRecap?.hiddenProcTexts );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Hides or shows a push recap message, or shows all of them.
+     *
+     * @returns {string[]} The hidden messages.
+     *
+     * @param {{ text?: string, hidden?: boolean, clear?: boolean }} change The change.
+     */
+    changeHiddenProcTexts( change ) {
+        const texts = change?.clear === true ? [] : this.hiddenProcTexts.filter( t => t !== change?.text );
+        if ( change?.clear !== true && change?.hidden === true ) {
+            texts.push( change.text );
+        }
+        const prefs = Object.assign( new PushRecapPreferences(), this.#data.pushRecap );
+        prefs.hiddenProcTexts = sanitizeHiddenProcTexts( texts );
+        this.pushRecap = prefs;
+        return prefs.hiddenProcTexts;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns what the Push tab remembers: its damage sliders and table sorts.
+     *
+     * @returns {import( './models/push-recap' ).PushTabView} The view.
+     */
+    get pushTabView() {
+        return sanitizePushTabView( this.#data.pushRecap?.tabView );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Stores what the Push tab remembers, leaving the other Push Recap settings as they are.
+     *
+     * @returns {import( './models/push-recap' ).PushTabView} The stored view.
+     *
+     * @param {any} view The view to store.
+     */
+    changePushTabView( view ) {
+        const prefs = Object.assign( new PushRecapPreferences(), this.#data.pushRecap );
+        prefs.tabView = sanitizePushTabView( view );
+        this.pushRecap = prefs;
+        return prefs.tabView;
+    }
+
+
+
+
+
+
+
+
+
+
     /** @type {string} */
     get detrimentalOverlayId() {
         return this.#data.detrimentalOverlayId;
@@ -188,34 +328,40 @@ class UserPreferencesStore extends Store {
         this.storeDataFile( this.#data );
     }
 
+    // Older or hand-edited profiles may have no saved window size, so the
+    // bounds object is created on the first write of any of the four values.
     get windowHeight() {
-        return this.#data.windowBounds.height;
+        return this.#data.windowBounds?.height;
     }
     set windowHeight( val ) {
+        this.#data.windowBounds ??= {};
         this.#data.windowBounds.height = val;
         this.storeDataFile( this.#data );
     }
 
     get windowWidth() {
-        return this.#data.windowBounds.width;
+        return this.#data.windowBounds?.width;
     }
     set windowWidth( val ) {
+        this.#data.windowBounds ??= {};
         this.#data.windowBounds.width = val;
         this.storeDataFile( this.#data );
     }
 
     get windowX() {
-        return this.#data.windowBounds.x;
+        return this.#data.windowBounds?.x;
     }
     set windowX( val ) {
+        this.#data.windowBounds ??= {};
         this.#data.windowBounds.x = val;
         this.storeDataFile( this.#data );
     }
 
     get windowY() {
-        return this.#data.windowBounds.y;
+        return this.#data.windowBounds?.y;
     }
     set windowY( val ) {
+        this.#data.windowBounds ??= {};
         this.#data.windowBounds.y = val;
         this.storeDataFile( this.#data );
     }
@@ -504,6 +650,102 @@ class UserPreferencesStore extends Store {
         this.storeDataFile( this.#data );
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * Whether the overlays hide while EverQuest is not in front. Off unless the player turns it
+     * on, so a file without the value reads as off. Migration 12 adds the value to older files.
+     *
+     * @type {boolean}
+     */
+    get hideOverlaysWhenUnfocused() {
+        return this.#data.hideOverlaysWhenUnfocused === true;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves whether the overlays hide while EverQuest is not in front.
+     *
+     * @param {boolean} val True to hide them.
+     */
+    set hideOverlaysWhenUnfocused( val ) {
+        this.#data.hideOverlaysWhenUnfocused = val === true;
+        this.storeDataFile( this.#data );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The names of the programs that keep the overlays on screen, separated by |. A saved list
+     * that is not valid falls back to the default. The check runs only when the saved text
+     * changes, because the overlay visibility check reads this every 100 ms.
+     *
+     * @type {string}
+     */
+    get keepOverlaysVisibleProgramNames() {
+        const savedNames = this.#data.keepOverlaysVisibleProgramNames;
+        if ( savedNames !== this.#checkedProgramNames ) {
+            const isSavedListValid = typeof savedNames === 'string' && parseKeepVisibleProgramNames( savedNames ).isValid;
+            this.#checkedProgramNames = savedNames;
+            this.#validProgramNames = isSavedListValid ? savedNames : defaultKeepVisibleProgramNames;
+        }
+        return this.#validProgramNames;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves the names of the programs that keep the overlays on screen. A wrong list is dropped,
+     * so the last valid list stays in use.
+     *
+     * @param {string} val The names separated by |.
+     */
+    set keepOverlaysVisibleProgramNames( val ) {
+        if ( !parseKeepVisibleProgramNames( val ).isValid ) {
+            return;
+        }
+        this.#data.keepOverlaysVisibleProgramNames = val.trim();
+        this.storeDataFile( this.#data );
+    }
+
+
+
+
+
+
+
+
+
+
     /** @type {SharedTriggerPermissions} */
     get sharedTriggerPermissions() {
         return this.#data.sharedTriggerPermissions ?? new SharedTriggerPermissions();
@@ -519,6 +761,80 @@ class UserPreferencesStore extends Store {
     }
     set dpsWindowPosition( val ) {
         this.#data.dpsWindowPosition = val;
+        this.storeDataFile( this.#data );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The position and size of the Roll Tracker overlay window.
+     *
+     * @type {import('electron').Rectangle}
+     */
+    get rollTrackerPosition() {
+        return this.#data.rollTrackerPosition;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Stores the position and size of the Roll Tracker overlay window.
+     *
+     * @param {import('electron').Rectangle} val The window bounds.
+     */
+    set rollTrackerPosition( val ) {
+        this.#data.rollTrackerPosition = val;
+        this.storeDataFile( this.#data );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * The Roll Tracker settings the user changed; settings not stored here use their defaults.
+     *
+     * @type {import('../roll-tracker').RollTrackerSettings}
+     */
+    get rollTrackerSettings() {
+        return this.#data.rollTrackerSettings;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Stores the Roll Tracker settings the user changed.
+     *
+     * @param {import('../roll-tracker').RollTrackerSettings} val The changed settings.
+     */
+    set rollTrackerSettings( val ) {
+        this.#data.rollTrackerSettings = val;
         this.storeDataFile( this.#data );
     }
 
@@ -868,18 +1184,22 @@ class UserPreferencesStore extends Store {
                 event.sender.send( 'settings:get:everquest-folder', this.#data.everquestInstallFolder );
             } else {
                 get_win_drives( drives => {
-                    this.#data.everquestInstallFolder = null;
+                    let foundFolder = null;
 
                     drives.forEach( drive => {
                         possibleEqFolders.forEach( eqFolder => {
                             if ( fs.existsSync( drive + eqFolder + '\\LaunchPad.exe' ) ) {
-                                this.#data.everquestInstallFolder = drive + eqFolder;
+                                foundFolder = drive + eqFolder;
                             }
                         } );
                     } );
 
-                    this.storeDataFile( this.#data );
-                    event.sender.send( 'settings:get:everquest-folder', this.#data.everquestInstallFolder );
+                    // A picked folder survives an offline drive; only a found install replaces it.
+                    if ( foundFolder !== null ) {
+                        this.#data.everquestInstallFolder = foundFolder;
+                        this.storeDataFile( this.#data );
+                    }
+                    event.sender.send( 'settings:get:everquest-folder', foundFolder );
                 } );
             }
         } );
@@ -917,7 +1237,18 @@ class UserPreferencesStore extends Store {
         } );
 
         ipcMain.on( 'settings:get:deathRecap', ( event ) => {
-            event.sender.send( 'settings:get:deathRecap', this.deathRecap );
+            event.sender.send( 'settings:get:deathRecap', resolveDeathRecapPreferences( this.deathRecap ) );
+        } );
+
+        ipcMain.on( 'settings:set:pushRecap', ( event, pushRecap ) => {
+            this.pushRecap = Object.assign( {}, pushRecap, { hiddenProcTexts: this.hiddenProcTexts, tabView: this.pushTabView } );
+            if ( mainWindowRef.reference !== null && mainWindowRef.reference !== undefined && !mainWindowRef.reference.isDestroyed() ) {
+                mainWindowRef.reference.webContents.send( 'settings:changed:pushRecap', this.pushRecap );
+            }
+        } );
+
+        ipcMain.on( 'settings:get:pushRecap', ( event ) => {
+            event.sender.send( 'settings:get:pushRecap', this.pushRecap );
         } );
 
         ipcMain.on( 'settings:set:detrimentalOverlayId', ( event, detrimentalOverlayId ) => {
@@ -983,21 +1314,22 @@ class UserPreferencesStore extends Store {
         } );
 
         ipcMain.on( 'settings:download-log', () => {
-            let logPath = path.join( this.userDataPath, 'logs', 'main.log' );
+            const logPath = path.join( this.userDataPath, 'logs', 'main.log' );
 
             if ( fs.existsSync( logPath ) ) {
-                let logZip = path.join( this.userDataPath, 'log.zip' );
-                let output = fs.createWriteStream( logZip );
-                let zip = archiver( 'zip' );
+                const filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-log.zip`;
+                const logZip = path.join( this.userDataPath, filename );
+                const output = fs.createWriteStream( logZip );
+                const zip = archiver( 'zip' );
                 
                 output.on( 'close', () => {
 
-                    let options = {
+                    const options = {
                         //Placeholder 1
                         title: "EQ Nag - Log File",
                 
                         //Placeholder 2
-                        defaultPath: "nag-log.zip",
+                        defaultPath: filename,
                 
                         //Placeholder 4
                         buttonLabel: "Save Log File",
@@ -1029,20 +1361,20 @@ class UserPreferencesStore extends Store {
         } );
 
         ipcMain.on( 'settings:download-data-files', () => {
-            let dataPath = path.join( this.userDataPath, 'migrations_backup' );
+            const dataPath = path.join( this.userDataPath, 'migrations_backup' );
 
             if ( !fs.existsSync( dataPath ) ) {
                 fs.mkdirSync( dataPath );
             }
 
-            let filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_full-backup.zip`;
-            let dataZip = path.join( this.userDataPath, filename );
-            let output = fs.createWriteStream( dataZip );
-            let zip = archiver( 'zip' );
+            const filename = `${FsUtilities.getFileTimestamp( undefined, 'backup' )}_EQNag-full-backup.zip`;
+            const dataZip = path.join( this.userDataPath, filename );
+            const output = fs.createWriteStream( dataZip );
+            const zip = archiver( 'zip' );
                 
             output.on( 'close', () => {
 
-                let options = {
+                const options = {
                     //Placeholder 1
                     title: "EQ Nag - Data Backup",
                 

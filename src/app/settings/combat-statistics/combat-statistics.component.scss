@@ -1,14 +1,40 @@
+@use '../../scrollbar.mixins' as scrollbar;
+
+.section-heading {
+    margin: 0 0 8px;
+    padding: 0;
+    font-size: 16px;
+    font-weight: 500;
+    text-align: left;
+}
+
 .players-table,
 .pets-table,
 .npcs-table {
-    width: unset;
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
 
     tr {
         th {
             font-weight: 500;
             opacity: 0.6;
+            text-align: left;
+            padding: 4px 8px;
         }
         td {
+            padding: 0 8px;
+            height: 40px;
+            vertical-align: middle;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+
+            &:last-child {
+                width: 48px;
+                text-align: right;
+            }
+
             .dim {
                 opacity: 0.4;
 
@@ -50,12 +76,32 @@
     }
 }
 
+.players-table {
+    width: 470px;
+
+    th:nth-child(1) { width: 200px; }
+    th:nth-child(2) { width: 130px; }
+    th:nth-child(3) { width: 80px; }
+    th:nth-child(4) { width: 60px; }
+}
+
+.pets-table {
+    width: 420px;
+
+    th:nth-child(1) { width: 170px; }
+    th:nth-child(2) { width: 190px; }
+    th:nth-child(3) { width: 60px; }
+}
+
+.npcs-table {
+    width: 360px;
+
+    th:nth-child(1) { width: 300px; }
+    th:nth-child(2) { width: 60px; }
+}
+
 :host ::ng-deep {
 
-    .mat-tab-label-content {
-        text-transform: capitalize;
-    }
-    
     .players-table,
     .pets-table,
     .npcs-table {
@@ -89,17 +135,6 @@
     flex-flow: row wrap;
     align-items: flex-start;
 
-    h1, h2 {
-        font-weight: 100;
-        padding: 0;
-    }
-    h1 {
-        margin: 10px 15px;
-    }
-    h2 {
-        margin: 3px 15px;
-    }
-
     .server-search {
         width: 100%;
         margin: 10px;
@@ -121,12 +156,19 @@
 
     .server-content-panel {
         margin: 10px;
+        padding: 16px;
+        flex: 1 1 320px;
         background-color: #3a3a3a;
 
         .server-content-panel-header {
             display: flex;
             flex-flow: row nowrap;
             align-items: center;
+            min-height: 48px;
+
+            .section-heading {
+                margin: 0;
+            }
 
             .spacer {
                 flex: 1 1 auto;
@@ -147,11 +189,10 @@
     }
 
     h2 {
-        font-weight: 100;
+        font-weight: 500;
         opacity: 0.9;
         margin: 0 1em;
-        padding-bottom: 6px;
-        font-size: 22px;
+        font-size: 16px;
         padding-bottom: 4px;
         position: relative;
         padding-right: 11px;
@@ -202,6 +243,7 @@
         max-height: 200px;
         overflow-y: auto;
         overflow-x: hidden;
+        @include scrollbar.nag-scrollbar;
         -webkit-overflow-scrolling: touch;
         -ms-overflow-style: -ms-autohiding-scrollbar;
         -webkit-box-shadow: 0 2px 5px 0 rgba(0, 0, 0, 0.26);

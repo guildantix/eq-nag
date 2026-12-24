@@ -3,7 +3,7 @@
         <mat-toolbar class="titlebar" color="default">
             <span>Trigger Library</span>
             <span class="spacer"></span>
-            <button mat-icon-button aria-label="Exit GINA import" (click)="closeModal()">
+            <button mat-icon-button aria-label="Close the Trigger Library" (click)="closeModal()">
                 <mat-icon>clear</mat-icon>
             </button>
         </mat-toolbar>
@@ -16,8 +16,8 @@
             </div>
             <div class="tab-content" *ngIf="!loadingLibrary">
 
-                <div class="ft-row">
-                    <div class="ft-item" style="margin: 3px; width: 32%;">
+                <div class="library-panes">
+                    <div class="categories-pane nag-scrollbar">
                         <div class="ft-content">
 
                             <div class="trigger-categories-header">
@@ -32,8 +32,8 @@
 
                         </div>
                     </div>
-                    <div class="ft-item" style="flex: 1 1;">
-                        <div class="ft-content" style="min-height: 500px; padding: 25px;">
+                    <div class="content-pane nag-scrollbar">
+                        <div class="ft-content" [ngClass]="{'package-view': showDetailsModel}">
                             
                             <ng-template [ngIf]="showNewTrigger">
                                 <app-new-trigger-package (triggerPackage)="onNewPackage($event)" [authorId]="author?.authorId" [selectedCategory]="selectedCategory" [newPackage]="true"></app-new-trigger-package>
@@ -42,8 +42,7 @@
                                 <app-new-trigger-package (triggerPackage)="onSavePackage($event)" [authorId]="author?.authorId" [selectedCategory]="selectedCategory" [newPackage]="false" [packageId]="editPackageId"></app-new-trigger-package>
                             </ng-template>
                             <ng-template [ngIf]="showDetailsModel">
-                                <div><button mat-button class="back-to-list-btn color-green" (click)="showBrowsePackages()"><mat-icon style="transform: rotate(180deg)">forward</mat-icon> Back to List</button></div>
-                                <app-trigger-package-details [packageId]="viewPackageId" (editPackageId)="showEditPackage($event)" (onPackageDeleted)="showBrowsePackages()"></app-trigger-package-details>
+                                <app-trigger-package-details [packageId]="viewPackageId" [versionId]="viewVersionId" (backRequested)="showBrowsePackages()" (editPackageId)="showEditPackage($event)" (onPackageDeleted)="onPackageDeletedFromDetails()"></app-trigger-package-details>
                             </ng-template>
                             <ng-template [ngIf]="showBrowse">
                                 <div style="display: flex; align-items: center;">
@@ -53,14 +52,14 @@
                                 <div *ngIf="showTagSelector">
                                     <mat-form-field style="width: 100%">
                                         <mat-label>Tags</mat-label>
-                                        <mat-select [(ngModel)]="tags" name="tagsSelector" multiple>
+                                        <mat-select [ngModel]="tags" (ngModelChange)="onTagsChanged( $event )" name="tagsSelector" multiple>
                                             <mat-option *ngFor="let tag of tagOptions" [value]="tag">{{tag}}</mat-option>
                                         </mat-select>
                                       </mat-form-field>
                                 </div>
                                 <div>
 
-                                    <table mat-table #overlaysTable="matTable" style="width: 100%;" [dataSource]="filteredPackages">
+                                    <table mat-table #overlaysTable="matTable" style="width: 100%;" [dataSource]="visiblePackages" [trackBy]="trackByPackageId">
                 
                                         <ng-container matColumnDef="name">
                                             <th mat-header-cell *matHeaderCellDef style="padding-left: 15px;">
@@ -86,12 +85,12 @@
                                         </ng-container>
                 
                                         <ng-container matColumnDef="updated">
-                                            <th mat-header-cell *matHeaderCellDef style="padding-left: 15px; width: 100px;"> Last Updated </th>
-                                            <td mat-cell *matCellDef="let element; let i = index" style="padding-left: 15px; width: 100px;"> <span title="{{element.timestamp | date:'medium'}}">{{element.timestamp | date:'shortDate'}}</span> </td>
+                                            <th mat-header-cell *matHeaderCellDef style="padding-left: 15px; width: 140px;"> Last Updated </th>
+                                            <td mat-cell *matCellDef="let element; let i = index" style="padding-left: 15px; width: 140px;"> <span>{{formatTimestamp( element.timestamp )}}</span> </td>
                                         </ng-container>
                 
                                         <tr mat-header-row *matHeaderRowDef="['name', 'author', 'updated']"></tr>
-                                        <tr mat-row *matRowDef="let element; columns: ['name', 'author', 'updated'];" class="package-row" (click)="showTriggerDetails(element.triggerPackageId)"></tr>
+                                        <tr mat-row *matRowDef="let element; columns: ['name', 'author', 'updated'];" class="package-row" (click)="showTriggerDetails(element.triggerPackageId, element.versionId)"></tr>
 
                                     </table>
 

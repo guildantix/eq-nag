@@ -1,7 +1,7 @@
 import { Injectable, NgZone, OnDestroy } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { ConfirmDialogComponent } from './confirm-dialog/confirm-dialog.component';
-import { ExternalDataSources, OverlayWindowModel, QuickShareFileModel, QuickShareMetaModel, ScrapedSpell, TriggerAction, TriggerCondition, TriggerFolder, TriggerHotkey, TriggerModel } from '../core.model';
+import { ExternalDataSources, FctCombatGroup, OverlayWindowModel, QuickShareFileModel, QuickShareMetaModel, ScrapedSpell, TriggerAction, TriggerCondition, TriggerFolder, TriggerHotkey, TriggerModel } from '../core.model';
 import { Observable, Observer } from 'rxjs';
 import { OverlayDetailsDialogComponent } from './overlay-details-dialog/overlay-details-dialog.component';
 import { TriggerActionWizardModalComponent } from './trigger-action-wizard-modal/trigger-action-wizard-modal.component';
@@ -184,6 +184,7 @@ export class DialogService {
      * @param yesText The description of the action taken when the user confirms the question.
      * @param noText The description of the action taken when the user declines the question.
      * @param cancelText The description of the action taken when the user declines the question. If no value is provided, the cancel button is not rendered.
+     * @param title The dialog title. Defaults to Confirm when not provided.
      */
     public showConfirmationDialog(
         message: string | ( string | ColoredString )[],
@@ -191,12 +192,14 @@ export class DialogService {
         cancelText: string | null = null,
         size: 'narrow' | 'normal' | 'wide' = 'normal',
         moreInfo: () => void | null = null,
-        buttonTexts: { 'Yes'?: string, 'No'?: string, 'Cancel'?: string } = null
+        buttonTexts: { 'Yes'?: string, 'No'?: string, 'Cancel'?: string } = null,
+        title: string | null = null
     ): Observable<boolean | null> {
         size = size ? size : 'normal';
         let dialogRef: MatDialogRef<ConfirmDialogComponent, boolean | null> = this.dialog.open<ConfirmDialogComponent, any, boolean | null>( ConfirmDialogComponent, {
             width: size === 'narrow' ? '450px' : size === 'wide' ? '650px' : '550px',
             data: {
+                title: title,
                 message: message,
                 yesMessage: yesText,
                 noMessage: noText,
@@ -674,9 +677,9 @@ export class DialogService {
 
 
     /**
-     * Asks for the EQ Spell Resources page of a spell.
+     * Asks for the EQResource page of a spell.
      * 
-     * @returns The EQ Spell Resources url, or null if cancelled.
+     * @returns The EQResource Spell url, or null if cancelled.
      */
     public showEqsrUrlDialog(): Observable<string | null> {
         return this.dialog.open<EqsrUrlDialogComponent, void, string>( EqsrUrlDialogComponent, {
@@ -733,8 +736,11 @@ export class DialogService {
      * @param options The available options.
      * @param label Placeholder/label for the input.
      * @param hint Any additional information related to the request and how to fulfill it.
+     * @param showAllOptionsWhenEmpty Shows all options while the input is empty.
+     * @returns The text that the user confirmed, or null after a cancel.
      */
-    public showAutocompleteDialog( title: string, message: string | string[], options: string[], label?: string, hint?: string, ): Observable<string> {
+    public showAutocompleteDialog( title: string, message: string | string[], options: string[], label?: string, hint?: string,
+        showAllOptionsWhenEmpty: boolean = false ): Observable<string> {
         let data: AutocompleteDialogModel = new AutocompleteDialogModel();
         
         data.title = title;
@@ -742,6 +748,7 @@ export class DialogService {
         data.label = label;
         data.hint = hint;
         data.options = options;
+        data.showAllOptionsWhenEmpty = showAllOptionsWhenEmpty;
 
         return this.dialog.open<AutoCompleteDialogComponent, any, string>( AutoCompleteDialogComponent, {
             width: '450px',
@@ -897,18 +904,22 @@ export class DialogService {
      * @param title The dialog title.
      * @param message The message(s) to display to the user.
      */
-    public showErrorDialog( title: string, message: string | ( string | ColoredString )[] ): void {
+    public showErrorDialog( title: string, message: string | ( string | ColoredString )[] ): Observable<any> {
         let data: NotificationDialogModel = new NotificationDialogModel();
-        
+
         data.title = title;
         data.message = message;
         data.notificationType = NotificationTypes.Error;
 
-        this.dialog.open( NotificationDialogComponent, {
+        const closed = this.dialog.open( NotificationDialogComponent, {
             width: '450px',
             data: data,
             panelClass: 'app-dialog',
-        } ).afterClosed().subscribe();
+        } ).afterClosed();
+
+        closed.subscribe();
+
+        return closed;
     }
     
 
@@ -1031,9 +1042,17 @@ export class DialogService {
      * 
      * @returns Returns the user overlay reassignment details.
      * 
-     * @param missingOverlay The overlay that is missing.
+     * @param overlay The overlay that is being reassigned or deleted.
+     * @param overlayUses The trigger actions that use the overlay.
+     * @param showDeleteWarning True when the overlay is about to be deleted.
+     * @param combatGroups The Floating Combat Text groups that use the overlay.
      */
-    public showOverlayReassignment( overlay: OverlayWindowModel, overlayUses: ActionOverlayUseModel[], showDeleteWarning?: boolean ): Observable<OverlayReassignments> {
+    public showOverlayReassignment(
+        overlay: OverlayWindowModel,
+        overlayUses: ActionOverlayUseModel[],
+        showDeleteWarning?: boolean,
+        combatGroups?: FctCombatGroup[],
+    ): Observable<OverlayReassignments> {
         let af =  this.dialog.open<ActionOverlayReassignmentDialogComponent, ActionOverlayReviewModel, OverlayReassignments>( ActionOverlayReassignmentDialogComponent, {
             width: '750px',
             data: {
@@ -1041,6 +1060,7 @@ export class DialogService {
                 actionUses: _.orderBy( overlayUses, [ f => f.trigger.triggerId, f => f.actionId ], [ 'asc', 'asc' ] ),
                 showDeleteWarning: showDeleteWarning === true,
                 hideReassignment: false,
+                combatGroups: combatGroups ?? [],
             },
             panelClass: 'app-dialog',
         } ).afterClosed();
@@ -1075,11 +1095,11 @@ export class DialogService {
 
 
     /**
-     * Opens the overlay use details and reassignment modal.
+     * Opens the modal that assigns an overlay to trigger actions whose overlay is missing.
      * 
      * @returns Returns the user overlay reassignment details.
      * 
-     * @param missingOverlay The overlay that is missing.
+     * @param overlayUses The trigger actions whose overlay is missing and must be assigned.
      */
     public showOverlayAssignment( overlayUses: ActionOverlayUseModel[] ): Observable<OverlayReassignments> {
         let af =  this.dialog.open<ActionOverlayReassignmentDialogComponent, ActionOverlayReviewModel, OverlayReassignments>( ActionOverlayReassignmentDialogComponent, {
@@ -1089,6 +1109,7 @@ export class DialogService {
                 actionUses: _.orderBy( overlayUses, [ f => f.trigger.triggerId, f => f.actionId ], [ 'asc', 'asc' ] ),
                 showDeleteWarning: false,
                 hideReassignment: true,
+                combatGroups: [],
             },
             panelClass: 'app-dialog',
         } ).afterClosed();

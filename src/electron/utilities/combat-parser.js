@@ -28,7 +28,33 @@ const {
 const { FctModel } = require( '../data/models/fct' );
 const { CharacterModel } = require( '../data/models/character' );
 const { nagLog, nagException } = require( './nag-console' );
-const { getEverQuestClassName, getEverQuestClassFromTitle, getEverQuestClassAbbreviation } = require( './everquest' );
+const { getEverQuestClassName, getEverQuestClassFromTitle, getEverQuestClassAbbreviation, whoLineRegex } = require( './everquest' );
+
+/** Most encounter ids from other players kept for one encounter. */
+const maxExternalEncounterIds = 200;
+
+/** Most closed encounter ids of other players remembered. */
+const maxClosedExternalEncounterIds = 1000;
+
+/**
+ * Receives the death recap data, or null and the reason it could not be built.
+ * Exactly one call is made, so a window waiting on it never spins forever.
+ * 
+ * @callback DeathRecapCallback
+ * @param {any} data The death recap model, or null on failure.
+ * @param {{ kind: 'no-death' | 'open-failed' | 'failed', message: string }} [error] Why it failed.
+ * @returns {void}
+ */
+
+/**
+ * Receives the deaths found in a log file. When the file cannot be read it gets an empty list
+ * and the error, so callers never wait forever.
+ * 
+ * @callback DeathSearchCallback
+ * @param {LogFileLocation[]} found The deaths found.
+ * @param {{ kind: 'open-failed' | 'failed', message: string }} [error] Why it could not be read.
+ * @returns {void}
+ */
 
 const playerNpcInteractionTimeoutMs = 2000;
 const npcTimeoutMs = 8000;
@@ -120,6 +146,34 @@ const executCombatRgx = ( rgx, logLine ) => {
 
 
 /**
+ * Tells whether the bracketed hit tag text contains the given tag as a whole tag.
+ * A plain substring check cannot tell "Rampage" from "Wild Rampage", so the tag
+ * must be delimited by whitespace or the ends of the text.
+ * Example tag text: "Strikethrough Crippling Blow".
+ * 
+ * @returns {boolean} True if the tag text contains the whole tag.
+ * 
+ * @param {string | undefined} modifiers The text between the brackets at the end of the log line.
+ * @param {string} tag The whole tag to look for, e.g. "Crippling Blow".
+ */
+const hasModifierTag = ( modifiers, tag ) => {
+    if ( modifiers === undefined || modifiers === null ) {
+        return false;
+    }
+    const paddedModifiers = ' ' + modifiers.replace( /\s+/g, ' ' ) + ' ';
+    return paddedModifiers.indexOf( ' ' + tag + ' ' ) > -1;
+};
+
+
+
+
+
+
+
+
+
+
+/**
  * Minifies the given log record.  Deleting undefined properties and false modifiers.
  * 
  * @returns {any} Returns the minified log record.
@@ -180,6 +234,34 @@ const minifyCombatLogs = ( eventLogs ) => {
 
 
 
+/**
+ * Tells whether the given log text, after the timestamp, is a chat line or an emote.  Combat
+ * text can be quoted inside chat, so these lines must never reach the combat patterns.  Every
+ * chat line ends with the closing quote and every emote starts with a tilde.
+ * Chat: Soandso tells the guild, 'Xyzzy hits Plinkus for 100 points of damage.'
+ * Emote: ~Soandso hits Plinkus for 100 points of damage.
+ *
+ * @returns {boolean} True when the text is chat or an emote and is not combat.
+ *
+ * @param {string} text The log text after the timestamp.
+ */
+const isChatOrEmoteText = ( text ) => {
+    let lastIndex = text.length - 1;
+    while ( lastIndex >= 0 && text.charCodeAt( lastIndex ) <= 32 ) {
+        lastIndex--;
+    }
+    return text.charCodeAt( 0 ) === 126 || ( lastIndex >= 0 && text.charCodeAt( lastIndex ) === 39 );
+};
+
+
+
+
+
+
+
+
+
+
 const combatRgx = {
     // Melee damage. (learn|learns|) [https://regex101.com/r/oMsgre/3]
     // NOTES: 
@@ -212,8 +294,9 @@ const combatRgx = {
     // Healing [https://regex101.com/r/8Xtkrq/2]
     Healing: /^(?<actor>.+?) (has been\s)?healed (?<target>.+?) (?<healDuration>over time for|for) (?<healActual>[0-9]*) (\((?<healLiteral>[0-9]*)\) )?hit points by (?<healType>.+?)\.[\s]?(\((?<modifiers>.*)?\))?/i,
     
-    // ^${target} has been slain by [^!]*!$
-    SlainBy: /^(?<target>.+?) (has|have) been slain by (?<actor>.+?)!/i,
+    // ^${target} (was|has been|have been) slain by [^!]*!$
+    // Sample: Soandso was slain by Xyzzy!
+    SlainBy: /^(?<target>.+?) (was|has been|have been) slain by (?<actor>.+?)!/i,
 
     // ^You have slain ${target}!$
     YouHaveSlain: /^(?<actor>You) have slain (?<target>.+?)!/i,
@@ -247,7 +330,7 @@ const combatRgx = {
     PetLeader: /^(?<pet>.+?) says,? 'My leader is (?<player>.*)\.'/i,
     
     // https://regex101.com/r/cPfBq5/3
-    PetOwner: /^(?<player>.*) claims ownership of (?<pet>.+?)\./i,
+    PetOwner: /^(?:~ )?(?<player>.*) claims ownership of (?<pet>.+?)\./i,
 
     // https://regex101.com/r/Sm6SVR/1
     PetAttack: /^(?<pet>.+?) told you, 'Attacking (?<target>.*) Master\.'/i,
@@ -270,10 +353,19 @@ const combatRgx = {
     // ResoluteStand: null,
 }
 
-// https://regex101.com/r/cqfoUU/2
-// This won't capture anon people.
-// classTitleOrName will capture any one-word class name by default, however if the class title has spaces it must be added to the list.
-const playerWhoRgx = /^(OFFLINEMODE)?\[(?<level>\d+)\s(?<classTitleOrName>Savage Lord|Arch Arcanist|Arch Animist|Arch Mage|High Priest|Grave Lord|Feral Lord|Storm Warden|Arch Convoker|Arch Lich|Lord Protector|Forest Stalker|Dread Lord|Arch Magus|Stone Fist|Scourge Knight|Grand Archanist|Storm Caller|Grand Summoner|Holy Defender|.+?)\]?\s(:?\((?<classRealName>.*?)\)\])?\s?(?<player>.*?)\s\((?<raceName>.+?)\)\s/i;
+const playerWhoRgx = whoLineRegex;
+
+// Raid filter output, which has no race and ends with the group.  Group is a number or None.
+// Sample: "[60 Warlord (Warrior)] Soandso (Group: 3)"
+const playerWhoRaidRgx = /^(OFFLINEMODE)?\[(?<level>\d+)\s(?<classTitleOrName>.+?)\s\((?<classRealName>[^()]+?)\)\]\s(?<player>\S+)\s\(Group:\s(?<group>\d+|None)\)/i;
+
+// /who and raid filter output of a player who uses /anon or /role.  The line has no level, class
+// or race that Nag can use, so only the name is captured.  An EverQuest name is one capitalised
+// word of letters.  The race, the guild and the raid group are optional.  Samples:
+// "[ANONYMOUS] Soandso <Some Guild>"
+// "[ANONYMOUS] Soandso (Gnome) <Some Guild> ZONE: tutorial"
+// "[ANONYMOUS] Soandso (Group: 2)"
+const playerWhoAnonymousRgx = /^(?:OFFLINEMODE)?\[ANONYMOUS\]\s(?<player>[A-Z][a-z]+)(?:\s\([^()]+\))?(?:\s<[^<>]+>)?(?:\s|$)/;
 
 
 
@@ -366,6 +458,15 @@ class CombatParser {
 
     /** @type {boolean} */
     _updateServerStatistics = false;
+
+    /**
+     * True for the combat watcher's parser, which saves the class a /who line shows, live or
+     * simulated. The death recap window builds its own parser to re-read old log lines, and those
+     * must not change a character's class, so it keeps this false.
+     *
+     * @type {boolean}
+     */
+    reportClassChanges = false;
 
     /**
      * Constructs a new combat parser.
@@ -785,6 +886,12 @@ class CombatParser {
      */
     importPlayerEncounterStats( playerName, playerStats, externalEncounterId ) {
 
+        // Peers can send any number of encounter ids, so the ones kept are capped.
+        const isNewExternalEncounterId = !Object.hasOwn( this._externalEncounterIds, externalEncounterId );
+        if ( isNewExternalEncounterId && Object.keys( this._externalEncounterIds ).length >= maxExternalEncounterIds ) {
+            return;
+        }
+
         // If the encounter is already closed, then we need to ignore the data.
         if ( !this._closedExternalEncounterIds.includes( externalEncounterId ) ) {
             if ( !this._verifiedPlayers.includes( playerName ) ) {
@@ -866,6 +973,11 @@ class CombatParser {
             };
             
             this._updateEntityVerifications( [ entry.log ] );
+
+            // Plain-text check first, so chat and emotes skip every pattern below.
+            if ( isChatOrEmoteText( entry.log ) ) {
+                return undefined;
+            }
 
             const timestamp = new Date( entry.timestamp );
 
@@ -957,8 +1069,8 @@ class CombatParser {
      * 
      * @param {string} logFilePath The full path to the log file to process.
      * @param {number?} lineNo The line number at which death occurred, if no value is provided loads the last death found in the log file.
-     * @param {( data: any ) => void} callback Executed when the death recap data is ready.
      * @param {string} myCharacterName The character name of the log file owner.
+     * @param {DeathRecapCallback} callback Executed once with the data, or null and why.
      */
     loadDeathRecap( logFilePath, lineNo, myCharacterName, callback ) {
 
@@ -969,12 +1081,14 @@ class CombatParser {
         if ( lineNo > 0 ) {
             act();
         } else {
-            this.findAllDeaths( logFilePath, found => {
-                if ( found?.length > 0 ) {
+            this.findAllDeaths( logFilePath, ( found, error ) => {
+                if ( error !== null && error !== undefined ) {
+                    callback( null, error );
+                } else if ( found?.length > 0 ) {
                     lineNo = found[ found.length - 1 ].lineNo;
                     act();
                 } else {
-                    // TODO: Display a message for No Deaths Found!
+                    callback( null, { kind: 'no-death', message: 'No death was found in the log file.' } );
                 }
             } );
         }
@@ -997,14 +1111,33 @@ class CombatParser {
      * 
      * @param {string} logFilePath The full path to the log file to process.
      * @param {number} lineNo The line number at which death occurred.
-     * @param {( data: any ) => void} callback Executed when the death recap data is ready.
+     * @param {DeathRecapCallback} callback Executed once with the data, or null and the reason.
      */
     _doLoadDeathRecap( logFilePath, lineNo, callback ) {
         fs.open( logFilePath, 'r', ( err, fd ) => {
-            
+
+            if ( err !== null && err !== undefined ) {
+                nagException( `Death recap: could not open the log file: ${err.message}` );
+                callback( null, { kind: 'open-failed', message: err.message } );
+                return;
+            }
+
             if ( fd ) {
                 let file = fd;
-                let fstats = fs.fstatSync( file );
+
+                // Closes the file before reporting, so no read path leaks the handle.
+                const finish = ( data, error ) => {
+                    fs.close( file, () => callback( data, error ) );
+                };
+
+                let fstats = null;
+                try {
+                    fstats = fs.fstatSync( file );
+                } catch ( statError ) {
+                    nagException( `Death recap: could not read the log file size: ${statError.message}` );
+                    finish( null, { kind: 'failed', message: statError.message } );
+                    return;
+                }
 
                 let position = 0;
                 let logLineNo = 0;
@@ -1020,6 +1153,12 @@ class CombatParser {
     
                     fs.read( file, Buffer.alloc( rsize ), 0, rsize, position, ( err, bytecount, buff ) => {
 
+                        if ( err !== null && err !== undefined ) {
+                            nagException( `Death recap: could not read the log file: ${err.message}` );
+                            finish( null, { kind: 'failed', message: err.message } );
+                            return;
+                        }
+
                         position += bytecount;
     
                         let lineFound = false;
@@ -1032,7 +1171,16 @@ class CombatParser {
                             logLineNo++;
                             currentLines.push( lines[ i ] );
                             if ( logLineNo === lineNo ) {
-                                setTimeout( () => this._processDeathRecapLines( Array.prototype.concat( [], prevLines, currentLines ), callback ) );
+                                setTimeout( () => {
+                                    try {
+                                        // prevLines is null for a death in the first chunk.
+                                        const recapLines = Array.prototype.concat( [], prevLines ?? [], currentLines );
+                                        finish( this._processDeathRecapLines( recapLines ) );
+                                    } catch ( processError ) {
+                                        nagException( `Death recap: processing failed: ${processError?.stack ?? processError}` );
+                                        finish( null, { kind: 'failed', message: processError?.message ?? String( processError ) } );
+                                    }
+                                } );
                                 return;
                             }
                         }
@@ -1042,11 +1190,11 @@ class CombatParser {
                         if ( lineFound ) {
                             return;
                         } else if ( bytecount <= 0 ) {
-                            callback( null );
+                            finish( null, { kind: 'failed', message: 'The log file ended before the death line was reached' } );
                         } else if ( position < fstats.size ) {
                             setTimeout( () => readFile(), 50 );
                         } else {
-                            callback( null );
+                            finish( null, { kind: 'failed', message: 'The log file ended before the death line was reached' } );
                         }
                     } );
                     
@@ -1072,9 +1220,10 @@ class CombatParser {
      * @private
      * 
      * @param {string[]} lines The two-block size of log file entries ending with the death.
-     * @param {( data: any ) => void} callback Executed when the death recap data is ready.
+     * @returns {any} The death recap model. Returned, not passed to a callback, so an exception
+     * reaches the caller instead of being lost inside a timer.
      */
-    _processDeathRecapLines( lines, callback ) {
+    _processDeathRecapLines( lines ) {
 
         let medianLogsPerSecond = 0;
         let allBlocksLps = [];
@@ -1164,6 +1313,12 @@ class CombatParser {
             const timestamp = new Date( key );
             for ( let i = logs.length - 1; i >= 0; i-- ) {
 
+                // Chat that quotes combat text must not show up in the recap. The fight-length
+                // trim above still counts these lines, so the recap covers the same time span.
+                if ( isChatOrEmoteText( logs[ i ] ) ) {
+                    continue;
+                }
+
                 let regxResult = null;
 
                 regxResult = executCombatRgx( combatRgx.MeleeDamage, logs[ i ] );
@@ -1188,7 +1343,7 @@ class CombatParser {
                 }
                 regxResult = regxResult == null ? executCombatRgx( combatRgx.SelfDot, logs[ i ] ) : regxResult;
                 if ( regxResult !== null ) {
-                    this._addDetrimentalSpellEvent( timestamp, 'You', regxResult.groups.target, +regxResult.groups.damage, regxResult.groups.attackType, regxResult.groups.resistType, regxResult.groups.modifiers, logLine );
+                    this._addDetrimentalSpellEvent( timestamp, 'You', regxResult.groups.target, +regxResult.groups.damage, regxResult.groups.attackType, regxResult.groups.resistType, regxResult.groups.modifiers );
                     continue;
                 }
                 
@@ -1223,7 +1378,7 @@ class CombatParser {
 
         this._updateEntityVerifications( lines );
 
-        callback( this._getDeathRecapModel( defensiveTimers ) );
+        return this._getDeathRecapModel( defensiveTimers );
 
     }
 
@@ -1409,12 +1564,19 @@ class CombatParser {
                 }
             }
 
-            let playerWho = executCombatRgx( this._playerWhoRgx, lines[ i ] );
+            // The anonymous pattern is tried last, so normal lines never pay for it.
+            const playerWho = executCombatRgx( playerWhoRaidRgx, lines[ i ] ) ?? executCombatRgx( this._playerWhoRgx, lines[ i ] ) ??
+                executCombatRgx( playerWhoAnonymousRgx, lines[ i ] );
             if ( playerWho !== null && playerWho.groups != null && playerWho.groups.player != null ) {
+                // Only the anonymous pattern has no level group.
+                const isAnonymousWho = playerWho.groups.level === undefined;
                 const playerName = playerWho.groups.player;
-                const playerClassName = playerWho.groups.classAbbrv ?
-                    getEverQuestClassName( playerWho.groups.classAbbrv ) :
-                    ( playerWho.groups.classRealName ?? getEverQuestClassFromTitle( playerWho.groups.classTitleOrName ) );
+                let playerClassName = '';
+                if ( isAnonymousWho === false ) {
+                    playerClassName = playerWho.groups.classAbbrv ?
+                        getEverQuestClassName( playerWho.groups.classAbbrv ) :
+                        ( playerWho.groups.classRealName ?? getEverQuestClassFromTitle( playerWho.groups.classTitleOrName ) );
+                }
 
                 if ( this._verifiedPlayers.indexOf( playerName ) === -1 ) {
                     this._verifiedPlayers.push( playerName );
@@ -1425,22 +1587,25 @@ class CombatParser {
                 }
 
                 if ( this._playerInfos[ playerName ] == null ) {
+                    // An unknown value is 0 or an empty text, as the Combat Statistics screen
+                    // expects: its class search calls text methods on the class name.
                     this._playerInfos[ playerName ] = {
-                        level: +playerWho.groups.level,
+                        level: isAnonymousWho ? 0 : +playerWho.groups.level,
                         className: playerClassName,
-                        raceName: playerWho.groups.raceName,
+                        raceName: isAnonymousWho ? '' : playerWho.groups.raceName,
                     };
-                } else {
+                } else if ( isAnonymousWho === false ) {
                     this._playerInfos[ playerName ].level = +playerWho.groups.level;
                     this._playerInfos[ playerName ].className = playerClassName;
                     this._playerInfos[ playerName ].raceName = playerWho.groups.raceName;
                 }
 
-                // If the player is in the character list, then we need to update their profile if their new class doesn't match their profile.
+                // If the player is in the character list and their class doesn't match their
+                // profile, save the class that the /who line shows.
                 const myCharacter = this._myCharacters.find( f => f.name === playerName && f.server === this._serverName );
-                if ( myCharacter != null ) {
+                if ( isAnonymousWho === false && myCharacter !== null && myCharacter !== undefined && this.reportClassChanges === true ) {
                     const playerClassAbbr = getEverQuestClassAbbreviation( this._playerInfos[ playerName ].className );
-                    if ( myCharacter.classAbbr !== playerClassAbbr ) {
+                    if ( myCharacter.class !== playerClassAbbr ) {
                         ipcRenderer.send( 'character:update:class', {
                             characterId: myCharacter.characterId,
                             class: playerClassAbbr,
@@ -1568,6 +1733,10 @@ class CombatParser {
         let damageToRaid = {};
         /** @type {Record<string, number>} */
         let healingToRaid = {};
+        // No earlier events when death is on the first lines.
+        if ( this.encounterEvents.length === 0 ) {
+            return model;
+        }
         let encounterDuration = DateUtilities.timeSince( this.encounterEvents[ 0 ].timestamp, this.encounterEvents[ this.encounterEvents.length - 1 ].timestamp ).totalSeconds;
         let totalRaidHealing = 0;
         let totalRaidHealingReceived = 0;
@@ -1820,7 +1989,7 @@ class CombatParser {
      * Queries the specified log file for all player deaths.
      * 
      * @param {string} logFilePath The full path to the log file to query.
-     * @param {(found: LogFileLocation[]) => void} callback After the file has been parsed, callback will be executed with the results.
+     * @param {DeathSearchCallback} callback Executed with the results once parsed.
      */
     findAllDeaths( logFilePath, callback ) {
         /** @type {LogFileLocation[]} */
@@ -1828,6 +1997,12 @@ class CombatParser {
         
         fs.open( logFilePath, 'r', ( err, fd ) => {
             // let read = 0;
+
+            if ( err !== null && err !== undefined ) {
+                nagException( `Death search: could not open the log file: ${err.message}` );
+                callback( deathsFound, { kind: 'open-failed', message: err.message } );
+                return;
+            }
             
             if ( fd ) {
                 let file = fd;
@@ -1842,6 +2017,12 @@ class CombatParser {
                     let rsize = position + ( this.chunkSize * this.chunks ) > fstats.size ? fstats.size - position : ( this.chunkSize * this.chunks );
     
                     fs.read( file, Buffer.alloc( rsize ), 0, rsize, position, ( err, bytecount, buff ) => {
+
+                        if ( err !== null && err !== undefined ) {
+                            nagException( `Death search: could not read the log file: ${err.message}` );
+                            fs.close( file, () => callback( deathsFound, { kind: 'failed', message: err.message } ) );
+                            return;
+                        }
 
                         // read += bytecount;
                         position += bytecount;
@@ -1868,11 +2049,11 @@ class CombatParser {
                         }
 
                         if ( bytecount <= 0 ) {
-                            callback( deathsFound );
+                            fs.close( file, () => callback( deathsFound ) );
                         } else if ( position < fstats.size ) {
                             setTimeout( () => readFile(), 50 );
                         } else {
-                            callback( deathsFound );
+                            fs.close( file, () => callback( deathsFound ) );
                         }
                     } );
                     
@@ -2035,7 +2216,8 @@ class CombatParser {
         // encounter that has, for us, ended then we need to ignore them.  To 
         // do that, we need to know that the external encounter id has been 
         // closed.
-        this._closedExternalEncounterIds = this._closedExternalEncounterIds.concat( ...eventArgs.externalEncounterIds );
+        this._closedExternalEncounterIds = this._closedExternalEncounterIds.concat( ...eventArgs.externalEncounterIds )
+            .slice( -maxClosedExternalEncounterIds );
 
         this.encounterEvents = [];
         this.encounterRawLogs = [];
@@ -2117,15 +2299,17 @@ class CombatParser {
 
             }
 
-            if ( rec.modifiers.dodge ) {
+            // The riposte flag is also set on landed hits tagged (Riposte),
+            // so only avoided swings may take the avoid branch.
+            if ( rec.attackAvoided && rec.modifiers.dodge ) {
                 model.avoidType = 'dodge';
-            } else if ( rec.modifiers.parry ) {
+            } else if ( rec.attackAvoided && rec.modifiers.parry ) {
                 model.avoidType = 'parry';
-            } else if ( rec.modifiers.riposte ) {
+            } else if ( rec.attackAvoided && rec.modifiers.riposte ) {
                 model.avoidType = 'riposte';
-            } else if ( rec.modifiers.block ) {
+            } else if ( rec.attackAvoided && rec.modifiers.block ) {
                 model.avoidType = 'block';
-            } else if ( rec.modifiers.miss ) {
+            } else if ( rec.attackAvoided && rec.modifiers.miss ) {
                 model.avoidType = 'miss';
             } else {
                 model.amount = model.combatTypes.myHealing || model.combatTypes.otherHealingOnMe ? rec.heal : rec.damage;
@@ -2153,6 +2337,9 @@ class CombatParser {
             rec.modifiers.double_bow_shot && model.combatModifiers.push( 'double_bow_shot' );
             rec.modifiers.deadly_strike && model.combatModifiers.push( 'deadly_strike' );
             rec.modifiers.finishing_blow && model.combatModifiers.push( 'finishing_blow' );
+            if ( rec.modifiers.slay_undead ) {
+                model.combatModifiers.push( 'slay_undead' );
+            }
             
             if ( model.combatModifiers.length === 0 ) {
                 model.combatModifiers.push( 'normal' );
@@ -2624,17 +2811,21 @@ class CombatParser {
         rec.thorns = false;
         rec.modifiers = new AttackModifiers();
         rec.modifiers.critical = modifiers?.indexOf( 'Critical' ) > -1;
+        rec.modifiers.cripplingBlow = hasModifierTag( modifiers, 'Crippling Blow' );
         rec.modifiers.flurry = modifiers?.indexOf( 'Flurry' ) > -1;
         rec.modifiers.lucky = modifiers?.indexOf( 'Lucky' ) > -1;
         rec.modifiers.riposte = modifiers?.indexOf( 'Riposte' ) > -1;
         rec.modifiers.strikethrough = modifiers?.indexOf( 'Strikethrough' ) > -1;
         rec.modifiers.wild_rampage = modifiers?.indexOf( 'Wild Rampage' ) > -1;
-        rec.modifiers.rampage = modifiers?.indexOf( 'Rampage' ) > -1;
+        // "Wild Rampage" ends in the word "Rampage", so it is removed first
+        // or it would count as a plain Rampage too.
+        rec.modifiers.rampage = hasModifierTag( modifiers?.replace( 'Wild Rampage', '' ), 'Rampage' );
         rec.modifiers.assassinate = modifiers?.indexOf( 'Assassinate' ) > -1;
         rec.modifiers.headshot = modifiers?.indexOf( 'Headshot' ) > -1;
         rec.modifiers.double_bow_shot = modifiers?.indexOf( 'Double Bow Shot' ) > -1;
         rec.modifiers.deadly_strike = modifiers?.indexOf( 'Deadly Strike' ) > -1;
         rec.modifiers.finishing_blow = modifiers?.indexOf( 'Finishing Blow' ) > -1;
+        rec.modifiers.slay_undead = hasModifierTag( modifiers, 'Slay Undead' );
 
         this._updateEntityStats( rec.actor, rec.target, true, false );
 
@@ -2727,6 +2918,7 @@ class CombatParser {
         rec.modifiers = new AttackModifiers();
         rec.modifiers.critical = modifiers?.indexOf( 'Critical' ) > -1;
         rec.modifiers.lucky = modifiers?.indexOf( 'Lucky' ) > -1;
+        rec.modifiers.twincast = hasModifierTag( modifiers, 'Twincast' );
         rec.modifiers.strikethrough = modifiers?.indexOf( 'Strikethrough' ) > -1;
         rec.resistType = resistType;
     
@@ -2779,6 +2971,7 @@ class CombatParser {
         rec.modifiers = new AttackModifiers();
         rec.modifiers.critical = modifiers?.indexOf( 'Critical' ) > -1;
         rec.modifiers.lucky = modifiers?.indexOf( 'Lucky' ) > -1;
+        rec.modifiers.twincast = hasModifierTag( modifiers, 'Twincast' );
 
         if ( healActual + healLiteral > 0 ) {
             this._updateEntityStats( rec.actor, rec.target, false, true );
@@ -3159,4 +3352,5 @@ class CombatParser {
 module.exports = {
     CombatParser,
     minifyCombatLogs,
+    isChatOrEmoteText,
 };

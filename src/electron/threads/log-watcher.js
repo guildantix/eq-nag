@@ -1,7 +1,8 @@
 // TODO: This can be accomplished using web workers.  Buckle up and do it.
 const { ipcRenderer } = require( 'electron' );
 const fs = require( 'fs' );
-const { Trigger, TriggerAction, ActionTypes, TriggerConditionTypes, OperatorTypes, CharacterClassLevel, TriggerSubAction, TriggerFolder, TriggerCondition, CapturePhrase, Phrase, TriggerParseHistoryModel, getActionLabel, LogTypes, ErrorMessages } = require( '../data/models/trigger' );
+const crypto = require( 'crypto' );
+const { Trigger, TriggerAction, ActionTypes, TriggerConditionTypes, OperatorTypes, CharacterClassLevel, TriggerSubAction, TriggerFolder, TriggerCondition, CapturePhrase, Phrase, TriggerParseHistoryModel, getActionLabel, LogTypes, ErrorMessages, pushRecapFeatureKey } = require( '../data/models/trigger' );
 const { QuickShareAuthorListTypes, SimulationProgress, NConditionalModel, VConditionalOperationModel, SConditionalModel, LConditionalOperationModel, SConditionalOperationModel } = require( '../data/models/common' );
 const { PhraseParse, LogTrigger, LogList } = require( './log.model' );
 const { OverlayComponent, OverlayWindow, TriggerSecondaryActionModel } = require( '../data/models/overlay-window' );
@@ -17,12 +18,19 @@ const { DateUtilities } = require( '../utilities/dates' );
 const { IpcMessage } = require( '../data/models/common' );
 const ArrayUtilities = require( '../utilities/arrays' );
 const FileMonitor = require( '../utilities/file-monitor' );
+const { parseConditionValues } = require( '../utilities/condition-values' );
 const perf = require( '../utilities/perf' );
+const { shouldReplaceValue, pickValueToStore } = require( '../utilities/store-variable-value' );
+const TriggerPrefilter = require( '../utilities/trigger-prefilter' );
+const { detectPersonaClassCode, detectOwnWhoClassCode } = require( '../utilities/persona-class' );
+const captureZoneTriggerId = require( '../data/predefined-triggers/capture-zone.json' ).triggerId;
+const { TriggerGate, storeHasValue: storeHasValueIn, storeContainsValue: storeContainsValueIn } = require( '../utilities/trigger-gate' );
 // Triggers are timed on one log line in ten (perf-taps.js scales them up), so
 // the per-trigger timing doesn't slow the log watcher down much.
 let perfTriggerSample = 0;
 const { LogHistoryManager } = require( '../utilities/log-console' );
 const { createChatRoomLink } = require( '../utilities/peer-to-peer' );
+const { cleanPeerId } = require( '../utilities/peer-data-validation' );
 const { nagException, nagLog } = require( '../utilities/nag-console' );
 const { nagId } = require( '../utilities/nag-id' );
 const { RendererComponent, ListObjectModel } = require( '../data/models/renderer' );
@@ -51,6 +59,57 @@ const log = ( message, payload ) => {
 var overlays = [];
 /** @type {LogTrigger[]} */
 var triggers = [];
+/** @type {LogTrigger[]} The triggers that are enabled for this character, rebuilt on each tick. */
+let activeTriggers = [];
+/**
+ * Which of activeTriggers can match a log line; null runs all of them.
+ *
+ * @type {{
+ *     automaton: ReturnType<typeof TriggerPrefilter.build>,
+ *     marks: Int32Array,
+ *     alwaysRun: Uint8Array
+ * }|null}
+ */
+let triggerPrefilter = null;
+/** @type {number} Counts log lines so a mark can be told apart from the previous line's. */
+let triggerPrefilterStamp = 0;
+/**
+ * @type {boolean} Whether the Capture Zone trigger is on for this character.  The
+ * gate only keeps CurrentZone up to date then, so with Capture Zone off the
+ * variable stays untouched, as it was before the gate.
+ */
+let isCaptureZoneActive = false;
+/**
+ * @type {boolean}
+ * The kill switch: --no-trigger-prefilter or NAG_NO_TRIGGER_PREFILTER=1 runs
+ * every trigger on every line.
+ */
+const isTriggerPrefilterDisabled = process.env.NAG_NO_TRIGGER_PREFILTER === '1' || process.argv.includes( '--no-trigger-prefilter' );
+/**
+ * Which of activeTriggers can fire with the current zone, variables, counters
+ * and class; null runs all of them.
+ *
+ * @type {TriggerGate|null}
+ */
+let triggerGate = null;
+/** @type {number|null} The timer that rebuilds the prefilter at the end of a batch of log lines. */
+let triggerGateTimer = null;
+/** @type {boolean} Whether the zone changed since the console last showed the trigger count. */
+let hasTriggerGateZoneChanged = false;
+/** @type {string} The zone the console last showed the trigger count for. */
+let triggerGateLoggedZone = '';
+/**
+ * @type {boolean}
+ * The kill switch: --no-trigger-gate or NAG_NO_TRIGGER_GATE=1 runs every
+ * trigger the way the prefilter alone would.
+ */
+const isTriggerGateDisabled = process.env.NAG_NO_TRIGGER_GATE === '1' || process.argv.includes( '--no-trigger-gate' );
+/**
+ * Matches the line EverQuest writes when the character zones in, so the gate
+ * sees the new zone before the Capture Zone trigger has run.  Example log line:
+ * You have entered Crystal Caverns.
+ */
+const enteredZonePattern = /^You have entered ([A-Z].*)\.$/;
 /** @type {TriggerFolder[]} */
 var triggerFolders = [];
 /** @type {Record<string, string[]>} */
@@ -101,7 +160,7 @@ let fileMonitor = null;
 /** @type {LogHistoryManager} */
 let logHistoryMgr = new LogHistoryManager( '', '', () => { }, () => { }, () => [] );
 
-/** @type {Record<string, {trigger: LogTrigger, res: PhraseParse}>} */
+/** @type {Record<string, {trigger: LogTrigger, res: PhraseParse, isSimulated?: boolean}>} */
 let actionInstances = {};
 
 /** @type {QuickShareAuthorListTypes} */
@@ -134,6 +193,31 @@ let stopSimulation = false;
 /** @type {Record<string, any>} */
 let simulationCache = {};
 
+/**
+ * True while parseLogEntries runs a simulated line.  Simulated lines come with a time shift and
+ * real ones do not.
+ *
+ * @type {boolean}
+ */
+let isParsingSimulatedLine = false;
+
+/**
+ * The latest live value of each stored variable a real log line (or its delayed action) changed
+ * while a simulation ran, as a copy.  A removed variable maps to undefined.  These values come
+ * back when the simulation ends, even if a later simulated line changed the same variable.
+ *
+ * @type {Map<string, string[]|undefined>}
+ */
+const storedVariablesChangedLive = new Map();
+
+/**
+ * The latest live value of each counter a real log line (or its delayed action) changed while a
+ * simulation ran, as a copy.  A removed counter maps to undefined.
+ *
+ * @type {Map<string, any>}
+ */
+const countersChangedLive = new Map();
+
 /** @type {string[]} */
 let disabledTriggerIds = [];
 
@@ -148,6 +232,16 @@ let triggerGenComplete = false;
     
 let rgxTimestamp = /^\[(.*?)\]\s*/i;
 
+/**
+ * The HH:mm:ss of the log line being parsed, for the {LOGTIME} short code. The phrase parsers
+ * copy it onto a match result. A timer that renders text later then keeps the time of its start
+ * line.
+ *
+ * @type {string | null}
+ */
+let currentLogTime = null;
+const rgxRandomRoll = /^\*\*A Magic Die is rolled by (?<player>.+?)\. It could have been any number from (?<min>\d+) to (?<max>\d+), but this time it turned up a (?<roll>\d+)\./;
+
 /** @type {LogList[]} */
 let lists = [];
 
@@ -158,6 +252,31 @@ let lists = [];
 //  Forgetting to check the box for regex.
 //  Choosing the wrong phrase for an action.
 //      If the display text has {C} or {TS} in it, but the trigger phrase selected doesn't contain either option.
+
+
+
+
+
+
+
+
+
+
+let _lowerCaseSource = undefined;
+let _lowerCaseValue = undefined;
+/**
+ * Returns the given value in lower case.  Every trigger phrase checks the same
+ * log line, so the last result is reused.
+ * 
+ * @param {string} value The value.
+ */
+function toLowerCached( value ) {
+    if ( value !== _lowerCaseSource ) {
+        _lowerCaseSource = value;
+        _lowerCaseValue = value.toLowerCase();
+    }
+    return _lowerCaseValue;
+}
 
 
 
@@ -187,6 +306,8 @@ function startParsingLogFile( logPath, startLogPosition ) {
             }
         } );
         
+        flushTriggerGate();
+
         // console.log( 'done processing lines, total time', performance.now() - start, 'line count', lines.length );
     }, startLogPosition )
         .then( () => {
@@ -274,6 +395,7 @@ function simulateLogEntries( lines, timestamp, lastBlock, padTime ) {
         
         parseLogEntries( lines[ i ], false, padTime );
     }
+    flushTriggerGate();
     if ( lastBlock ) {
         speakPhrase( 'Simulation ended', false, false, {}, false, {}, 0, 0, 100, 1, () => ipcRenderer.send( 'log:simulate:done', characterId ) );
     }
@@ -303,6 +425,8 @@ function LogWatcher(character, logPosition) {
         logHistoryMgr = new LogHistoryManager( character.characterId, character.name, () => counters, () => storedVariables, () => triggers );
         fileMonitor = new FileMonitor( character.logFile );
         logHistoryMgr.startBatchTriggerParseHistory();
+        reportedInvalidPatternKeys.clear();
+        invalidPatternMessages.clear();
     }
 
     loadCachedStoredVariables( () => {
@@ -378,7 +502,8 @@ function LogWatcher(character, logPosition) {
          * Begins the simulation.
          * 
          * @param {any} event Electron event args.
-         * @param {{lines: string, lineIndex: number|null, simulationId: string}} model Simulation data.
+         * @param {{lines: string, lineIndex: number|null, simulationId: string,
+         * clearCooldowns: boolean, clearEverything: boolean}} model Simulation data.
          */
         async ( event, model ) => {
         
@@ -386,17 +511,36 @@ function LogWatcher(character, logPosition) {
                 return;
             }
 
+            // Only lines that start with a [time stamp] can be timed.  Check before anything is
+            // backed up or cleared, so a bad paste leaves no half-started simulation behind.
+            const simulationLines = model.lines.filter( line => /^\[(.*?)\]\s*/.test( line ) );
+            if ( simulationLines.length === 0 ) {
+                return;
+            }
+
             if ( simulationId ) {
                 await waitForSimulationToEnd();
             }
 
-            // Keep a backup of the stored variables.
-            simulationCache[ 'storedVariables' ] = storedVariables;
-            simulationCache[ 'counters' ] = counters;
-            simulationCache[ 'usedConditionValues' ] = usedConditionValues;
+            // Keep a backup of the stored variables.  The backup is a copy, taken before any clear
+            // below, so the clear and the simulated lines cannot change the values that come back.
+            simulationCache[ 'storedVariables' ] = copyStoredVariables( storedVariables );
+            simulationCache[ 'counters' ] = copyCounters( counters );
+            simulationCache[ 'usedConditionValues' ] = copyStoredVariables( usedConditionValues );
+
+            // Clear before the first simulated line.  The lines come with this same message, so
+            // no line can be processed ahead of the clear.
+            if ( model.clearEverything === true ) {
+                resetAllTriggerCooldowns();
+                clearAll();
+            } else if ( model.clearCooldowns === true ) {
+                resetAllTriggerCooldowns();
+            }
             
-            simulationMaxIndex = model.lines.length - 1;
+            simulationMaxIndex = simulationLines.length - 1;
             simulationLineIndex = -1;
+            storedVariablesChangedLive.clear();
+            countersChangedLive.clear();
             simulationId = model.simulationId;
             let simTimerId = null;
 
@@ -407,9 +551,14 @@ function LogWatcher(character, logPosition) {
 
                 const simulationStoppedChannel = `log:simulation:${simulationId}:stopped`;
 
-                storedVariables = simulationCache[ 'storedVariables' ];
-                counters = simulationCache[ 'counters' ];
+                storedVariables = keepLiveChanges( simulationCache[ 'storedVariables' ], storedVariablesChangedLive );
+                counters = keepLiveChanges( simulationCache[ 'counters' ], countersChangedLive );
+                storedVariablesChangedLive.clear();
+                countersChangedLive.clear();
                 usedConditionValues = simulationCache[ 'usedConditionValues' ];
+                cacheStoredVariables();
+                allVariablesChanged();
+                flushTriggerGate();
                 
                 if ( simTimerId ) {
                     ipcRenderer.send( 'overlay:destroy:component', simTimerId );
@@ -447,13 +596,13 @@ function LogWatcher(character, logPosition) {
             var lineData = [];
 
             let currentTimestamp = null;
-            let start = new Date( /^\[(.*?)\]\s*/gi.exec( model.lines[ 0 ] )[ 1 ] );
+            const start = new Date( /^\[(.*?)\]\s*/gi.exec( simulationLines[ 0 ] )[ 1 ] );
             let di = -1;
     
             // Process each log file into a chunk that contains all entries at the same second.
-            for ( let i = 0; i < model.lines.length; i++ ) {
-                if ( model.lines[ i ]?.length > 0 ) {
-                    let lineTimestamp = new Date( /^\[(.*?)\]\s*/gi.exec( model.lines[ i ] )[ 1 ] );
+            for ( let i = 0; i < simulationLines.length; i++ ) {
+                if ( simulationLines[ i ]?.length > 0 ) {
+                    const lineTimestamp = new Date( /^\[(.*?)\]\s*/gi.exec( simulationLines[ i ] )[ 1 ] );
     
                     if ( currentTimestamp == null || lineTimestamp.getTime() != currentTimestamp.getTime() ) {
                         currentTimestamp = lineTimestamp;
@@ -465,7 +614,7 @@ function LogWatcher(character, logPosition) {
                         };
                     }
     
-                    lineData[ di ].lines.push( model.lines[ i ] );
+                    lineData[ di ].lines.push( simulationLines[ i ] );
                 }
             }
     
@@ -649,6 +798,7 @@ function LogWatcher(character, logPosition) {
     } );
 
     ipcRenderer.on( 'tick', function ( event, data ) {
+        const previousTriggers = triggers;
         triggers = data.triggers;
         triggerFolders = data.folders;
         enableFct = data.enableFct;
@@ -682,12 +832,29 @@ function LogWatcher(character, logPosition) {
             }
         }
 
+        carryTriggerState( previousTriggers, triggers );
+
         const perfStart = perf.enabled ? perf.now() : 0;
         applyFolderConditions( triggerFolders );
         generateTriggerFns();
+        activeTriggers = triggers.filter( trigger => !!trigger.enabled && !trigger._profileDisabled );
         initCounters();
+        buildTriggerGate();
+        buildTriggerPrefilter();
+        logTriggerGate();
         perf.enabled && perf.record( 'log-watcher: tick (rebuild triggers)', perfStart );
     } );
+
+    ipcRenderer.on( 'log:reset-trigger-cooldown',
+        /**
+         * Ends the cooldown of a trigger the user just saved, so it can fire again right away.
+         *
+         * @param {any} event Electron event args.
+         * @param {string} triggerId The id of the saved trigger.
+         */
+        ( event, triggerId ) => {
+            resetTriggerCooldown( triggerId );
+        } );
 
     ipcRenderer.on( 'component:destroy', function ( event, instanceId ) {
 
@@ -775,6 +942,11 @@ function LogWatcher(character, logPosition) {
 
     ipcRenderer.send( 'settings:get:persistent-storage', null );
 
+    ipcRenderer.on( 'app:get:system-locale', ( e, localeTag ) => {
+        StringUtilities.setShortCodeNumberLocale( localeTag );
+    } );
+    ipcRenderer.send( 'app:get:system-locale', null );
+
     speechSynthesis.onvoiceschanged = () => {
         voiceOptions = speechSynthesis.getVoices();
     };
@@ -797,10 +969,15 @@ function LogWatcher(character, logPosition) {
  * @param {{duration?: number, instanceId?: string} | undefined} options The options.
  */
 function executeSubAction( v, options ) {
+    // A delayed action runs outside parseLogEntries, so it takes the origin of the line that
+    // started its instance. The timer end of a simulated line changes variables as the
+    // simulation does.
+    const wasParsingSimulatedLine = isParsingSimulatedLine;
     try {
 
         let instanceData = actionInstances[ v.instanceId ];
         if ( instanceData ) {
+            isParsingSimulatedLine = instanceData.isSimulated === true;
             let action = instanceData.trigger.actions.find( f => f.actionId === v.subAction.actionId );
             let deltaTime = 0;
 
@@ -841,7 +1018,10 @@ function executeSubAction( v, options ) {
                     let name = /\{(?<name>.+?)\}/gi.exec( f.name )?.groups?.name;
 
                     if ( name ) {
-                        value = StringUtilities.parseShortCodeValuesToLiteral( value, characterName, expectedDuration, instanceData.res.result?.groups, instanceData.res.result ? instanceData.res.result[ 0 ] : null );
+                        value = StringUtilities.parseShortCodeValuesToLiteral(
+                            value, characterName, expectedDuration,
+                            instanceData.res.result?.groups, getFullLogLine( instanceData.res.result ),
+                            getLogTime( instanceData.res.result ) );
                         value = StringUtilities.parseStoredVariablesToLiteral( value, storedVariables );
                         value = StringUtilities.parseConditionResultsToLiteral( value, instanceData.trigger._conditionResults );
                         value = StringUtilities.parseMatchesToLiteral( value, instanceData.res.result, deltaTime );
@@ -885,6 +1065,8 @@ function executeSubAction( v, options ) {
                 _conditionResults: instanceData?.trigger?._conditionResults,
                 _deltaTime: instanceData?.trigger?._deltaTime,
             } );
+    } finally {
+        isParsingSimulatedLine = wasParsingSimulatedLine;
     }
 }
 
@@ -921,10 +1103,211 @@ function getPhraseRegexOptions( phrase ) {
 
 
 
+/** Matches nothing. Stands in for a pattern that does not compile, so its trigger stays quiet. */
+const neverMatchingPattern = /(?!)/;
+
+/** Why each invalid pattern failed, keyed by flags and source, so it compiles only once. */
+const invalidPatternMessages = new Map();
+
+/** Trigger and pattern pairs already in the debug console: once per watcher start. */
+const reportedInvalidPatternKeys = new Set();
+
+
+
+
+
+
+
+
+
+
 /**
- * Initializes all counter trigger actions.
+ * Compiles a pattern written by a player. A pattern that is not valid JavaScript, such as
+ * Python's (?P<name>...) group, used to be recompiled and throw on every log line.
+ * It now matches nothing, is never compiled again, and its trigger is reported once.
+ * 
+ * @param {string} patternSource The pattern text.
+ * @param {string | undefined} patternFlags The pattern flags, from getPhraseRegexOptions.
+ * @param {LogTrigger | undefined} owningTrigger The trigger that owns it, for the debug console.
+ * @returns {RegExp} The compiled pattern, or a pattern that never matches.
+ */
+function compilePlayerPattern( patternSource, patternFlags, owningTrigger ) {
+    const patternKey = `${patternFlags ?? ''}/${patternSource}`;
+
+    if ( !invalidPatternMessages.has( patternKey ) ) {
+        try {
+            return new RegExp( patternSource, patternFlags );
+        } catch ( error ) {
+            invalidPatternMessages.set( patternKey, error.message );
+        }
+    }
+
+    // The reason is kept per pattern, so every trigger using it reports the real reason.
+    const compileErrorMessage = invalidPatternMessages.get( patternKey );
+    const reportKey = ( owningTrigger?.triggerId ?? '' ) + '|' + patternKey;
+    if ( !reportedInvalidPatternKeys.has( reportKey ) ) {
+        reportedInvalidPatternKeys.add( reportKey );
+        log( `Skipping a trigger pattern that is not valid: ${patternSource}`, compileErrorMessage );
+        logHistoryMgr.logParseError(
+            `The pattern is not valid: ${compileErrorMessage}`, null, null, null,
+            'The pattern is not a valid regular expression, so this trigger will not match.',
+            owningTrigger, null,
+            'Trigger Pattern',
+            patternSource,
+            patternSource );
+    }
+    return neverMatchingPattern;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Carries the runtime state (open sequences and cooldowns) of each trigger over to its replacement
+ * from a tick, so a settings change such as a volume slider does not wipe it.  State is kept only
+ * when the trigger's definition and its per-character disabled flag are unchanged; an edited or
+ * toggled trigger starts fresh and a deleted one is dropped.
+ *
+ * @param {LogTrigger[]} previous The triggers of the previous tick.
+ * @param {LogTrigger[]} next The triggers of the current tick.
+ */
+function carryTriggerState( previous, next ) {
+    const previousById = new Map();
+    previous?.forEach( trigger => {
+        if ( trigger._signature !== undefined ) {
+            previousById.set( trigger.triggerId, trigger );
+        }
+    } );
+
+    next?.forEach( trigger => {
+        const definition = JSON.stringify( trigger, ( key, value ) => key.startsWith( '_' ) ? undefined : value );
+        trigger._signature = crypto.createHash( 'sha1' ).update( definition ).update( trigger._profileDisabled === true ? 'disabled' : 'enabled' ).digest( 'hex' );
+        const old = previousById.get( trigger.triggerId );
+        if ( old?._signature === trigger._signature ) {
+            trigger._sequentialMatchs = old._sequentialMatchs;
+            trigger._onCooldown = old._onCooldown;
+            trigger._cooldownStart = old._cooldownStart;
+        }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a copy of a map of value lists, such as the stored variables or the used condition
+ * values, with its own list per key.
+ *
+ * @param {Record<string, string[]>} variables The map to copy.
+ * @returns {Record<string, string[]>} The copy.
+ */
+function copyStoredVariables( variables ) {
+    const copy = {};
+    for ( const key of Object.keys( variables ) ) {
+        copy[ key ] = Array.isArray( variables[ key ] ) ? variables[ key ].slice() : variables[ key ];
+    }
+    return copy;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns a copy of the counters, with their own value and last update.  The hidden
+ * `_definition` is copied too, so a later tick still recognises the counter.
+ *
+ * @param {Record<string, any>} sourceCounters The counters to copy.
+ * @returns {Record<string, any>} The copy.
+ */
+function copyCounters( sourceCounters ) {
+    const copy = {};
+    for ( const key of Object.keys( sourceCounters ) ) {
+        const counterCopy = { ...sourceCounters[ key ] };
+        if ( sourceCounters[ key ]._definition !== undefined ) {
+            Object.defineProperty( counterCopy, '_definition', { value: sourceCounters[ key ]._definition, enumerable: false } );
+        }
+        copy[ key ] = counterCopy;
+    }
+    return copy;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Ends the cooldown of one trigger.  Only the cooldown is reset: the open sequence of a sequential
+ * trigger is a separate field and stays.
+ *
+ * @param {string} triggerId The id of the trigger to reset.
+ */
+function resetTriggerCooldown( triggerId ) {
+    triggers?.forEach( trigger => {
+        if ( trigger.triggerId === triggerId ) {
+            trigger._onCooldown = false;
+            trigger._cooldownStart = undefined;
+        }
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Ends the cooldown of every trigger.  Used before a log simulation so each test starts with all
+ * triggers ready.
+ */
+function resetAllTriggerCooldowns() {
+    triggers?.forEach( trigger => {
+        trigger._onCooldown = false;
+        trigger._cooldownStart = undefined;
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Initializes all counter trigger actions.  A counter keeps its value across ticks while its reset
+ * settings are unchanged, so a tick that only changes volume does not zero it.
  */
 function initCounters() {
+    const previousCounters = counters;
     counters = {};
     triggers?.forEach( trigger => {
         if ( ( isDev || !trigger.onlyExecuteInDev ) && trigger.capturePhrases?.length > 0 ) {
@@ -934,16 +1317,20 @@ function initCounters() {
                     let renderedPhrases = resetsOnPhrases ? renderPhrases( action.resetCounterPhrases ) : [];
                     /** @type {RegExp[]} */
                     let renderedPhraseRegExps = [];
-                    counters[ action.displayText ] = {
-                        value: 0,
-                        lastUpdate: new Date(),
+                    const definition = JSON.stringify( [ action.duration, action.resetCounterPhrases ] );
+                    const previous = previousCounters[ action.displayText ];
+                    const keepValue = previous?._definition === definition;
+                    const counter = {
+                        value: keepValue ? previous.value : 0,
+                        lastUpdate: keepValue ? previous.lastUpdate : new Date(),
                         resetDelay: action.duration,
                         _parse: logEntry => {
                             if ( resetsOnPhrases ) {
                                 let matched = false;
                                 
                                 renderedPhrases.forEach( ( phrase, i ) => {
-                                    renderedPhraseRegExps[ i ] = renderedPhraseRegExps[ i ] ?? new RegExp( phrase, getPhraseRegexOptions( action.resetCounterPhrases[ i ] ) );
+                                    renderedPhraseRegExps[ i ] = renderedPhraseRegExps[ i ] ?? compilePlayerPattern(
+                                        phrase, getPhraseRegexOptions( action.resetCounterPhrases[ i ] ), trigger );
                                     let _res = renderedPhraseRegExps[ i ].exec( logEntry );
                                     if ( _res?.length > 0 ) {
                                         matched = true;
@@ -969,6 +1356,11 @@ function initCounters() {
                             }
                         }
                     };
+
+                    // Internal bookkeeping for the keep-value check above.  Non-enumerable so it
+                    // stays out of the console's counters view and any IPC or JSON copy.
+                    Object.defineProperty( counter, '_definition', { value: definition, enumerable: false } );
+                    counters[ action.displayText ] = counter;
                 }
             } );
         }
@@ -985,10 +1377,450 @@ function initCounters() {
 
 
 /**
+ * Matches a list shortcode in a plain phrase: its text can't be known up
+ * front, so such a phrase can't be filtered.  Example phrase: {L1} hits you
+ */
+const listShortcodePattern = /{L([0-9]*?)}/i;
+
+
+
+
+
+
+
+
+
+/**
+ * Works out which literals a trigger's phrases need in a log line before the
+ * trigger can match it.  Returns null if the trigger must always run, which is
+ * the safe answer whenever the phrases can't be reduced to literals for sure.
+ *
+ * @param {LogTrigger} trigger The trigger.
+ * @returns {{
+ *     literals: string[], anchoredLiterals: string[], always: boolean,
+ *     phrases: number, alwaysPhrases: number, never?: boolean
+ * }|null}
+ */
+function getTriggerPrefilter( trigger ) {
+    try {
+        const sequential = trigger.captureMethod === 'Sequential';
+        if ( !sequential && trigger.captureMethod !== 'Any match' ) {
+            return null;
+        }
+
+        // Without the trigger gate, variable conditions are only checked when the
+        // trigger runs, so those triggers always run.
+        if ( isTriggerGateDisabled ) {
+            const conditions = [ ...( trigger.conditions ?? [] ), ...( trigger._folderConditions ?? [] ) ];
+            if ( conditions.some( condition => condition.conditionType === TriggerConditionTypes.VariableValue ) ) {
+                return null;
+            }
+        }
+
+        // A sequential trigger only needs its first phrase while no sequence is in progress.
+        const nonEmptyPhrases = trigger.capturePhrases.filter( capturePhrase => capturePhrase.phrase?.length > 0 );
+        const phrases = sequential ? nonEmptyPhrases.slice( 0, 1 ) : nonEmptyPhrases;
+        if ( phrases.length === 0 ) {
+            return null;
+        }
+
+
+
+
+
+
+
+
+
+
+        /** @type {string[]} */
+        const literals = [];
+        /** @type {string[]} */
+        const anchoredLiterals = [];
+        let alwaysPhrases = 0;
+
+        phrases.forEach( phrase => {
+            let foundEntries = null;
+            if ( phrase.useRegEx ) {
+                // The compiler fills in the character name before it builds the regex, so
+                // the literals are read from the same text.  Plain phrases don't get the
+                // name, so they are left alone.
+                const phraseText = typeof phrase.phrase === 'string'
+                    ? StringUtilities.fillCharacterName( phrase.phrase, characterName )
+                    : phrase.phrase;
+                foundEntries = TriggerPrefilter.extractRegexEntries( phraseText );
+            } else if ( typeof phrase.phrase === 'string' && !listShortcodePattern.test( phrase.phrase ) ) {
+                const literal = TriggerPrefilter.extractPlainLiteral( phrase.phrase );
+                foundEntries = literal ? [ { literal: literal, anchored: false } ] : null;
+            }
+
+            if ( foundEntries ) {
+                foundEntries.forEach( entry => ( entry.anchored ? anchoredLiterals : literals ).push( entry.literal ) );
+            } else {
+                alwaysPhrases++;
+            }
+        } );
+
+        return {
+            literals: literals,
+            anchoredLiterals: anchoredLiterals,
+            always: alwaysPhrases > 0,
+            phrases: phrases.length,
+            alwaysPhrases: alwaysPhrases,
+        };
+    } catch {
+        return null;
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Builds the prefilter for activeTriggers.  It runs after every rebuild of the
+ * trigger list because the marks are indexed by position in that list.
+ */
+function buildTriggerPrefilter() {
+    triggerPrefilter = null;
+    if ( isTriggerPrefilterDisabled ) {
+        return;
+    }
+
+    const alwaysRun = new Uint8Array( activeTriggers.length );
+    const entries = [];
+    let phraseCount = 0;
+    let alwaysPhraseCount = 0;
+    let alwaysTriggerCount = 0;
+
+    activeTriggers.forEach( ( trigger, index ) => {
+        if ( triggerGate && !triggerGate.open[ index ] ) {
+            return;
+        }
+
+        const prefilterInfo = trigger._prefilter;
+        if ( !prefilterInfo || prefilterInfo.always || !trigger._parse ) {
+            alwaysRun[ index ] = 1;
+            alwaysTriggerCount++;
+        } else {
+            prefilterInfo.literals.forEach( literal => entries.push( { literal: literal, key: index } ) );
+            prefilterInfo.anchoredLiterals.forEach( literal => entries.push( { literal: literal, key: index, anchored: true } ) );
+        }
+
+        phraseCount += prefilterInfo?.phrases ?? 0;
+        alwaysPhraseCount += prefilterInfo?.alwaysPhrases ?? 0;
+    } );
+
+    triggerPrefilter = {
+        automaton: TriggerPrefilter.build( entries ),
+        marks: new Int32Array( activeTriggers.length ),
+        alwaysRun: alwaysRun,
+    };
+    triggerPrefilterStamp = 0;
+
+    if ( perf.enabled ) {
+        perf.note?.( 'prefilter', {
+            triggers: activeTriggers.length,
+            alwaysRunTriggers: alwaysTriggerCount,
+            phrasesWithLiteral: phraseCount - alwaysPhraseCount,
+            alwaysRunPhrases: alwaysPhraseCount,
+            literals: entries.length,
+            automatonNodes: triggerPrefilter.automaton.nodeCount,
+            anchoredNodes: triggerPrefilter.automaton.anchoredNodeCount,
+        } );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Builds the trigger gate for activeTriggers.  It runs before the prefilter is
+ * built because the prefilter only takes the triggers the gate leaves open.
+ */
+function buildTriggerGate() {
+    triggerGate = null;
+    isCaptureZoneActive = activeTriggers.some( trigger => trigger.triggerId === captureZoneTriggerId );
+    if ( isTriggerGateDisabled ) {
+        return;
+    }
+
+    triggerGate = new TriggerGate(
+        () => ( { storedVariables: storedVariables, counters: counters, characterClass: charModel?.class } ),
+        index => {
+            // The prefilter doesn't know about a trigger that just opened, so
+            // it runs on every line until the next rebuild.  A trigger that can
+            // never match stays out.
+            if ( triggerPrefilter && !activeTriggers[ index ]?._prefilter?.never ) {
+                triggerPrefilter.alwaysRun[ index ] = 1;
+            }
+        } );
+    triggerGate.build( activeTriggers );
+    triggerGate.acknowledge();
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Writes the number of triggers that can fire to the console, when the zone
+ * changed to a new, non-empty value.  The Capture Zone trigger clears the zone
+ * on the loading line and sets it on a later line, possibly in another batch;
+ * the empty step in between must not print a line of its own.
+ */
+function logTriggerGate() {
+    if ( triggerGate && hasTriggerGateZoneChanged ) {
+        hasTriggerGateZoneChanged = false;
+        const currentZone = storedVariables[ 'CurrentZone' ]?.join( ', ' ) ?? '';
+        if ( currentZone === '' || currentZone === triggerGateLoggedZone ) {
+            return;
+        }
+        triggerGateLoggedZone = currentZone;
+        log( `Triggers active in this zone: ${triggerGate.openCount} of ${activeTriggers.length}` );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Rebuilds the prefilter for the triggers that are open now.  Does nothing if
+ * the gate didn't change.
+ */
+function flushTriggerGate() {
+    if ( triggerGateTimer !== null ) {
+        clearTimeout( triggerGateTimer );
+        triggerGateTimer = null;
+    }
+
+    if ( triggerGate?.changed ) {
+        triggerGate.acknowledge();
+        buildTriggerPrefilter();
+    }
+
+    logTriggerGate();
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Called after a stored variable or counter changed; the prefilter is rebuilt
+ * at the end of the current batch of log lines.
+ */
+function triggerGateChanged() {
+    if ( ( triggerGate?.changed || hasTriggerGateZoneChanged ) && triggerGateTimer === null ) {
+        triggerGateTimer = setTimeout( flushTriggerGate, 0 );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Counts how often each stored variable has changed, so a value worked out from a variable
+ * can be reused until the variable changes, instead of being worked out again for every line.
+ *
+ * @type {Map<string, number>}
+ */
+const storedVariableVersions = new Map();
+/**
+ * How many compiled regexes a phrase keeps for different stored and sequential values.  Enough
+ * for the sequences that run at once, while a long run of changing values can't fill memory.
+ */
+const maximumCompiledRegexesPerPhrase = 8;
+/** Bumped when every stored variable may have changed at once, such as after loading them. */
+let allStoredVariablesVersion = 0;
+
+
+
+
+
+
+
+
+
+
+/**
+ * Builds a key that differs whenever any of the given stored variables has changed.
+ *
+ * @param {string[]} variableNames The stored variables a cached value depends on.
+ */
+function getStoredVariablesVersionKey( variableNames ) {
+    let versionKey = String( allStoredVariablesVersion );
+    for ( const variableName of variableNames ) {
+        versionKey += ':' + ( storedVariableVersions.get( variableName ) ?? 0 );
+    }
+    return versionKey;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Tells the gate that a stored variable changed, so the triggers that use it
+ * are checked again.
+ *
+ * @param {string} key The name of the stored variable that changed.
+ */
+function variableChanged( key ) {
+    if ( simulationId !== null && !isParsingSimulatedLine ) {
+        const liveValue = storedVariables[ key ];
+        storedVariablesChangedLive.set( key, Array.isArray( liveValue ) ? liveValue.slice() : liveValue );
+    }
+    storedVariableVersions.set( key, ( storedVariableVersions.get( key ) ?? 0 ) + 1 );
+    if ( triggerGate ) {
+        triggerGate.variableChanged( key );
+        if ( key === 'CurrentZone' ) {
+            hasTriggerGateZoneChanged = true;
+        }
+        triggerGateChanged();
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Tells the gate that a counter changed, so the triggers that use it are
+ * checked again.
+ *
+ * @param {string} key The name of the counter that changed.
+ */
+function counterChanged( key ) {
+    if ( simulationId !== null && !isParsingSimulatedLine ) {
+        countersChangedLive.set( key, counters[ key ] === undefined ? undefined : copyCounters( { [ key ]: counters[ key ] } )[ key ] );
+    }
+    if ( triggerGate ) {
+        triggerGate.counterChanged( key );
+        triggerGateChanged();
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Puts the latest live value of each key into the backup if a real log line changed that key
+ * during a simulation. Then a restore of the backup undoes only what the simulation changed.
+ * For example, zoning during a long simulation keeps the new CurrentZone.
+ *
+ * @param {Record<string, any>} backup The values saved before the simulation.  Changed in place.
+ * @param {Map<string, any>} liveValues The latest live value of each key a real line changed.
+ * An undefined value means the key was removed.
+ * @returns {Record<string, any>} The backup, with the live values added.
+ */
+function keepLiveChanges( backup, liveValues ) {
+    for ( const [ key, value ] of liveValues ) {
+        if ( value === undefined ) {
+            delete backup[ key ];
+        } else {
+            backup[ key ] = value;
+        }
+    }
+    return backup;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Tells the gate that every stored variable and counter may have changed, such
+ * as after loading the cached variables or restoring a simulation.
+ */
+function allVariablesChanged() {
+    allStoredVariablesVersion++;
+    if ( triggerGate ) {
+        triggerGate.allChanged();
+        triggerGateChanged();
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/** @type {number} Perf builds only: the log lines checked for prefilter misses. */
+let perfPrefilterLines = 0;
+/** @type {number} Perf builds only: the triggers the prefilter let through, over all lines. */
+let perfPrefilterCandidates = 0;
+/** @type {number} Perf builds only: the triggers that matched a line they were skipped for. */
+let perfPrefilterMisses = 0;
+/** @type {number} Perf builds only: when a miss was last logged, so the log isn't flooded. */
+let perfPrefilterLastWarning = 0;
+
+/**
  * Pre-generate parse functions for each trigger.
  */
 function generateTriggerFns() {
     triggers?.forEach( trigger => {
+
+        trigger._prefilter = null;
+        trigger._hasSequence = undefined;
 
         try {
 
@@ -999,13 +1831,30 @@ function generateTriggerFns() {
                 let _phraseParsers = [];
     
                 /** @type {{groups: Record<string, string>, hasGroups: boolean, captureIndex: number, time: number, logValue: string}[]} */
-                let _sequentialMatchs = [];
+                const _sequentialMatchs = trigger._sequentialMatchs ?? ( trigger._sequentialMatchs = [] );
     
                 /** @type {Record<string, string>} */
                 let _renderedPhrases = {};
 
                 /** @type {Record<string, RegExp>} */
                 let _phraseRegEx = {};
+
+                // The version key each phrase regex was last compiled for, so it is only
+                // compiled again after a variable changes.
+                /** @type {Record<string, string>} */
+                const _phraseVariableVersionKeys = {};
+
+                // Regexes compiled for recent version keys, so sequences that are on different
+                // values at the same time don't compile on every line.
+                /** @type {Record<string, Map<string, RegExp>>} */
+                const _phraseCompiledRegexes = {};
+
+                // The operations of each phrase that put values into its regex, and the stored
+                // variables among them, worked out once.
+                /** @type {Record<string, {key: string}[]>} */
+                const _phraseValueOperations = {};
+                /** @type {Record<string, string[]>} */
+                const _phraseStoredVariableNames = {};
 
                 /** @type {Record<string, string>} */
                 let _phraseStaticCache = {};
@@ -1034,6 +1883,9 @@ function generateTriggerFns() {
                     // Only create parse functions for phrases that have content.
                     if ( phrase.phrase?.length > 0 ) {
                         if ( phrase.useRegEx ) {
+                            // Same test as getPhraseRegexOptions, so the regex 'i' flag and the
+                            // stored values never disagree about case.
+                            const phraseIgnoresCase = !!phrase.ignoreCase;
                             // Use different parse functions for regex vs normal.
                             _phraseParsers.push( ( value, hasGroups, matchGroups ) => {
                                 let rgxValue = phrase.phrase;
@@ -1052,7 +1904,8 @@ function generateTriggerFns() {
                                 
                                     rgxValue = StringUtilities.parseShortCodesToRegex( rgxValue, characterName );
                                 
-                                    const regexVConditional = StringUtilities.parseStoredVariablesToRegexConditional( rgxValue, storedVariables );
+                                    const regexVConditional = StringUtilities
+                                        .parseStoredVariablesToRegexConditional( rgxValue, phraseIgnoresCase );
                                     if ( regexVConditional?.operations.length > 0 ) {
                                         rgxValue = regexVConditional.value;
                                         _phraseVarConditionals[ phrase.phraseId ] = _phraseVarConditionals[ phrase.phraseId ]?.length > 0 ? [ ..._phraseVarConditionals[ phrase.phraseId ], ...regexVConditional.operations ] : regexVConditional.operations;
@@ -1070,7 +1923,8 @@ function generateTriggerFns() {
     
     
                                     if ( trigger.captureMethod === 'Sequential' ) {
-                                        const regexSConditional = StringUtilities.parseSequentialGroupsToRegexConditionals( rgxValue );
+                                        const regexSConditional = StringUtilities
+                                            .parseSequentialGroupsToRegexConditionals( rgxValue, phraseIgnoresCase );
                                         if ( regexSConditional?.operations.length > 0 ) {
                                             rgxValue = regexSConditional.value;
                                             _phraseSeqConditionals[ phrase.phraseId ] = _phraseSeqConditionals[ phrase.phraseId ]?.length > 0 ? [ ..._phraseSeqConditionals[ phrase.phraseId ], ...regexSConditional.operations ] : regexSConditional.operations;
@@ -1086,8 +1940,55 @@ function generateTriggerFns() {
 
                                     // Further, we can do a better job of caching phrases, maybe an array of some type that we can loop through.
 
-                                    // If we really want to, we could divine a way to determine if the variables have changed since last check.
-                                    _phraseRegEx[ phrase.phraseId ] = new RegExp( rgxValue, getPhraseRegexOptions( phrase ) );
+                                    // A phrase with stored or sequential values is compiled below
+                                    // with the values in place; compiling it here would be wasted.
+                                    const hasValueOperations = _phraseVarConditionals[ phrase.phraseId ]?.length > 0
+                                        || _phraseSeqConditionals[ phrase.phraseId ]?.length > 0;
+                                    if ( !hasValueOperations ) {
+                                        _phraseRegEx[ phrase.phraseId ] = compilePlayerPattern(
+                                            rgxValue, getPhraseRegexOptions( phrase ), trigger );
+                                    }
+                                }
+
+                                // A lazy variable group captures too little, so it must hold the
+                                // current values. ex: phrase 'hits ${Mob}', Mob = 'Big Mob',
+                                // line 'Soandso hits Big Mob'
+                                const phraseVariableOperations = _phraseVarConditionals[ phrase.phraseId ];
+                                const phraseSequentialOperations = _phraseSeqConditionals[ phrase.phraseId ];
+                                if ( phraseVariableOperations?.length > 0 || phraseSequentialOperations?.length > 0 ) {
+                                    const variableOperations = phraseVariableOperations ?? [];
+                                    const sequentialOperations = phraseSequentialOperations ?? [];
+                                    if ( !_phraseValueOperations[ phrase.phraseId ] ) {
+                                        _phraseValueOperations[ phrase.phraseId ] = [ ...variableOperations, ...sequentialOperations ];
+                                        _phraseStoredVariableNames[ phrase.phraseId ] = variableOperations
+                                            .map( operation => operation.key );
+                                    }
+                                    // The key only differs after a value changed, so the regex is
+                                    // compiled again only then, not on every line.
+                                    const valuesVersionKey = getStoredVariablesVersionKey( _phraseStoredVariableNames[ phrase.phraseId ] )
+                                        + StringUtilities.getSequentialGroupsVersionKey(
+                                            _phraseValueOperations[ phrase.phraseId ], matchGroups );
+                                    if ( valuesVersionKey !== _phraseVariableVersionKeys[ phrase.phraseId ] ) {
+                                        _phraseVariableVersionKeys[ phrase.phraseId ] = valuesVersionKey;
+                                        const compiledRegexes = _phraseCompiledRegexes[ phrase.phraseId ] ?? new Map();
+                                        _phraseCompiledRegexes[ phrase.phraseId ] = compiledRegexes;
+                                        let compiledRegex = compiledRegexes.get( valuesVersionKey );
+                                        if ( !compiledRegex ) {
+                                            const phraseWithValues = StringUtilities.insertSequentialGroupValues(
+                                                StringUtilities.insertStoredVariableValues(
+                                                    _renderedPhrases[ phrase.phraseId ], variableOperations,
+                                                    storedVariables, matchGroups, phraseIgnoresCase ),
+                                                sequentialOperations, matchGroups, phraseIgnoresCase );
+                                            compiledRegex = compilePlayerPattern(
+                                                phraseWithValues, getPhraseRegexOptions( phrase ), trigger );
+                                            // Drop the oldest, the one least likely still in use.
+                                            if ( compiledRegexes.size >= maximumCompiledRegexesPerPhrase ) {
+                                                compiledRegexes.delete( compiledRegexes.keys().next().value );
+                                            }
+                                            compiledRegexes.set( valuesVersionKey, compiledRegex );
+                                        }
+                                        _phraseRegEx[ phrase.phraseId ] = compiledRegex;
+                                    }
                                 }
 
                                 let _res = _phraseRegEx[ phrase.phraseId ].exec( value );
@@ -1168,6 +2069,10 @@ function generateTriggerFns() {
                                     }
                                 }
 
+                                if ( _res?.length > 0 ) {
+                                    _res.logTime = currentLogTime;
+                                }
+
                                 return {
                                     phraseId: phrase.phraseId,
                                     match: _res?.length > 0,
@@ -1176,10 +2081,23 @@ function generateTriggerFns() {
                                 };
                             } );
                         } else {
+                            // These only depend on the phrase, so work them out once instead of
+                            // on every log line.
+                            const hasListShortCode = typeof phrase.phrase === 'string' && /{L([0-9]*?)}/i.test( phrase.phrase );
+                            const staticLiterals = typeof phrase.phrase === 'string' && !phrase.phrase.includes( '${' ) ? [ phrase.phrase ] : null;
+                            const staticLiteralsLower = staticLiterals?.map( p => p.toLowerCase() );
+                            let hasReportedLiteralCap = false;
+                            // The combinations of stored values only change when a variable
+                            // the phrase uses does, so they are kept until then.
+                            const referencedVariableNames = staticLiterals ? [] : StringUtilities.getStoredVariableNames( phrase.phrase );
+                            let expandedLiteralsVersionKey = null;
+                            let expandedLiterals = [];
+                            let expandedLiteralsLower = [];
+
                             _phraseParsers.push( ( value, hasGroups, matchGroups ) => {
 
                                 // If the trigger has any List action types.
-                                if ( phrase.phrase.match( /{L([0-9]*?)}/gi ) ) {
+                                if ( hasListShortCode ) {
                                     logHistoryMgr.logParseError(
                                         `List action types are not supported in non-regex capture phrases.`, value, null, null,
                                         `List action types are not supported in non-regex capture phrases.`,
@@ -1191,12 +2109,35 @@ function generateTriggerFns() {
 
                                 if ( value?.length > 0 ) {
                                     // We won't care about case sensitivity.
-                                    let _phrs = StringUtilities.parseStoredVariablesToLiteralArray( phrase.phrase, storedVariables );
+                                    if ( !staticLiterals ) {
+                                        const versionKey = getStoredVariablesVersionKey( referencedVariableNames );
+                                        if ( versionKey !== expandedLiteralsVersionKey ) {
+                                            expandedLiteralsVersionKey = versionKey;
+                                            expandedLiterals = StringUtilities.parseStoredVariablesToLiteralArray(
+                                                phrase.phrase, storedVariables, () => {
+                                                    // Report once; dropped ones can't match.
+                                                    if ( !hasReportedLiteralCap ) {
+                                                        hasReportedLiteralCap = true;
+                                                        logHistoryMgr.logParseError(
+                                                            'Too many stored variable combinations in this capture phrase.', value, null, null,
+                                                            `Only the first ${StringUtilities.maximumStoredVariableLiteralCount} combinations of stored values are matched.`,
+                                                            trigger, null,
+                                                            'Trigger Generation',
+                                                            phrase.phrase,
+                                                            phrase.phrase );
+                                                    }
+                                                } );
+                                            expandedLiteralsLower = expandedLiterals.map( literal => literal.toLowerCase() );
+                                        }
+                                    }
+                                    const _phrs = staticLiterals ?? expandedLiterals;
+                                    const _phrsLower = staticLiteralsLower ?? expandedLiteralsLower;
                                     let matched = false;
+                                    const valueLower = toLowerCached( value );
     
                                     if ( _phrs?.length > 0 ) {
                                         for ( let i = 0; i < _phrs.length; i++ ) {
-                                            if ( value.toLowerCase().indexOf( _phrs[ i ].toLowerCase() ) > -1 ) {
+                                            if ( valueLower.indexOf( _phrsLower[ i ] ) > -1 ) {
                                                 matched = true;
                                                 break;
                                             }
@@ -1204,10 +2145,14 @@ function generateTriggerFns() {
                                     }
     
                                     _renderedPhrases[ phrase.phraseId ] = _phrs;
+                                    const plainTextResult = [ value ];
+                                    if ( matched ) {
+                                        plainTextResult.logTime = currentLogTime;
+                                    }
                                     return {
                                         phraseId: phrase.phraseId,
                                         match: matched,
-                                        result: [ value ],
+                                        result: plainTextResult,
                                         renderedPhrase: _phrs,
                                     };
                                 } else {
@@ -1223,24 +2168,20 @@ function generateTriggerFns() {
                     }
                 } );
     
-                /** @type {Record<string, string[]>} This object stores values converted from user input for condition checks.  Ex: Knowledge|Tranquility => ['Knowledge', 'Tranquility'] */
-                let _conditionValues = {};
+                trigger._prefilter = getTriggerPrefilter( trigger );
+
+                /**
+                 * The values converted from user input for condition checks, per condition.
+                 * Ex: Knowledge|Tranquility => ['Knowledge', 'Tranquility']
+                 *
+                 * @type {Map<any, string[]|null>}
+                 */
+                const _conditionValues = new Map();
                 trigger.conditions?.forEach( condition => {
-                    if ( condition.variableValue ) {
-                        _conditionValues[ condition.variableName ] = condition.variableValue.split( /\|/gi ) ?? [];
-                        _conditionValues[ condition.variableName ].forEach( v => v = v?.trim() );
-                    } else {
-                        _conditionValues[ condition.variableName ] = null;
-                    }
+                    _conditionValues.set( condition, parseConditionValues( condition.variableValue ) );
                 } );
-    
                 trigger._folderConditions?.forEach( condition => {
-                    if ( condition.variableValue ) {
-                        _conditionValues[ condition.variableName ] = condition.variableValue.split( /\|/gi ) ?? [];
-                        _conditionValues[ condition.variableName ].forEach( v => v = v?.trim() );
-                    } else {
-                        _conditionValues[ condition.variableName ] = null;
-                    }
+                    _conditionValues.set( condition, parseConditionValues( condition.variableValue ) );
                 } );
     
                 /**
@@ -1297,7 +2238,7 @@ function generateTriggerFns() {
                         if ( condition.conditionType === TriggerConditionTypes.VariableValue ) {
                             if ( condition.operatorType === OperatorTypes.Equals ) {
 
-                                let storedValue = storeHasValue( variableName, _conditionValues[ variableName ] );
+                                const storedValue = storeHasValue( variableName, _conditionValues.get( condition ) );
 
                                 if ( !storedValue.exists ) {
                                     conditionsPassed = false;
@@ -1317,12 +2258,17 @@ function generateTriggerFns() {
     
                             } else if ( condition.operatorType === OperatorTypes.DoesNotEqual ) {
     
-                                let storedValue = storeHasValue( variableName, _conditionValues[ variableName ] );
+                                const storedValue = storeHasValue( variableName, _conditionValues.get( condition ) );
+                                const conditionValues = _conditionValues.get( condition );
+                                const hasNoConditionValues = conditionValues === null || conditionValues === undefined;
+                                const hasNoStoredValues = storedVariables[ variableName ] === null ||
+                                    storedVariables[ variableName ] === undefined ||
+                                    storedVariables[ variableName ]?.length === 0;
                                 
-                                if ( _conditionValues[ variableName ] && storedValue.exists ) {
+                                if ( conditionValues && storedValue.exists ) {
                                     // If the condition value is not null, then check if the store has that value.
                                     conditionsPassed = false;
-                                } else if ( _conditionValues[ variableName ] == null && ( storedVariables[ variableName ] == null || storedVariables[ variableName ]?.length == 0 ) ) {
+                                } else if ( hasNoConditionValues && hasNoStoredValues ) {
                                     // If the condition value is null, then check to make sure that the stored value(s) have at least 1 value;
                                     //  ex: If CurrentZone == null and the condition requires that CurrentZone DoesNotEqual Null
                                     conditionsPassed = false;
@@ -1333,7 +2279,7 @@ function generateTriggerFns() {
     
                             } else if ( condition.operatorType === OperatorTypes.Contains ) {
                                 
-                                let storedValue = storeContainsValue( variableName, _conditionValues[ variableName ] );
+                                const storedValue = storeContainsValue( variableName, _conditionValues.get( condition ) );
     
                                 if ( !storedValue.exists ) {
                                     conditionsPassed = false;
@@ -1380,11 +2326,11 @@ function generateTriggerFns() {
                 }
     
                 // Grab condition values and store them
-                trigger.conditions.forEach( condition => {
-                    if ( !StringUtilities.isNullOrWhitespace( condition.variableValue ) ) {
-                        let values = condition.variableValue.split( /\|/gi ) ?? [];
+                trigger.conditions?.forEach( condition => {
+                    const values = parseConditionValues( condition.variableValue );
+                    if ( values ) {
                         usedConditionValues[ condition.variableName ] = usedConditionValues[ condition.variableName ] ? usedConditionValues[ condition.variableName ] : [];
-                        for ( let i = 0; i < values?.length; i++ ) {
+                        for ( let i = 0; i < values.length; i++ ) {
                             if ( usedConditionValues[ condition.variableName ].indexOf( values[ i ] ) == -1 ) {
                                 usedConditionValues[ condition.variableName ].push( values[ i ] );
                             }
@@ -1394,10 +2340,10 @@ function generateTriggerFns() {
                 
                 // Store folder condition values as well
                 trigger._folderConditions?.forEach( condition => {
-                    if ( !StringUtilities.isNullOrWhitespace( condition.variableValue ) ) {
-                        let values = condition.variableValue.split( /\|/gi ) ?? [];
+                    const values = parseConditionValues( condition.variableValue );
+                    if ( values ) {
                         usedConditionValues[ condition.variableName ] = usedConditionValues[ condition.variableName ] ? usedConditionValues[ condition.variableName ] : [];
-                        for ( let i = 0; i < values?.length; i++ ) {
+                        for ( let i = 0; i < values.length; i++ ) {
                             if ( usedConditionValues[ condition.variableName ].indexOf( values[ i ] ) == -1 ) {
                                 usedConditionValues[ condition.variableName ].push( values[ i ] );
                             }
@@ -1450,6 +2396,8 @@ function generateTriggerFns() {
                         forceReset = forceReset === true ? true : false;
                         _.remove( _sequentialMatchs, m => forceReset || m.captureIndex >= _phraseParsers?.length );
                     };
+
+                    trigger._hasSequence = () => _sequentialMatchs.length > 0;
     
                     /**
                      * Parses the given log entry and executes a callback when a match is found.
@@ -1544,7 +2492,7 @@ function generateTriggerFns() {
         
                                     // Remove any sequences.
                                     for ( let i = removeSequenceIndices.length - 1; i >= 0; i-- ) {
-                                        _sequentialMatchs.splice( i, 1 );
+                                        _sequentialMatchs.splice( removeSequenceIndices[ i ], 1 );
                                     }
                                     
                                 }
@@ -1574,7 +2522,11 @@ function generateTriggerFns() {
                 }
     
             } else {
-                // if the trigger is missing capture phrases, then do nothing.
+                // if the trigger is missing capture phrases, then do nothing.  It is a divider in a
+                // list, or a dev-only trigger while Nag is not in dev mode.  It can never match.
+                // The prefilter gets no literals for it and marks it never, so no log line
+                // marks it and the per-line loop skips it.
+                trigger._prefilter = { literals: [], anchoredLiterals: [], always: false, phrases: 0, alwaysPhrases: 0, never: true };
                 trigger._reset = () => { };
                 trigger._parse = ( value, onMatch ) => {
                     
@@ -1582,7 +2534,7 @@ function generateTriggerFns() {
             }
 
         } catch ( error ) {
-            logHistoryMgr.logError( error, raw, simulating, padTime, ErrorMessages.triggerGeneration(), trigger );
+            logHistoryMgr.logError( error, null, false, null, ErrorMessages.triggerGeneration(), trigger );
         }
 
     } );
@@ -1604,6 +2556,68 @@ function generateTriggerFns() {
 
 
 /**
+ * Saves the class this character just showed, from an equipment set message or its own /who
+ * line. It goes through the same handler as picking a class on the Characters page, which also
+ * refreshes that page.
+ *
+ * @param {string} detectedClassCode The class code the log line showed.
+ */
+function saveDetectedClass( detectedClassCode ) {
+    ipcRenderer.send( 'character:update:class', { characterId: characterId, class: detectedClassCode } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Gets the whole log line, without its timestamp, that a phrase matched. The {L} short code
+ * promises the full line, even when the pattern matched only part of it. A regular expression
+ * result already keeps the text it searched in its input property, so this costs nothing per
+ * line. A plain-text match has no input property, but its first item is the whole line.
+ * 
+ * @param {RegExpExecArray | string[] | undefined} matchResult The result of the phrase match.
+ */
+function getFullLogLine( matchResult ) {
+    return matchResult ? ( matchResult.input ?? matchResult[ 0 ] ) : null;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Gets the HH:mm:ss time of the log line that a phrase matched, for the {LOGTIME} short code. The
+ * phrase parsers store it on the match result, which also reaches the renderer and back by IPC.
+ * 
+ * @param {RegExpExecArray | string[] | undefined} matchResult The result of the phrase match.
+ * @returns {string | undefined} The time, or undefined when the result has none, so the short
+ *          code falls back to the current time.
+ */
+function getLogTime( matchResult ) {
+    return matchResult?.logTime ?? undefined;
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Parses the given log entry.
  * 
  * @param {string} raw The raw log entry.
@@ -1611,6 +2625,8 @@ function generateTriggerFns() {
  * @param {number|undefined} padTime The amount of time to add to the timestamps of log entries.
  */
 function parseLogEntries( raw, simulating, padTime ) {
+
+    isParsingSimulatedLine = padTime !== undefined;
 
     try {
         // let startp = performance.now(); //p
@@ -1650,7 +2666,34 @@ function parseLogEntries( raw, simulating, padTime ) {
             timestamp = new Date( timestamp.getTime() + ( padTime * 1000 ) );
     
         let log = raw.replace( rgxTimestamp, '' );
+
+        // Taken from the stamp text, not from the Date, so a wrong time zone cannot change it.
+        // Stamp: "Wed Dec 16 21:04:37 2026" gives "21:04:37".
+        const stampText = tsRgx[ 1 ];
+        const firstColonIndex = stampText.indexOf( ':' );
+        currentLogTime = firstColonIndex >= 2 && stampText.charAt( firstColonIndex + 3 ) === ':'
+            ? stampText.substring( firstColonIndex - 2, firstColonIndex + 6 )
+            : null;
+
+        if ( !simulating && log.startsWith( '**A Magic Die' ) ) {
+            const randomRoll = rgxRandomRoll.exec( log );
+            if ( randomRoll ) {
+                ipcRenderer.send( 'rolls:roll', {
+                    player: randomRoll.groups.player,
+                    roll: +randomRoll.groups.roll,
+                    min: +randomRoll.groups.min,
+                    max: +randomRoll.groups.max,
+                    timestamp: timestamp.getTime(),
+                } );
+            }
+        }
         
+        // Simulated lines count as well, so a simulation shows the class the log was written with.
+        const detectedClassCode = detectPersonaClassCode( log ) ?? detectOwnWhoClassCode( log, characterName, charModel?.thj === true );
+        if ( detectedClassCode !== null ) {
+            saveDetectedClass( detectedClassCode );
+        }
+
         // https://regex101.com/r/FvGiGC/2
         // {NAG:(?<quickShareId>.+?)}
         // TODO: Remove the negative lookahead for package after a few versions.
@@ -1671,8 +2714,23 @@ function parseLogEntries( raw, simulating, padTime ) {
         // https://regex101.com/r/n9aOlR/1
         // ^(?<author>Name|Name2) .*{NAG:(?<quickShareId>.+?)}
 
+        // A share link can only arrive in a chat line, which ends with the closing quote, or in the
+        // guild MOTD, so most lines skip the search for the link text.
+        // Chat: Soandso tells the guild, 'new timers {NAG:quick-share/abc123}'
+        // MOTD: GUILD MOTD: Soandso - timers {NAG:package/abc123}
+        let lastCharIndex = log.length - 1;
+        while ( lastCharIndex >= 0 && log.charCodeAt( lastCharIndex ) <= 32 ) {
+            lastCharIndex--;
+        }
+        const mayHoldNagLink = ( lastCharIndex >= 0 && log.charCodeAt( lastCharIndex ) === 39 ) || log.startsWith( 'GUILD MOTD:' );
+        const hasNagLink = mayHoldNagLink && log.includes( '{NAG:' );
+
+        // Ignore the share links this character sent, so sharing does not open
+        // the character's own import dialog.
+        const isOwnLine = log.startsWith( 'You ' );
+
         // Capture quickshares, when enabled.
-        let quickShare = !enableQuickShareImports ? null : quickShareRegx.exec( log );
+        const quickShare = !enableQuickShareImports || !hasNagLink || isOwnLine ? null : quickShareRegx.exec( log );
         if ( quickShare && quickShare.groups?.quickShareId ) {
             if ( quickShareAuthorsListType === QuickShareAuthorListTypes.Whitelist && quickShare.groups?.author ) {
                 // Whitelist will only share if the author is known and in the
@@ -1697,8 +2755,8 @@ function parseLogEntries( raw, simulating, padTime ) {
 
         }
 
-        let p2p = p2pRegex.exec( log );
-        if ( p2p && p2p.groups?.chatRoomId && p2p.groups?.player != 'You' && p2p.groups?.player != 'you' && p2p.groups?.player != characterName ) {
+        const p2p = !hasNagLink || isOwnLine ? null : p2pRegex.exec( log );
+        if ( p2p && cleanPeerId( p2p.groups?.chatRoomId ) !== undefined && p2p.groups?.player !== 'You' && p2p.groups?.player !== 'you' && p2p.groups?.player !== characterName ) {
             let link = createChatRoomLink( p2p.groups.chatRoomId );
             ipcRenderer.send( 'chat-room:link-received', {
                 link: link,
@@ -1707,7 +2765,7 @@ function parseLogEntries( raw, simulating, padTime ) {
             } );
         }
 
-        let quickSharePackage = packageShareRegx.exec( log );
+        const quickSharePackage = !hasNagLink || isOwnLine ? null : packageShareRegx.exec( log );
         if ( quickSharePackage && quickSharePackage.groups?.packageId ) {
             ipcRenderer.send( 'quicksharePackage_captured', quickSharePackage.groups.packageId );
         }
@@ -1797,8 +2855,9 @@ function parseLogEntries( raw, simulating, padTime ) {
                         // duration is greater than the reset delay specified by the 
                         // user.
                         let timeSinceLastUpdate = Math.abs( ( new Date() ) - counters[ key ].lastUpdate ) / 1000;
-                        if ( timeSinceLastUpdate >= counters[ key ].resetDelay ) {
+                        if ( counters[ key ].resetDelay > 0 && timeSinceLastUpdate >= counters[ key ].resetDelay ) {
                             counters[ key ].value = 0;
+                            counterChanged( key );
                             // If the timer is reset, no need to check the reset 
                             // phrases.
                             continue;
@@ -1807,6 +2866,7 @@ function parseLogEntries( raw, simulating, padTime ) {
                         // Parse the current log entry for any reset phrase matches.
                         if ( counters[ key ]._parse( log ) ) {
                             counters[ key ].value = 0;
+                            counterChanged( key );
                         }
                     }
 
@@ -1819,9 +2879,55 @@ function parseLogEntries( raw, simulating, padTime ) {
 
         let entryMatched = false;
         const perfTriggers = perf.enabled && ++perfTriggerSample % 10 === 0;
-        triggers.forEach( trigger => {
 
-            if ( !!trigger.enabled && !trigger._profileDisabled ) {
+        const prefilter = triggerPrefilter;
+        const gate = triggerGate;
+        let stamp = 0;
+        if ( prefilter ) {
+            const perfPrefilterStart = perf.enabled ? perf.now() : 0;
+            if ( ++triggerPrefilterStamp >= 2147483647 ) {
+                prefilter.marks.fill( 0 );
+                triggerPrefilterStamp = 1;
+            }
+            stamp = triggerPrefilterStamp;
+            prefilter.automaton.candidates( toLowerCached( log ), prefilter.marks, stamp );
+            if ( perf.enabled ) {
+                perf.record( 'log-watcher: prefilter', perfPrefilterStart );
+            }
+        }
+
+        // Perf builds only: on 1 line in 100, also parse the triggers the
+        // prefilter or gate skipped, to count any they wrongly skipped.
+        const perfPrefilterCheck = perf.enabled && ( prefilter || gate ) && ++perfPrefilterLines % 100 === 0;
+
+        activeTriggers.forEach( ( trigger, index ) => {
+
+            const isGateClosed = gate && !gate.open[ index ] && !trigger._hasSequence?.();
+            const isSkippedByPrefilter = prefilter && prefilter.marks[ index ] !== stamp &&
+                !prefilter.alwaysRun[ index ] && !trigger._hasSequence?.();
+            if ( isGateClosed || isSkippedByPrefilter ) {
+                if ( perfPrefilterCheck && !!trigger.enabled && !trigger._profileDisabled && typeof trigger._parse === 'function' ) {
+                    trigger._parse( log, () => {
+                        perfPrefilterMisses++;
+                        const now = Date.now();
+                        if ( now - perfPrefilterLastWarning >= 60000 ) {
+                            perfPrefilterLastWarning = now;
+                            nagLog( {
+                                label: 'Log Watcher',
+                                message: `Trigger ${isGateClosed ? 'gate' : 'prefilter'} miss: trigger ` +
+                                    `"${trigger.name}" (${trigger.triggerId}) matched a line it was skipped for.`,
+                            } );
+                        }
+                    } );
+                }
+                return;
+            }
+
+            if ( perf.enabled && prefilter ) {
+                perfPrefilterCandidates++;
+            }
+
+            if ( !!trigger.enabled && !trigger._profileDisabled && typeof trigger._parse === 'function' ) {
                 const perfStart = perfTriggers ? perf.now() : 0;
                 trigger._parse( log, ( res, deltaTime ) => {
 
@@ -1862,10 +2968,34 @@ function parseLogEntries( raw, simulating, padTime ) {
                     }
                     
                 } );
-                perfTriggers && perf.record( trigger._perfName ??= `trigger: ${trigger.name}`, perfStart, 10 );
+                if ( perfTriggers ) {
+                    perf.record( trigger._perfName ??= `trigger: ${trigger.triggerId}`, perfStart, 10 );
+                }
             }
             
         } );
+
+        // "You have entered" has "v" (118) at index 6 and "n" (110) at index 10. Testing those two
+        // first lets almost every other line out after two character reads; in a 7.4 million line
+        // raid log only a few hundred lines get past them to the regex.
+        if ( log.charCodeAt( 6 ) === 118 && log.charCodeAt( 10 ) === 110 && !isTriggerGateDisabled && isCaptureZoneActive ) {
+            const enteredZone = enteredZonePattern.exec( log );
+            if ( enteredZone ) {
+                const current = storedVariables[ 'CurrentZone' ];
+                // The Capture Zone trigger stores the zone too (after the LOADING line cleared it),
+                // so skip a second store of the same value.  Without a LOADING line the trigger
+                // appends to the old zone; replacing it here keeps one current zone, as the
+                // gate's zone conditions expect.
+                if ( !( current?.length === 1 && current[ 0 ] === enteredZone[ 1 ] ) ) {
+                    saveScalarVariable( 'CurrentZone', enteredZone[ 1 ] );
+                }
+            }
+        }
+
+        if ( perfPrefilterCheck ) {
+            perf.note?.( 'prefilter and gate misses', perfPrefilterMisses );
+            perf.note?.( 'prefilter average candidates per line', Math.round( perfPrefilterCandidates / perfPrefilterLines * 10 ) / 10 );
+        }
 
         if ( entryMatched ) {
             let t = timestamp.getTime();
@@ -1880,6 +3010,8 @@ function parseLogEntries( raw, simulating, padTime ) {
 
     } catch ( error ) {
         logHistoryMgr.logError( error, raw, simulating, padTime, ErrorMessages.generalParsingError(), null );
+    } finally {
+        isParsingSimulatedLine = false;
     }
 
 }
@@ -1926,11 +3058,7 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         if ( action.variableStorageType === 'persistentDictionary' ) {
             savePersistentDictionary( action.variableName, res, timestamp, action, deltaTime, trigger );
         } else {
-            if ( res.result.length === 1 ) {
-                saveVariable( action.variableName, res.result[ 0 ], action.onlyStoreUsedValues );
-            } else {
-                saveVariable( action.variableName, res.result[ 1 ], action.onlyStoreUsedValues );
-            }
+            storeLocalVariableValue( res, action, trigger._conditionResults, deltaTime );
         }
 
     } else if ( action.actionType === ActionTypes.ClearVariable ) {
@@ -1956,10 +3084,13 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
         let subRes = _.cloneDeep( res );
         subRes.result.groups = _.cloneDeep( res.result.groups );
+        // cloneDeep drops the time that a match result carries as an extra property.
+        subRes.result.logTime = res.result.logTime;
 
         actionInstances[ instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
     } else if ( action.actionType === ActionTypes.DotTimer ) {
@@ -1969,17 +3100,23 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
         let subRes = _.cloneDeep( res );
         subRes.result.groups = _.cloneDeep( res.result.groups );
+        // cloneDeep drops the time that a match result carries as an extra property.
+        subRes.result.logTime = res.result.logTime;
 
         actionInstances[ instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
     } else if ( action.actionType === ActionTypes.BeneficialTimer ) {
         /* --== Buff Timers ==-- */
     
         let spellName = trigger?._conditionResults?.SpellBeingCast ?? action.displayText;
-        buffRegExs[ spellName ] = buffRegExs[ spellName ] ?? new RegExp( `^You begin casting ${spellName}\\.$`, 'mi' );
+        // A spell name is plain text; unescaped, a paren in it would throw.  String() keeps a
+        // missing name matching the literal text "undefined", as before, instead of throwing.
+        const escapedSpellName = String( spellName ).replace( /[.*+?^${}()|[\]\\]/g, '\\$&' );
+        buffRegExs[ spellName ] = buffRegExs[ spellName ] ?? new RegExp( `^You begin casting ${escapedSpellName}\\.$`, 'mi' );
         rgx = buffRegExs[ spellName ];
         let time = timestamp.getTime();
         let _t = timestamp.getTime();
@@ -1999,10 +3136,13 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
             let subRes = _.cloneDeep( res );
             subRes.result.groups = _.cloneDeep( res.result.groups );
+            // cloneDeep drops the time that a match result carries as an extra property.
+            subRes.result.logTime = res.result.logTime;
     
             actionInstances[ instanceId ] = {
                 trigger: trigger,
                 res: subRes,
+                isSimulated: isParsingSimulatedLine,
             };
         }
 
@@ -2018,13 +3158,13 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
 
         speakPhrase( action.displayText, action.interruptSpeech, action.speakNext, trigger._conditionResults, simulating, res.result, duration, deltaTime, action.speechVolume, action.speechRate );
     
-    } else if ( action.actionType === ActionTypes.DisplayDeathRecap ) {
-        /* --== Death Recap ==-- */
-        
-        loadLastDeathRecap();
-        
+    } else if ( action.actionType === ActionTypes.Features ) {
+        /* --== Features ==-- */
+
+        runFeatureAction( action, trigger );
+
     } else if ( action.actionType === ActionTypes.ScreenGlow ) {
-        /* --== Death Recap ==-- */
+        /* --== Screen Glow ==-- */
         
         displayScreenGlow( action, trigger.triggerId );
         
@@ -2036,6 +3176,46 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         /* --== List Action ==-- */
         
         displayListAction( res, action, trigger );
+    }
+}
+
+
+
+
+
+
+
+
+
+
+/** Trigger ids that already logged a warning for an unknown feature key, so each is told once. */
+const triggerIdsWithFeatureWarning = new Set();
+
+
+
+
+
+
+
+
+
+
+/**
+ * Runs the feature a Features action points at. A missing or empty key is Death Recap, as it was
+ * before the key existed. A key this version does not know (a newer Nag shared it) runs nothing and
+ * is logged once per trigger.
+ *
+ * @param {TriggerAction} action The Features action to run.
+ * @param {Trigger} trigger The trigger the action belongs to.
+ */
+function runFeatureAction( action, trigger ) {
+    if ( action.featureKey === undefined || action.featureKey === null || action.featureKey === '' ) {
+        loadLastDeathRecap();
+    } else if ( action.featureKey === pushRecapFeatureKey ) {
+        loadPushRecap();
+    } else if ( !triggerIdsWithFeatureWarning.has( trigger.triggerId ) ) {
+        triggerIdsWithFeatureWarning.add( trigger.triggerId );
+        log( `Trigger "${trigger.name}" (${trigger.triggerId}) uses the unknown feature "${action.featureKey}". Nothing was run.` );
     }
 }
 
@@ -2143,10 +3323,13 @@ function displayListAction( res, action, trigger ) {
 
         let subRes = _.cloneDeep( res );
         subRes.result.groups = _.cloneDeep( res.result.groups );
+        // cloneDeep drops the time that a match result carries as an extra property.
+        subRes.result.logTime = res.result.logTime;
 
         actionInstances[ list.component.instanceId ] = {
             trigger: trigger,
             res: subRes,
+            isSimulated: isParsingSimulatedLine,
         };
 
         list.updateListFn = ( opts ) => {
@@ -2766,11 +3949,13 @@ function clearAll() {
 
     for ( const key of Object.keys( counters ) ) {
         counters[ key ].value = 0;
+        counterChanged( key );
     }
 
     // storedVariableHash = {};
     for ( const key of Object.keys( storedVariables ) ) {
         storedVariables[ key ] = [];
+        variableChanged( key );
     }
 
     let len = audioPlayers?.length ?? 0;
@@ -2873,28 +4058,36 @@ function displayBeneficialTimerComponent( res, timestamp, action, trigger, spell
     logInstanceIds.push( comp.instanceId );
     
     if ( comp.action.endingSoonDisplayText ) {
-        comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral( action.endingSoonText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endingSoonText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonText, storedVariables );
         comp.action.endingSoonText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonText, trigger._conditionResults );
         comp.action.endingSoonText = StringUtilities.parseCountersToLiteral( comp.action.endingSoonText, counters );
     }
 
     if ( comp.action.endingSoonSpeak ) {
-        comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral( action.endingSoonSpeakPhrase, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endingSoonSpeakPhrase, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonSpeakPhrase, storedVariables );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonSpeakPhrase, trigger._conditionResults );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseCountersToLiteral( comp.action.endingSoonSpeakPhrase, counters );
     }
 
     if ( comp.action.endedDisplayText ) {
-        comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral( action.endedText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedText, storedVariables );
         comp.action.endedText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedText, trigger._conditionResults );
         comp.action.endedText = StringUtilities.parseCountersToLiteral( comp.action.endedText, counters );
     }
 
     if ( comp.action.endedSpeak ) {
-        comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral( action.endedSpeakPhrase, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedSpeakPhrase, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedSpeakPhrase, storedVariables );
         comp.action.endedSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endedSpeakPhrase, trigger._conditionResults );
         comp.action.endedSpeakPhrase = StringUtilities.parseCountersToLiteral( comp.action.endedSpeakPhrase, counters );
@@ -2919,7 +4112,8 @@ function displayBeneficialTimerComponent( res, timestamp, action, trigger, spell
                 let matched = false;
                 
                 renderedPhrases.forEach( ( phrase, i ) => {
-                    renderedRegExs[ i ] = renderedRegExs[ i ] ?? new RegExp( phrase, getPhraseRegexOptions( comp.action.endEarlyPhrases[ i ] ) );
+                    renderedRegExs[ i ] = renderedRegExs[ i ] ?? compilePlayerPattern(
+                        phrase, getPhraseRegexOptions( comp.action.endEarlyPhrases[ i ] ), trigger );
                     let _res = renderedRegExs[ i ].exec( logEntry );
                     if ( _res?.length > 0 ) {
                         enableLogging && sendInformationToLog( `DoT Timer ended early: [${logEntry}]` );
@@ -2981,7 +4175,9 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
             let exclude = false;
 
             if ( action.excludeTargets[ i ].useRegEx ) {
-                exclude = res.result[ 1 ].match( new RegExp( action.excludeTargets[ i ].phrase, getPhraseRegexOptions( action.excludeTargets[ i ] ) ) )?.length > 0;
+                const excludeTarget = action.excludeTargets[ i ];
+                const excludePattern = compilePlayerPattern( excludeTarget.phrase, getPhraseRegexOptions( excludeTarget ), trigger );
+                exclude = res.result[ 1 ].match( excludePattern )?.length > 0;
             } else {
                 let _rgx = new RegExp( '^' + action.excludeTargets[ i ].phrase.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ) + '$', 'i' );
                 exclude = res.result[ 1 ].match( _rgx )?.length > 0;
@@ -3003,13 +4199,15 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     comp.action.displayText = `${trigger.name} --== ${res.result.groups.target} ==--`;
     comp.overlayId = action.overlayId;
     comp.matches = res.result;
-    comp.timestamp = comp.action.secondaryPhrases?.length > 0 ? null : timestamp;
+    comp.timestamp = timestamp;
     comp.voiceIndex = voiceIndex;
     
     logInstanceIds.push( comp.instanceId );
     
     if ( comp.action.endingSoonDisplayText ) {
-        comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral( action.endingSoonText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endingSoonText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonText, storedVariables );
         comp.action.endingSoonText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonText, trigger._conditionResults );
         comp.action.endingSoonText = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonText, res.result, deltaTime );
@@ -3017,7 +4215,9 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     }
 
     if ( comp.action.endingSoonSpeak ) {
-        comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral( action.endingSoonSpeakPhrase, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endingSoonSpeakPhrase, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonSpeakPhrase, storedVariables );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonSpeakPhrase, trigger._conditionResults );
         comp.action.endingSoonSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonSpeakPhrase, res.result, deltaTime );
@@ -3025,7 +4225,9 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     }
 
     if ( comp.action.endingClipboard ) {
-        comp.action.endingClipboardText = StringUtilities.parseShortCodeValuesToLiteral( action.endingClipboardText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endingClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endingClipboardText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endingClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingClipboardText, storedVariables );
         comp.action.endingClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingClipboardText, trigger._conditionResults );
         comp.action.endingClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endingClipboardText, res.result, deltaTime );
@@ -3033,7 +4235,9 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     }
 
     if ( comp.action.endedDisplayText ) {
-        comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral( action.endedText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedText, storedVariables );
         comp.action.endedText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedText, trigger._conditionResults );
         comp.action.endedText = StringUtilities.parseMatchesToLiteral( comp.action.endedText, res.result, deltaTime );
@@ -3041,7 +4245,9 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     }
 
     if ( comp.action.endedSpeak ) {
-        comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral( action.endedSpeakPhrase, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedSpeakPhrase, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedSpeakPhrase, storedVariables );
         comp.action.endedSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endedSpeakPhrase, trigger._conditionResults );
         comp.action.endedSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endedSpeakPhrase, res.result, deltaTime );
@@ -3049,7 +4255,9 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
     }
 
     if ( comp.action.endedClipboard ) {
-        comp.action.endedClipboardText = StringUtilities.parseShortCodeValuesToLiteral( action.endedClipboardText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedClipboardText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedClipboardText, storedVariables );
         comp.action.endedClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedClipboardText, trigger._conditionResults );
         comp.action.endedClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endedClipboardText, res.result, deltaTime );
@@ -3090,7 +4298,8 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
                 let matched = false;
                 
                 renderedPhrases.forEach( ( phrase, i ) => {
-                    renderedRegExs[ i ] = renderedRegExs[ i ] ?? new RegExp( phrase, getPhraseRegexOptions( comp.action.endEarlyPhrases[ i ] ) );
+                    renderedRegExs[ i ] = renderedRegExs[ i ] ?? compilePlayerPattern(
+                        phrase, getPhraseRegexOptions( comp.action.endEarlyPhrases[ i ] ), trigger );
                     let _res = renderedRegExs[ i ].exec( logEntry );
                     if ( _res?.length > 0 ) {
                         enableLogging && sendInformationToLog( `DoT Timer ended early: [${logEntry}]` );
@@ -3138,7 +4347,8 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
                 let matched = false;
                 
                 renderedPhrases.forEach( ( phrase, i ) => {
-                    renderedRegExs[ i ] = renderedRegExs[ i ] ?? new RegExp( phrase, getPhraseRegexOptions( phrases[ i ] ) );
+                    renderedRegExs[ i ] = renderedRegExs[ i ] ?? compilePlayerPattern(
+                        phrase, getPhraseRegexOptions( phrases[ i ] ), trigger );
                     let _res = renderedRegExs[ i ].exec( logEntry );
                     if ( _res?.length > 0 ) {
                         enableLogging && sendInformationToLog( `DoT Timer secondary action: [${logEntry}]` );
@@ -3205,7 +4415,8 @@ function displayDotTimerComponent( res, timestamp, action, deltaTime, trigger ) 
                 
                 for ( let i = 0; i < renderedWornOffPhrases.length; i++ ) {
                     const phrase = renderedWornOffPhrases[ i ];
-                    renderedWornOffRegExs[ i ] = renderedWornOffRegExs[ i ] ?? new RegExp( phrase, getPhraseRegexOptions( wornOffPhrase ) );
+                    renderedWornOffRegExs[ i ] = renderedWornOffRegExs[ i ] ?? compilePlayerPattern(
+                        phrase, getPhraseRegexOptions( wornOffPhrase ), trigger );
                     let _res = renderedWornOffRegExs[ i ].exec( logEntry );
                     if ( _res?.length > 0 ) {
                         enableLogging && sendInformationToLog( `DoT Timer worn off: [${logEntry}]` );
@@ -3308,7 +4519,9 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
         }
     }
     
-    comp.action.displayText = StringUtilities.parseShortCodeValuesToLiteral( comp.action.displayText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+    comp.action.displayText = StringUtilities.parseShortCodeValuesToLiteral(
+        comp.action.displayText, characterName, comp.action.duration,
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     comp.action.displayText = StringUtilities.parseStoredVariablesToLiteral( comp.action.displayText, storedVariables );
     comp.action.displayText = StringUtilities.parseConditionResultsToLiteral( comp.action.displayText, trigger._conditionResults );
     comp.action.displayText = StringUtilities.parseMatchesToLiteral( comp.action.displayText, res.result, deltaTime );
@@ -3321,7 +4534,9 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     
     if ( comp.action.actionType !== ActionTypes.Stopwatch ) {
         if ( comp.action.endingSoonDisplayText ) {
-            comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral( action.endingSoonText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+            comp.action.endingSoonText = StringUtilities.parseShortCodeValuesToLiteral(
+                action.endingSoonText, characterName, comp.action.duration,
+                res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
             comp.action.endingSoonText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonText, storedVariables );
             comp.action.endingSoonText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonText, trigger._conditionResults );
             comp.action.endingSoonText = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonText, res.result, deltaTime );
@@ -3329,7 +4544,9 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
         }
     
         if ( comp.action.endingSoonSpeak ) {
-            comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral( action.endingSoonSpeakPhrase, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+            comp.action.endingSoonSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
+                action.endingSoonSpeakPhrase, characterName, comp.action.duration,
+                res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
             comp.action.endingSoonSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingSoonSpeakPhrase, storedVariables );
             comp.action.endingSoonSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endingSoonSpeakPhrase, trigger._conditionResults );
             comp.action.endingSoonSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endingSoonSpeakPhrase, res.result, deltaTime );
@@ -3337,7 +4554,9 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
         }
     
         if ( comp.action.endingClipboard ) {
-            comp.action.endingClipboardText = StringUtilities.parseShortCodeValuesToLiteral( action.endingClipboardText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+            comp.action.endingClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
+                action.endingClipboardText, characterName, comp.action.duration,
+                res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
             comp.action.endingClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endingClipboardText, storedVariables );
             comp.action.endingClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endingClipboardText, trigger._conditionResults );
             comp.action.endingClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endingClipboardText, res.result, deltaTime );
@@ -3346,7 +4565,9 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     }
 
     if ( comp.action.endedDisplayText ) {
-        comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral( action.endedText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedText, storedVariables );
         comp.action.endedText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedText, trigger._conditionResults );
         comp.action.endedText = StringUtilities.parseMatchesToLiteral( comp.action.endedText, res.result, deltaTime );
@@ -3354,7 +4575,9 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     }
 
     if ( comp.action.endedSpeak ) {
-        comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral( action.endedSpeakPhrase, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedSpeakPhrase = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedSpeakPhrase, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedSpeakPhrase = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedSpeakPhrase, storedVariables );
         comp.action.endedSpeakPhrase = StringUtilities.parseConditionResultsToLiteral( comp.action.endedSpeakPhrase, trigger._conditionResults );
         comp.action.endedSpeakPhrase = StringUtilities.parseMatchesToLiteral( comp.action.endedSpeakPhrase, res.result, deltaTime );
@@ -3362,7 +4585,9 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
     }
 
     if ( comp.action.endedClipboard ) {
-        comp.action.endedClipboardText = StringUtilities.parseShortCodeValuesToLiteral( action.endedClipboardText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+        comp.action.endedClipboardText = StringUtilities.parseShortCodeValuesToLiteral(
+            action.endedClipboardText, characterName, comp.action.duration,
+            res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
         comp.action.endedClipboardText = StringUtilities.parseStoredVariablesToLiteral( comp.action.endedClipboardText, storedVariables );
         comp.action.endedClipboardText = StringUtilities.parseConditionResultsToLiteral( comp.action.endedClipboardText, trigger._conditionResults );
         comp.action.endedClipboardText = StringUtilities.parseMatchesToLiteral( comp.action.endedClipboardText, res.result, deltaTime );
@@ -3387,7 +4612,8 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
 
                     for ( let i = 0; i < renderedPhrases.length; i++ ) {
                         const phrase = renderedPhrases[ i ];
-                        renderedRegExs[ i ] = renderedRegExs[ i ] ?? new RegExp( phrase, getPhraseRegexOptions( comp.action.endEarlyPhrases[ i ] ) );
+                        renderedRegExs[ i ] = renderedRegExs[ i ] ?? compilePlayerPattern(
+                            phrase, getPhraseRegexOptions( comp.action.endEarlyPhrases[ i ] ), trigger );
                         let _res = renderedRegExs[ i ].exec( logEntry );
                         if ( _res?.length > 0 ) {
                             enableLogging && sendInformationToLog( `Timer/Countdown/Stopwatch ended early: [${logEntry}]` );
@@ -3451,16 +4677,82 @@ function displayTimerCountdownComponent(res, timestamp, action, deltaTime, trigg
  * @param {number} deltaTime The change in time, in milliseconds, since the previous sequential capture.
  */
 function sendToClipboard( res, action, conditionResults, deltaTime ) {
-    let clipboardText = action.displayText;
-
-    clipboardText = StringUtilities.parseShortCodeValuesToLiteral( clipboardText, characterName, action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
-    clipboardText = StringUtilities.parseStoredVariablesToLiteral( clipboardText, storedVariables );
-    clipboardText = StringUtilities.parseConditionResultsToLiteral( clipboardText, conditionResults );
-    clipboardText = StringUtilities.parseMatchesToLiteral( clipboardText, res.result, deltaTime );
-    clipboardText = StringUtilities.parseCountersToLiteral( clipboardText, counters );
+    const clipboardText = renderActionText( action.displayText, res, action, conditionResults, deltaTime );
 
     ipcRenderer.send( 'clipboard:writeText', clipboardText );
 
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Replaces the shortcodes, stored variables, condition results, matches and counters in the text
+ * of an action. The Clipboard action and the Store Variable action use this one chain, so both
+ * read the same placeholders. A placeholder that has no value stays as literal text.
+ * 
+ * @param {string} text The text with placeholders.
+ * @param {PhraseParse} res The information from the parsed phrase.
+ * @param {TriggerAction} action The action that owns the text.
+ * @param {Record<string, string>} conditionResults The values of the conditions when the trigger
+ *        was parsed.
+ * @param {number} deltaTime The change in time, in milliseconds, since the previous sequential
+ *        capture.
+ * @returns {string}
+ */
+function renderActionText( text, res, action, conditionResults, deltaTime ) {
+    let renderedText = text;
+
+    renderedText = StringUtilities.parseShortCodeValuesToLiteral(
+        renderedText, characterName, action.duration,
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
+    renderedText = StringUtilities.parseStoredVariablesToLiteral( renderedText, storedVariables );
+    renderedText = StringUtilities.parseConditionResultsToLiteral( renderedText, conditionResults );
+    renderedText = StringUtilities.parseMatchesToLiteral( renderedText, res.result, deltaTime );
+    renderedText = StringUtilities.parseCountersToLiteral( renderedText, counters );
+
+    return renderedText;
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Stores the value of a Store Variable action in a local variable. The Store Variable branch and
+ * the loop-back search both use this, so the two paths choose the value in the same way.
+ * 
+ * @param {PhraseParse} res The information from the parsed phrase.
+ * @param {TriggerAction} action The Store Variable action.
+ * @param {Record<string, string>} conditionResults The values of the conditions when the trigger
+ *        was parsed.
+ * @param {number} deltaTime The change in time, in milliseconds, since the previous sequential
+ *        capture.
+ */
+function storeLocalVariableValue( res, action, conditionResults, deltaTime ) {
+    const valueToStore = pickValueToStore(
+        res.result, action, text => renderActionText( text, res, action, conditionResults, deltaTime ) );
+
+    if ( !valueToStore.shouldStore ) {
+        // A value text such as {S2} renders empty when its capture group matches no text.
+        if ( enableLogging ) {
+            sendInformationToLog( `Value text of [${action.variableName}] is empty, nothing stored`, 12 );
+        }
+        return;
+    }
+
+    saveVariable( action.variableName, valueToStore.value, action.onlyStoreUsedValues, shouldReplaceValue( action ) );
 }
 
 
@@ -3494,7 +4786,9 @@ function displayTextComponent( res, timestamp, action, deltaTime, simulating, tr
     
     logInstanceIds.push( comp.instanceId );
     
-    comp.action.displayText = StringUtilities.parseShortCodeValuesToLiteral( comp.action.displayText, characterName, comp.action.duration, res.result?.groups, res.result ? res.result[ 0 ] : null );
+    comp.action.displayText = StringUtilities.parseShortCodeValuesToLiteral(
+        comp.action.displayText, characterName, comp.action.duration,
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     comp.action.displayText = StringUtilities.parseStoredVariablesToLiteral( comp.action.displayText, storedVariables );
     comp.action.displayText = StringUtilities.parseCountersToLiteral( comp.action.displayText, counters );
     comp.action.displayText = StringUtilities.parseMatchesToLiteral( comp.action.displayText, res.result, deltaTime );
@@ -3618,6 +4912,8 @@ function loadCachedStoredVariables( callback ) {
             storedVariables = {};
         }
 
+        allVariablesChanged();
+
         if ( callback ) {
             callback();
         }
@@ -3640,8 +4936,9 @@ function loadCachedStoredVariables( callback ) {
  * @param {string} key The key of the stored variable.
  * @param {any} value The value to store.
  * @param {boolean} restricted If true, the value must be used as a condition in a trigger before being saved.
+ * @param {boolean} [replace] If true, the new value replaces all earlier values of the variable.
  */
-function saveVariable( key, value, restricted ) {
+function saveVariable( key, value, restricted, replace ) {
     let storeValue = true;
     
     if ( restricted ) {
@@ -3651,8 +4948,13 @@ function saveVariable( key, value, restricted ) {
     }
 
     if ( storeValue ) {
-        storedVariables[ key ] = storedVariables[ key ]?.length > 0 ? storedVariables[ key ] : [];
-        storedVariables[ key ].push( value );
+        if ( replace === true ) {
+            storedVariables[ key ] = [ value ];
+        } else {
+            storedVariables[ key ] = storedVariables[ key ]?.length > 0 ? storedVariables[ key ] : [];
+            storedVariables[ key ].push( value );
+        }
+        variableChanged( key );
 
         enableLogging && sendInformationToLog( `Storing value [${value}] into [${key}]`, 12 );
         enableLogging && sendInformationToLog( `Current values are: ${storedVariables[ key ].join( '|' )}` );
@@ -3683,6 +4985,7 @@ function incrementCounter( key ) {
     } else {
         counters[ key ].value += 1;
         counters[ key ].lastUpdate = new Date();
+        counterChanged( key );
     }
 }
 
@@ -3703,6 +5006,7 @@ function incrementCounter( key ) {
  */
 function saveScalarVariable( key, value ) {
     storedVariables[ key ] = [ value ];
+    variableChanged( key );
 
     enableLogging && sendInformationToLog( `Storing scalar value [${value}] into [${key}]`, 12 );
     enableLogging && sendInformationToLog( `Current values are: ${storedVariables[ key ].join( '|' )}` );
@@ -3748,23 +5052,7 @@ function getScalarValue( key, defaultValue ) {
  * @param {any|any[]} value The value to check.
  */
 function storeHasValue( key, value ) {
-    
-    if ( storedVariables[ key ]?.length > 0 ) {
-        if ( value instanceof Array ) {
-            for ( let i = 0; i < value.length; i++ ) {
-                let index = storedVariables[ key ].indexOf( value[ i ] );
-                if ( index > -1 ) {
-                    return { exists: true, value: value[ i ] };
-                }
-            }
-        } else {
-            let index = storedVariables[ key ].indexOf( value );
-            return index > -1 ? { exists: true, value: value } : { exists: false };
-        }
-    }
-
-    return { exists: false };
-    
+    return storeHasValueIn( storedVariables, key, value );
 }
 
 
@@ -3785,28 +5073,7 @@ function storeHasValue( key, value ) {
  * @param {any|any[]} value The value to check.
  */
 function storeContainsValue( key, value ) {
-    
-    if ( storedVariables[ key ]?.length > 0 && value?.length > 0 ) {
-        if ( value instanceof Array ) {
-            let values = value.map( v => v.toLowerCase() );
-            for ( let i = 0; i < storedVariables[ key ].length; i++ ) {
-                for ( let v = 0; v < values.length; v++ ) {
-                    if ( storedVariables[ key ][ i ].toLowerCase().indexOf( values[ v ] ) > -1 ) {
-                        return { exists: true, value: storedVariables[ key ][ i ] };
-                    }
-                }
-            }
-        } else {
-            let v = value.toLowerCase();
-            for ( let i = 0; i < storedVariables[ key ].length; i++ ) {
-                if ( storedVariables[ key ][ i ].toLowerCase().indexOf( v ) > -1 ) {
-                    return { exists: true, value: storedVariables[ key ][ i ] };
-                }
-            }
-        }
-    }
-
-    return { exists: false };
+    return storeContainsValueIn( storedVariables, key, value );
 }
 
 
@@ -3842,6 +5109,7 @@ function clearStoredVariable( key, value ) {
         }
     }
 
+    variableChanged( key );
     clearCachedStoredVariables();
 
 }
@@ -3862,6 +5130,7 @@ function clearStoredVariable( key, value ) {
  */
 function clearAllStoredValuesInVariable( key ) {
     storedVariables[ key ] = [];
+    variableChanged( key );
     cacheStoredVariables();
 }
 
@@ -3890,15 +5159,30 @@ function renderPhrases( phrases, conditionResults, parseResult, deltaTime, parse
     
     deltaTime = deltaTime != null ? deltaTime : 0;
 
-    for ( let phraseIndex = 0; phraseIndex < phrases?.length; phraseIndex++ ) {
-        let renderedPhrase = phrases[ phraseIndex ].phrase;
+    const fullLogLine = getFullLogLine( parseResult );
+    // Stands in for {L} until every other expansion is done. A chat line that contains text like
+    // ${Target} or {S1} is then not expanded as if it were part of the phrase. A log line never
+    // has a NUL character.
+    const logLinePlaceholder = '\u0000line\u0000';
 
-        renderedPhrase = StringUtilities.parseShortCodeValuesToLiteral( renderedPhrase, characterName, 0, parseResult?.groups, parseResult ? parseResult[ 0 ] : null );
+    for ( let phraseIndex = 0; phraseIndex < phrases?.length; phraseIndex++ ) {
+        // A phrase added in the editor but never typed into has no text.
+        let renderedPhrase = phrases[ phraseIndex ].phrase ?? '';
+
+        // A regex phrase takes the line literally, so "(slowed)" does not become a group. A
+        // plain-text phrase is escaped as a whole below.
+        const lineForPhrase = phrases[ phraseIndex ].useRegEx && fullLogLine
+            ? StringUtilities.getEscapedString( fullLogLine )
+            : fullLogLine;
+        renderedPhrase = StringUtilities.parseShortCodeValuesToLiteral(
+            renderedPhrase, characterName, 0,
+            parseResult?.groups, logLinePlaceholder, getLogTime( parseResult ) );
         renderedPhrase = StringUtilities.parseStoredVariablesToLiteral( renderedPhrase, storedVariables );
         renderedPhrase = conditionResults?.length > 0 ? StringUtilities.parseConditionResultsToLiteral( renderedPhrase, conditionResults ) : renderedPhrase;
         renderedPhrase = parseSequentialMatches === true && parseResult?.groups ? StringUtilities.parseSequentialGroups( renderedPhrase, parseResult.groups ) : renderedPhrase;
         renderedPhrase = parseResult?.length > 0 ? StringUtilities.parseMatchesToLiteral( renderedPhrase, parseResult, deltaTime ) : renderedPhrase;
         renderedPhrase = StringUtilities.parseCountersToLiteral( renderedPhrase, counters );
+        renderedPhrase = renderedPhrase.split( logLinePlaceholder ).join( String( lineForPhrase ) );
 
         if ( phrases[ phraseIndex ].useRegEx ) {
             renderedPhrases.push( renderedPhrase );
@@ -3939,7 +5223,9 @@ function speakPhrase( phrase, interrupt, speakNext, conditionResults, simulating
 
         let utter = new SpeechSynthesisUtterance();
     
-        utter.text = StringUtilities.parseShortCodeValuesToLiteral( phrase, characterName, timerDuration, parseResult?.groups, parseResult ? parseResult[ 0 ] : null );
+        utter.text = StringUtilities.parseShortCodeValuesToLiteral(
+            phrase, characterName, timerDuration,
+            parseResult?.groups, getFullLogLine( parseResult ), getLogTime( parseResult ) );
         utter.text = StringUtilities.parseStoredVariablesToLiteral( utter.text, storedVariables );
         if ( conditionResults ) {
             utter.text = StringUtilities.parseConditionResultsToLiteral( utter.text, conditionResults );
@@ -4218,9 +5504,11 @@ async function backfind() {
     }
 
     await fileMonitor.backfind( lines => {
-        if ( lines?.length > 1 ) {
-            for ( let i = lines.length - 1; i > 0; i-- ) {
-                
+        // Emitted lines are all complete (the monitor holds back the partial one),
+        // so index 0 is searched too. Skipping it lost one line per chunk.
+        if ( lines?.length > 0 ) {
+            for ( let i = lines.length - 1; i >= 0; i-- ) {
+
                 if ( !valuesMissing() )
                     // If all values are found, stop looking.
                     return false;
@@ -4231,6 +5519,10 @@ async function backfind() {
                 if ( log ) {
                     try {
                         _triggers.forEach( trigger => {
+                            if ( typeof trigger._parse !== 'function' ) {
+                                return;
+                            }
+
                             trigger._parse( log, res => {
                                 trigger.actions.forEach( action => {
                                     if ( action.phrases?.indexOf( res.phraseId ) > -1 && action.actionType === ActionTypes.StoreVariable ) {
@@ -4238,8 +5530,7 @@ async function backfind() {
 
                                         if ( action.loopBackForValue && action.variableName && !valueExists( action.variableName ) ) {
 
-                                            const v = res.result.length === 1 ? res.result[ 0 ] : res.result[ 1 ];
-                                            saveVariable( action.variableName, v, action.onlyStoreUsedValues );
+                                            storeLocalVariableValue( res, action, trigger._conditionResults, undefined );
             
                                             logHistoryMgr.addSuccessfulTriggerParsedEvent(
                                                 log,
@@ -4267,6 +5558,8 @@ async function backfind() {
 
         return valuesMissing();
     } );
+
+    flushTriggerGate();
 }
 
 
@@ -4322,7 +5615,9 @@ function applyFolderConditions( folders, conditionAncestry ) {
 function savePersistentDictionary( key, res, timestamp, action, deltaTime, trigger ) {
     let renderedKeys = key;
     
-    renderedKeys = StringUtilities.parseShortCodeValuesToLiteral( renderedKeys, characterName, 0, res.result?.groups, res.result ? res.result[ 0 ] : null );
+    renderedKeys = StringUtilities.parseShortCodeValuesToLiteral(
+        renderedKeys, characterName, 0,
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     renderedKeys = StringUtilities.parseStoredVariablesToLiteral( renderedKeys, storedVariables );
     renderedKeys = StringUtilities.parseConditionResultsToLiteral( renderedKeys, trigger._conditionResults );
     renderedKeys = StringUtilities.parseMatchesToLiteral( renderedKeys, res.result, deltaTime );
@@ -4330,7 +5625,9 @@ function savePersistentDictionary( key, res, timestamp, action, deltaTime, trigg
 
     let renderedValue = action.storeLiteralDefinition;
     
-    renderedValue = StringUtilities.parseShortCodeValuesToLiteral( renderedValue, characterName, 0, res.result?.groups, res.result ? res.result[ 0 ] : null );
+    renderedValue = StringUtilities.parseShortCodeValuesToLiteral(
+        renderedValue, characterName, 0,
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     renderedValue = StringUtilities.parseStoredVariablesToLiteral( renderedValue, storedVariables );
     renderedValue = StringUtilities.parseConditionResultsToLiteral( renderedValue, trigger._conditionResults );
     renderedValue = StringUtilities.parseMatchesToLiteral( renderedValue, res.result, deltaTime );
@@ -4367,7 +5664,9 @@ function savePersistentDictionary( key, res, timestamp, action, deltaTime, trigg
 function getPersistentDictionaryValue( key, res, timestamp, action, deltaTime, trigger ) {
     let renderedKeys = key;
     
-    renderedKeys = StringUtilities.parseShortCodeValuesToLiteral( renderedKeys, characterName, 0, res.result?.groups, res.result ? res.result[ 0 ] : null );
+    renderedKeys = StringUtilities.parseShortCodeValuesToLiteral(
+        renderedKeys, characterName, 0,
+        res.result?.groups, getFullLogLine( res.result ), getLogTime( res.result ) );
     renderedKeys = StringUtilities.parseStoredVariablesToLiteral( renderedKeys, storedVariables );
     renderedKeys = StringUtilities.parseConditionResultsToLiteral( renderedKeys, trigger._conditionResults );
     renderedKeys = StringUtilities.parseMatchesToLiteral( renderedKeys, res.result, deltaTime );
@@ -4411,6 +5710,25 @@ function loadLastDeathRecap() {
     let message = new IpcMessage( { logFilePath: charModel.logFile, characterName: characterName, serverName: charModel.server } );
     ipcRenderer.send( 'window:last-death-recap', message );
     
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Loads the push recap for the current character's last boss kill.
+ */
+function loadPushRecap() {
+
+    const message = new IpcMessage( { logFilePath: charModel.logFile, characterName: characterName, serverName: charModel.server } );
+    ipcRenderer.send( 'window:push-recap', message );
+
 }
 
 

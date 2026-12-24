@@ -261,6 +261,11 @@ export class TriggerReviewsComponent implements OnInit {
                     
                         forkJoin( observables ).subscribe( triggers => {
                             this.triggers = triggers;
+
+                            const skippedSounds = GinaImporter.takeSkippedSounds();
+                            if ( skippedSounds.length > 0 ) {
+                                this.dialogService.showWarningDialog( 'Sounds Skipped', [ `${skippedSounds.length} sound(s) could not be imported because their files could not be read:`, skippedSounds.join( ', ' ) ] );
+                            }
         
                             subscriber.next();
                             subscriber.complete();
@@ -1480,4 +1485,5 @@ export class TriggerReviewsComponent implements OnInit {
 //  c. We need to send the entire list of trigger objects to the back-end for checking, and possibly spin up a new thread that performs the checks, and sends back status updates (0%-100% complete).
 
 // More example thoughts:
-// Sequentials, if gina capture matches any of the sequence.  The gina trigger will still fire even though the sequential may not if the first phrase was not captured.
+// Sequentials, if gina capture matches any of the sequence.  The gina trigger will still fire
+// even though the sequential may not if the first phrase was not captured.

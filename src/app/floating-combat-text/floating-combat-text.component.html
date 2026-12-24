@@ -6,10 +6,16 @@
     <button mat-button (click)="installQuickShare()" title="Import settings from another player." class="color-orange"><mat-icon class="material-icons-outlined">cloud_download</mat-icon> Import</button>
     <button mat-button color="accent" (click)="newCombatGroup()"><mat-icon class="material-icons-outlined">add</mat-icon> New</button>
 </mat-toolbar>
-<div class="tab-content">
+<div class="tab-content nag-scrollbar">
     
     <!-- TODO: This checkbox doesn't work immediately -->
     <div style="text-align: right; padding: 0 25px 20px;"><mat-checkbox [(ngModel)]="enableFct" (change)="onEnableFctChange()">Enable FCT</mat-checkbox></div>
+
+    <div class="empty-state" *ngIf="combatGroupsLoaded && combatGroups.length === 0">
+        <h2>No combat text groups yet</h2>
+        <p>Floating combat text shows your hits and heals as numbers on screen. A group picks which ones appear and how they look.</p>
+        <button mat-button color="accent" (click)="newCombatGroup()"><mat-icon class="material-icons-outlined">add</mat-icon> New</button>
+    </div>
 
     <mat-accordion class="example-headers-align">
         <mat-expansion-panel hideToggle [@.disabled]="true" *ngFor="let group of combatGroups; let i = index" [expanded]="selectedPanelIndex === i" (expandedChange)="selectedPanelIndex = $event ? i : selectedPanelIndex">
@@ -50,20 +56,21 @@
                     <h3 class="sub-header full-width header-glow">Modifiers</h3>
                     <mat-button-toggle-group name="combatModifiers" aria-label="Modifiers" class="vertical" style="float: right;" [(ngModel)]="group.combatModifiers" name="combatModifiers_{{i}}" multiple>
                         <mat-button-toggle value="normal">Normal</mat-button-toggle>
-                        <mat-button-toggle value="critical">Critical</mat-button-toggle>
-                        <mat-button-toggle value="crippling_blow">Crippling Blow</mat-button-toggle>
-                        <mat-button-toggle value="flurry">Flurry</mat-button-toggle>
-                        <mat-button-toggle value="lucky">Lucky</mat-button-toggle>
-                        <mat-button-toggle value="twincast">Twincast</mat-button-toggle>
-                        <mat-button-toggle value="riposte">Riposte</mat-button-toggle>
-                        <mat-button-toggle value="strikethrough">Strikethrough</mat-button-toggle>
-                        <mat-button-toggle value="wild_rampage">Wild Rampage</mat-button-toggle>
-                        <mat-button-toggle value="rampage">Rampage</mat-button-toggle>
                         <mat-button-toggle value="assassinate">Assassinate</mat-button-toggle>
-                        <mat-button-toggle value="headshot">Headshot</mat-button-toggle>
-                        <mat-button-toggle value="double_bow_shot">Double Bow Shot</mat-button-toggle>
+                        <mat-button-toggle value="crippling_blow">Crippling Blow</mat-button-toggle>
+                        <mat-button-toggle value="critical">Critical</mat-button-toggle>
                         <mat-button-toggle value="deadly_strike">Deadly Strike</mat-button-toggle>
+                        <mat-button-toggle value="double_bow_shot">Double Bow Shot</mat-button-toggle>
                         <mat-button-toggle value="finishing_blow">Finishing Blow</mat-button-toggle>
+                        <mat-button-toggle value="flurry">Flurry</mat-button-toggle>
+                        <mat-button-toggle value="headshot">Headshot</mat-button-toggle>
+                        <mat-button-toggle value="lucky">Lucky</mat-button-toggle>
+                        <mat-button-toggle value="rampage">Rampage</mat-button-toggle>
+                        <mat-button-toggle value="riposte">Riposte</mat-button-toggle>
+                        <mat-button-toggle value="slay_undead">Slay Undead</mat-button-toggle>
+                        <mat-button-toggle value="strikethrough">Strikethrough</mat-button-toggle>
+                        <mat-button-toggle value="twincast">Twincast</mat-button-toggle>
+                        <mat-button-toggle value="wild_rampage">Wild Rampage</mat-button-toggle>
                     </mat-button-toggle-group>
                 </div>
     
@@ -75,7 +82,7 @@
                         <mat-tab label="Styles">
                             <div class="card-tab-content">
 
-                                <game-preview class="fct-game-preview" [(color)]="group.displayBackground">
+                                <preview-background class="fct-preview-background" [(color)]="group.displayBackground">
                                     <div class="fct-container fct-inline" [ngClass]="getGroupPositionNgClass(group.startingPosition)">
                                         <div class="fct-values" #fctGroupA>
                                             <div class="fct-sub-animation">
@@ -96,7 +103,7 @@
                                     </div>
                                     <mat-progress-bar [ngClass]="{'hidden': group._animationIntervalId == undefined, 'visible': group._animationIntervalId > 0}" mode="determinate" [value]="group._animationCompletePercent" style="position: absolute; bottom: 0px;"></mat-progress-bar>
                                     <button mat-icon-button class="play-button" (click)="applyGroupAnimations(group, fctGroupA, fctGroupB)"><mat-icon>play_circle_outline</mat-icon></button>
-                                </game-preview>
+                                </preview-background>
     
                                 <div class="style-header">
                                     <span (click)="group.editStylesType = 'value'" [ngClass]="{'inactive': group.editStylesType !== 'value', 'active': group.editStylesType === 'value'}">Value</span>
@@ -146,8 +153,8 @@
                             <div class="card-tab-content">
     
                                 <h4 class="header-glow">Overlay</h4>
-                                <mat-form-field style="width: calc(100% - 3px);" [ngClass]="{'input-error': group.overlayId == null}">
-                                    <mat-label></mat-label>
+                                <mat-form-field style="width: calc(100% - 3px);" [ngClass]="{'input-error': groupOverlayIsMissing( group )}">
+                                    <mat-label>Overlay</mat-label>
                                     <mat-select [(ngModel)]="group.overlayId" name="overlayId_{{i}}">
                                         <mat-option *ngFor="let option of fctOverlays" [value]="option.overlayId">{{option.name}}</mat-option>
                                     </mat-select>
@@ -187,9 +194,8 @@
                                         </mat-slider>
 
                                         <mat-form-field style="width: 192px; margin-left: 15px; width: 100%;" *ngIf="group.thresholdType === 'value'">
-                                            <mat-label></mat-label>
+                                            <mat-label>Threshold value</mat-label>
                                             <input matInput class="no-spinner" [(ngModel)]="group.thresholdValue" name="thresholdValue_{{i}}" type="number" />
-                                            <mat-hint>Threshold value</mat-hint>
                                         </mat-form-field>
                                     </div>
                                 </div>
@@ -226,9 +232,8 @@
                                         </mat-slider>
                                         
                                         <mat-form-field style="width: 192px; margin-left: 15px; width: 100%;" *ngIf="group.thresholdType === 'value'">
-                                            <mat-label></mat-label>
+                                            <mat-label>Threshold value</mat-label>
                                             <input matInput class="no-spinner" [(ngModel)]="group.thresholdValue" name="thresholdValue_{{i}}" type="number" />
-                                            <mat-hint>Threshold value</mat-hint>
                                         </mat-form-field>
                                     </div>
                                 </div>

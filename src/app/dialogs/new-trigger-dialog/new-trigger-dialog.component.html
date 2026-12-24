@@ -10,14 +10,13 @@
                 <p>
                     
                     <mat-form-field style="width: 100%;">
-                        <mat-label></mat-label>
+                        <mat-label>{{serviceName}} URL</mat-label>
                         <input matInput type="text" [(ngModel)]="url" name="url" required />
-                        <mat-hint>{{serviceName}} URL</mat-hint>
                     </mat-form-field>
                 </p>
                             
                 <div>
-                    <button mat-button (click)="scrape()">Next</button>
+                    <button mat-button (click)="scrape()" [disabled]="isScraping">Next <div *ngIf="isScraping" style="display: inline-block; margin-left: 10px;"><mat-spinner [diameter]="24" color="accent"></mat-spinner></div></button>
                 </div>
             </form>
         </mat-step>
@@ -27,11 +26,10 @@
                 <p>
                                 
                     <mat-form-field style="width: 50%;">
-                        <mat-label></mat-label>
+                        <mat-label>Overlay window</mat-label>
                         <mat-select [(ngModel)]="overlayId" name="ddlDotTimerOverlay" required>
                             <mat-option *ngFor="let option of timerOverlays" [value]="option.overlayId">{{option.name}}</mat-option>
                         </mat-select>
-                        <mat-hint>Overlay Window</mat-hint>
                     </mat-form-field>
                 </p>
                 <p><mat-checkbox [(ngModel)]="onlyExecuteForRareEqTargets" name="onlyExecuteForRareEqTargets">Only execute for rare and raid targets.</mat-checkbox></p>

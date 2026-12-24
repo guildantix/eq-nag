@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data: https://fonts.gstatic.com https://cdnjs.cloudflare.com;" />
+    <meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data: https://fonts.gstatic.com https://cdnjs.cloudflare.com;" />
     <title>Nag Renderer</title>
 
     <link href="https://fonts.googleapis.com/css2?family=Open+Sans+Condensed:ital,wght@0,300;0,700;1,300&family=Oswald:wght@200;300;400;500;600;700&family=Press+Start+2P&family=Ranchers&family=Red+Rose:wght@300;400;700&family=Roboto+Mono:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;1,100;1,200;1,300;1,400;1,500;1,600;1,700&family=Roboto:ital,wght@0,100;0,300;0,400;0,500;0,700;0,900;1,100;1,300;1,400;1,500;1,700;1,900&display=swap" rel="stylesheet">
@@ -237,11 +237,18 @@
             margin: 0;
         }
 
+        /* The overlay editor's timer preview mirrors the .progress, .dot-text and .mob-dot-group styles; copy changes to src/app/editors/timer-overlay-preview/timer-overlay-preview.component.scss. */
         .overlay-content-area .progress,
         .healing-content-area .progress {
             margin-top: -1px;
             height: 1.5em;
             margin-bottom: 0.4em;
+        }
+
+        .overlay-content-area .progress .determinate {
+            width: 100%;
+            transform-origin: left center;
+            transition: transform .25s linear;
         }
 
         .overlay-content-area.timer {
@@ -516,6 +523,29 @@
             100% { transform: translateX(var(--random-x)); animation-timing-function: ease-in; }
         }
 
+    </style>
+
+    <style>
+        .roll-panel { position: absolute; display: none; width: 320px; box-sizing: border-box; font-family: Roboto, sans-serif; color: #e8e8ea; font-size: 14px; }
+        .roll-card { background: rgba(22, 20, 28, 0.92); border: 1px solid #34303f; border-radius: 8px; overflow: hidden; }
+        .roll-card + .roll-card { margin-top: 8px; }
+        .roll-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 12px; background: #2a1236; }
+        .roll-title-name { font-weight: 700; }
+        .roll-title-info { font-size: 12px; color: #d6c9e0; white-space: nowrap; }
+        .roll-rows { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px 6px; }
+        .roll-row { display: flex; align-items: center; gap: 8px; padding: 5px 8px; background: #1f1c27; border-radius: 6px; }
+        .roll-row.leader { background: rgba(242, 201, 76, 0.14); border: 1px solid #b8962e; }
+        .roll-rank { width: 20px; height: 20px; flex: none; border-radius: 10px; background: #3a3547; font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+        .roll-row.leader .roll-rank { background: #f2c94c; color: #1a1408; }
+        .roll-player { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .roll-row.leader .roll-player { font-weight: 700; }
+        .roll-tie { font-size: 10px; font-weight: 700; color: #1a1408; background: #e0a458; border-radius: 4px; padding: 1px 5px; }
+        .roll-value { font-family: 'Roboto Mono', monospace; font-weight: 700; }
+        .roll-row.leader .roll-value { color: #f2c94c; }
+        .roll-footer { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 0 12px 8px; font-size: 12px; color: #a9a4b4; }
+        .roll-collapsed { display: flex; justify-content: space-between; gap: 10px; padding: 7px 12px; font-size: 12px; color: #a9a4b4; }
+        .roll-collapsed strong { color: #e8e8ea; }
+        .roll-panel.arranging .roll-card { border-style: dashed; border-color: #8b4fb3; }
     </style>
 </head>
 <body>
@@ -1157,11 +1187,7 @@
     <!-- =========================== -->
     <template id="dpsWindowItemTemplate">
         <div class="dps-item-label">
-            {{#if (if_neq iconImage '/assets/images/-icon.png')}}
-                <img class="dps-item-icon" src="{{iconImage}}" />
-            {{else}}
-                <span class="dps-item-icon-placeholder"><i class="fa-solid fa-question"></i></span>
-            {{/if}}
+            <img class="dps-item-icon" src="{{iconImage}}" />
             <span class="dps-item-name">{{label}}</span>
             <span class="spacer"></span>
             <span class="dps-line-item damage">{{damage}}</span>
@@ -1241,16 +1267,8 @@
         <p class="dot-text ungrouped"><span class="time-remaining"></span>{{{value}}}</p>
         <!-- Background color of .progress is 13% of the .determinate color. -->
         <div class="progress" style="background-color: rgba(0,33,0,.75)"><p style="margin: 4px;">&nbsp;</p>
-            <div class="determinate" style="width: 0%; background-color: #008000;"></div>
+            <div class="determinate" style="background-color: #008000;"></div>
         </div>
-    </template>
-
-    <!-- =========================== -->
-    <!--     Timer Icon Template     -->
-    <!-- =========================== -->
-    <template id="timerIconTemplate">
-        <!-- A convergeance of dumb has resulted in the derp -->
-        <img src="{{icon}}" class="dot-icon" derp="{{{iconStyle}}}" />
     </template>
 
     <!-- =========================== -->
@@ -1267,7 +1285,7 @@
         <p class="dot-text"><span class="time-remaining"></span>{{{value}}}</p>
         <!-- Background color of .progress is 13% of the .determinate color. -->
         <div class="progress" style="background-color: rgba(0,33,0,.75)"><p style="margin: 4px;">&nbsp;</p>
-            <div class="determinate" style="width: 40%; background-color: #008000;"></div>
+            <div class="determinate" style="background-color: #008000;"></div>
         </div>
     </template>
 

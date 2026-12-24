@@ -1,0 +1,11 @@
+ASSET ATTRIBUTION & LICENSE NOTE
+
+Files: [bg_c01.webp, bg_c02.webp, bg_c03.webp]
+Source: Generated using Google Gemini (Gemini_Generated_Image_eb8bf8d614696ffd.png 2026-12-16)
+
+Usage & Copyright Status:
+- Per Google's Terms of Service, Google claims no ownership or copyright over these generated outputs.
+- Because these assets were generated via AI, they are not subject to traditional exclusive copyright claims.
+  They are included in this project as unencumbered/public-domain-equivalent assets, with human selection,
+  background removal, and animation applied by https://github.com/Albin-Gedda.
+- Note: Do not misrepresent these raw files as exclusively human-illustrated works.

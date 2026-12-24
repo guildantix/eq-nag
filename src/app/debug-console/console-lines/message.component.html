@@ -4,7 +4,8 @@
         <mat-icon [ngClass]="{'color-green': item.logType !== logTypes.error}" title="Show more details" *ngIf="renderPayload" (click)="expanded = !expanded">{{!expanded ? 'expand_more' : 'expand_less'}}</mat-icon>
     </span>
     <span class="log-text label" [ngClass]="{'error': item.logType === logTypes.error, 'success': item.logType !== logTypes.error}">{{item.label}}</span>
-    <span class="log-text">{{item.message}}</span>
+    <span class="log-text" *ngIf="item.message">{{item.message}}</span>
+    <span class="log-text copyable" *ngIf="item.copyableText" tabindex="0" role="button" title="Copy the Quick Share code" aria-label="Copy the Quick Share code" (click)="copyText()" (keydown.enter)="copyText(); $event.preventDefault()" (keydown.space)="copyText(); $event.preventDefault()">{{item.copyableText}}</span>
 </p>
 <p class="log-details" [ngClass]="{'error': item.logType === logTypes.error}" *ngIf="renderPayload && expanded">
     <span class="log-details-line" [innerHTML]="payloadHtml"></span>

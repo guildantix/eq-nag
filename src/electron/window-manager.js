@@ -12,6 +12,8 @@ const path = require( "path" );
 const ElectronUtilities = require( "./utilities/electron" );
 const CharacterDatabaseStore = require( "./data/character-database" );
 const { RenderTokenModel } = require( "./data/models/renderer" );
+const { parseKeepVisibleProgramNames, isProgramKeptVisible, decideOverlayVisibility, overlayHideDelayMs } = require( './utilities/overlay-visibility' );
+const perf = require( './utilities/perf' );
 
 /** 
  * We will occassionally need to disable the 'force on top' of the renderer, so 
@@ -20,6 +22,18 @@ const { RenderTokenModel } = require( "./data/models/renderer" );
  * @type {number} 
  */
 let rendererOnTopId = null;
+
+/**
+ * Interval that sends the cursor position to the renderer, which uses it to
+ * decide whether the overlays should take mouse input.
+ *
+ * @type {NodeJS.Timeout}
+ */
+let rendererCursorId = null;
+const rendererCursorPollMs = 33;
+// Resend an unchanged position this often, so an overlay that appears or
+// disappears under a still cursor is still picked up.
+const rendererCursorResendMs = 500;
 
 class WindowManager {
 
@@ -50,11 +64,32 @@ class WindowManager {
     /** @type {BrowserWindow} */
     #deathRecap;
 
+    /** @type {BrowserWindow} */
+    #pushRecap = null;
+
+    /** @type {{ recap: any, saved: boolean } | null} */
+    #pushRecapSnapshot = null;
+
     /** @type {WebContents} */
     #arrangeCaller;
 
     /** @type {BrowserWindow[]} */
     #openOverlayEditors = [];
+
+    /** True while the overlay window is hidden because EverQuest is not in front. */
+    #areOverlaysHiddenByFocus = false;
+
+    /** @type {number | null} When the program in front stopped keeping the overlays on screen. */
+    #notInFrontSinceMs = null;
+
+    /** True while the Arrange Overlays dialog is open, so the overlays stay on screen. */
+    #isArrangingOverlays = false;
+
+    /** The list text last turned into matchers, so the list is parsed only when it changes. */
+    #parsedProgramNames = null;
+
+    /** @type {string[]} */
+    #programMatchers = [];
 
     #dirname;
 
@@ -351,11 +386,79 @@ class WindowManager {
             }
         );
 
+        ipcMain.on( 'window:push-recap',
+            /**
+             * Loads the push recap for the last boss kill, or for the given fight.
+             *
+             * @param {any} event Event args.
+             * @param {IpcMessage<{logFilePath: string, characterName: string, serverName: string,
+             *     recap?: any, saved?: boolean}>} arg The log file, character and fight to show.
+             */
+            ( event, arg ) => {
+                const value = arg?.value ?? {};
+                // The recap comes from the renderer, so check its shape.
+                // A snapshot is self-contained and needs no log file.
+                const hasSnapshot = ( value.recap !== null && value.recap !== undefined )
+                    && typeof value.recap === 'object' && typeof value.recap.mob === 'string';
+                const hasLogFilePath = typeof value.logFilePath === 'string' && value.logFilePath.length > 0;
+                if ( !hasSnapshot && !hasLogFilePath ) {
+                    return;
+                }
+
+                this.loadPushRecap( hasLogFilePath ? value.logFilePath : '', value.characterName, value.serverName, value.recap, value.saved === true );
+            }
+        );
+
+        ipcMain.handle( 'push-recap:snapshot', () => this.#pushRecapSnapshot );
+
+        ipcMain.handle( 'push-recaps:hidden:get', () => this.#userPrefDb.hiddenProcTexts );
+
+        ipcMain.on( 'push-recaps:view:set',
+            /**
+             * Remembers the damage sliders and table sorts of the Push tab.  No window needs
+             * telling, because the tab is the only one that shows them.
+             *
+             * @param {any} event Event args.
+             * @param {any} view The view to store, checked before it is kept.
+             */
+            ( event, view ) => {
+                this.#userPrefDb.changePushTabView( view );
+            }
+        );
+
+        ipcMain.on( 'push-recaps:hidden:set',
+            /**
+             * Hides or shows a push recap message, and tells the windows that show it.
+             *
+             * @param {any} event Event args.
+             * @param {{ text?: string, hidden?: boolean, clear?: boolean }} arg The change.
+             */
+            ( event, arg ) => {
+                if ( arg?.clear === true ) {
+                    arg = { clear: true };
+                } else if ( typeof arg?.text !== 'string' || typeof arg?.hidden !== 'boolean' ) {
+                    return;
+                }
+                const hidden = this.#userPrefDb.changeHiddenProcTexts( arg );
+                // The Push tab and Settings live in the main window.
+                // The overlay window shows no push recap settings.
+                const mainWindow = this.#mainWindow.reference;
+                if ( mainWindow !== null && mainWindow !== undefined && !mainWindow.isDestroyed() ) {
+                    mainWindow.webContents.send( 'settings:changed:pushRecap', this.#userPrefDb.pushRecap );
+                }
+                if ( this.#pushRecap !== null && this.#pushRecap !== undefined && !this.#pushRecap.isDestroyed() ) {
+                    this.#pushRecap.webContents.send( 'push-recap:hidden-changed', hidden );
+                }
+            }
+        );
+
         ipcMain.on( 'renderer:arrange-overlays', ( event ) => {
+            this.#isArrangingOverlays = true;
             this.#renderer.webContents.send( 'renderer:arrange-overlays' );
 
             if ( rendererOnTopId ) {
                 clearInterval( rendererOnTopId );
+                rendererOnTopId = null;
             }
         } );
 
@@ -365,10 +468,28 @@ class WindowManager {
         } );
 
         ipcMain.on( 'renderer:end-arrange-overlays', ( event ) => {
+            this.#isArrangingOverlays = false;
             this.#renderer.webContents.send( 'renderer:end-arrange-overlays' );
 
+            if ( rendererOnTopId ) {
+                clearInterval( rendererOnTopId );
+            }
             rendererOnTopId = setInterval( () => {
+                if ( this.#renderer?.isDestroyed() !== false ) {
+                    clearInterval( rendererOnTopId );
+                    rendererOnTopId = null;
+                    return;
+                }
+                if ( this.#areOverlaysHiddenByFocus ) {
+                    // Raising a hidden window could bring it back on screen.
+                    return;
+                }
+                const perfStart = perf.enabled ? perf.now() : 0;
                 this.#renderer.setAlwaysOnTop( true, "screen-saver" );
+                this.raiseOverlayEditors();
+                if ( perf.enabled ) {
+                    perf.record( 'window-manager: keep overlays on top', perfStart );
+                }
             }, 1000 );
         } );
 
@@ -391,15 +512,28 @@ class WindowManager {
         
         ipcMain.on( 'overlay:dialog:edit', ( event, overlayId ) => {
             let posData = userPreferencesDatabase.getOverlayEditorPosition( overlayId );
+            const editorWidth = 760;
+            const hasSavedPosition = posData !== null && posData !== undefined;
+            const editorDisplay = hasSavedPosition
+                ? screen.getDisplayNearestPoint( { x: posData.x, y: posData.y } )
+                : screen.getPrimaryDisplay();
+            const editorArea = editorDisplay.workArea;
+            const editorHeight = Math.min( 880, editorArea.height );
+            let editorX = null;
+            let editorY = null;
+            if ( hasSavedPosition ) {
+                editorX = Math.max( editorArea.x, Math.min( posData.x, editorArea.x + editorArea.width - editorWidth ) );
+                editorY = Math.max( editorArea.y, Math.min( posData.y, editorArea.y + editorArea.height - editorHeight ) );
+            }
             let overlayEditorDialog = new BrowserWindow( {
                 parent: mainWindowRef.reference,
                 modal: false,
                 show: false,
-                width: 732,
-                height: 870,
+                width: editorWidth,
+                height: editorHeight,
                 frame: false,
-                x: posData == null ? null : posData.x,
-                y: posData == null ? null : posData.y,
+                x: editorX,
+                y: editorY,
                 webPreferences: {
                     nodeIntegration: false,
                     contextIsolation: true,
@@ -418,6 +552,11 @@ class WindowManager {
             } );
             overlayEditorDialog.once( "ready-to-show", () => {
                 overlayEditorDialog.show();
+                // The overlay renderer sits at the screen-saver level and would cover the editor.
+                // Afterwards the renderer's own always-on-top loop raises the editors again.
+                overlayEditorDialog.setAlwaysOnTop( true, 'screen-saver' );
+                overlayEditorDialog.moveTop();
+                overlayEditorDialog.focus();
                 this.#openOverlayEditors.push( overlayEditorDialog );
             } );
             overlayEditorDialog.on( 'close', () => {
@@ -440,8 +579,8 @@ class WindowManager {
                 parent: mainWindowRef.reference,
                 modal: false,
                 show: false,
-                width: 400,
-                height: 225,
+                width: 520,
+                height: 390,
                 frame: false,
                 resizable: false,
                 movable: true,
@@ -462,11 +601,19 @@ class WindowManager {
             } );
 
             let moveInterval = setInterval( () => {
+                if ( overlayMoveDialog.isDestroyed() ) {
+                    clearInterval( moveInterval );
+                    return;
+                }
                 overlayMoveDialog.setAlwaysOnTop( true, "screen-saver" );
             }, 500 );
 
-            overlayMoveDialog.on( 'close', function () {
+            overlayMoveDialog.on( 'close', () => {
                 clearInterval( moveInterval );
+
+                // Alt+F4 closes the dialog without its end message, so the overlays must not stay
+                // forced visible.
+                this.#isArrangingOverlays = false;
             } );
 
             overlayMoveDialog.once( "ready-to-show", () => {
@@ -535,6 +682,17 @@ class WindowManager {
              */
             ( event, data ) => this.sendOverlayToMiddle( data.overlayId, data.displayId ) );
 
+        ipcMain.on( 'overlay:move-to',
+            /**
+             * Moves the overlay to a position on a display.
+             * 
+             * @param {any} event The event arguments.
+             * @param {{overlayId: string, displayId: number, x: number, y: number,
+             *     width?: number, height?: number}} data The overlay, display and position, and
+             *     the size after a resize.
+             */
+            ( event, data ) => this.moveOverlayTo( data?.overlayId, data?.displayId, data?.x, data?.y, data?.width, data?.height ) );
+
         ipcMain.on( 'overlay:event:bounds-changed',
             /**
              * Handles the renderer's bounds changed event, converting renderer 
@@ -567,6 +725,46 @@ class WindowManager {
                     } );
                     
                 }
+            } );
+
+        ipcMain.on( 'overlay:event:bounds-moving',
+            /**
+             * Forwards the box position while it is dragged to the open overlay editors, so
+             * their position boxes follow along. Nothing is saved; the main window is not told.
+             *
+             * @param {any} event The event args.
+             * @param {{overlayId: string, bounds: Electron.Rectangle}} movingData Bounds data.
+             */
+            ( event, movingData ) => {
+                const openEditors = this.#openOverlayEditors.filter( window => window && !window.isDestroyed() );
+                if ( openEditors.length === 0 ) {
+                    return;
+                }
+
+                const movingBounds = movingData?.bounds;
+                const hasFiniteBounds = [ movingBounds?.x, movingBounds?.y, movingBounds?.width, movingBounds?.height ]
+                    .every( value => Number.isFinite( value ) );
+                if ( !hasFiniteBounds ) {
+                    return;
+                }
+
+                const display = ElectronUtilities.determineContainingDisplay( movingBounds );
+                if ( display === undefined || display === null ) {
+                    return;
+                }
+
+                const payload = {
+                    overlayId: movingData.overlayId,
+                    bounds: {
+                        x: movingBounds.x - display.bounds.x,
+                        y: movingBounds.y - display.bounds.y,
+                        width: movingBounds.width,
+                        height: movingBounds.height,
+                    },
+                    displayId: display.id,
+                    displayBounds: display.bounds,
+                };
+                openEditors.forEach( window => window.webContents.send( 'overlay:event:bounds-moving', payload ) );
             } );
 
         ipcMain.on( 'gina:dialog:import', ( event, arg ) => {
@@ -615,7 +813,7 @@ class WindowManager {
                 parent: mainWindowRef.reference,
                 modal: false,
                 show: false,
-                width: 1000,
+                width: 1200,
                 height: 800,
                 frame: false,
                 webPreferences: {
@@ -890,6 +1088,8 @@ class WindowManager {
                 preload: path.join( __dirname, '/preloaders/renderer.js' ),
                 contextIsolation: true,
                 sandbox: false,
+                // The overlay timers must keep running while the window is hidden.
+                backgroundThrottling: false,
             },
             skipTaskbar: true,
             maximizable: false,
@@ -944,10 +1144,55 @@ class WindowManager {
         this.#renderer = renderer;
 
         rendererOnTopId = setInterval( () => {
+            if ( this.#renderer?.isDestroyed() !== false ) {
+                clearInterval( rendererOnTopId );
+                rendererOnTopId = null;
+                return;
+            }
+            if ( this.#areOverlaysHiddenByFocus ) {
+                // Raising a hidden window could bring it back on screen.
+                return;
+            }
+            const perfStart = perf.enabled ? perf.now() : 0;
             this.#renderer.setAlwaysOnTop( true, "screen-saver" );
             this.#renderer.setVisibleOnAllWorkspaces( true );
             this.#renderer.setFullScreenable( false );
+            this.raiseOverlayEditors();
+            if ( perf.enabled ) {
+                perf.record( 'window-manager: keep overlays on top', perfStart );
+            }
         }, 1000 );
+
+        renderer.once( 'closed', () => {
+            if ( rendererOnTopId ) {
+                clearInterval( rendererOnTopId );
+                rendererOnTopId = null;
+            }
+        } );
+
+        // Reading the cursor here is cheap; the renderer used to ask for it
+        // 30 times a second through @electron/remote, which cost CPU in both
+        // processes even with nothing on screen.
+        let lastCursor = null;
+        let lastCursorSent = 0;
+        // The cursor poll runs about 30 times a second, so only 1 call in 10 is timed (scaled up).
+        let perfCursorPolls = 0;
+        rendererCursorId = setInterval( () => {
+            if ( this.#renderer?.isDestroyed() !== false ) {
+                return;
+            }
+            const perfStart = perf.enabled && ++perfCursorPolls % 10 === 0 ? perf.now() : 0;
+            const cursor = screen.getCursorScreenPoint();
+            const now = Date.now();
+            if ( cursor.x !== lastCursor?.x || cursor.y !== lastCursor?.y || now - lastCursorSent >= rendererCursorResendMs ) {
+                lastCursor = cursor;
+                lastCursorSent = now;
+                this.#renderer.webContents.send( 'renderer:cursor', cursor );
+            }
+            if ( perfStart > 0 ) {
+                perf.record( 'window-manager: cursor poll', perfStart, 10 );
+            }
+        }, rendererCursorPollMs );
 
         ipcMain.once( 'main:angular-ready', () => {
             if ( this.#userPrefDb.enableCheckWindowPosition ) {
@@ -1254,6 +1499,81 @@ class WindowManager {
 
 
     /**
+     * Loads the push recap window, reusing it when it is already open.
+     *
+     * @param {string} logFilePath The full path to the log file.
+     * @param {string} characterName The name of the character.
+     * @param {string} serverName The name of the server.
+     * @param {any} [recap] The saved summary of the fight to show, instead of the last kill.
+     * @param {boolean} [saved] True when the given fight is already in the saved recaps.
+     */
+    loadPushRecap( logFilePath, characterName, serverName, recap, saved ) {
+
+        let pushRecap = this.#pushRecap;
+        const recapPrefs = this.#userPrefDb.pushRecap;
+        const snapshot = ( recap !== null && recap !== undefined ) && typeof recap === 'object' && typeof recap.mob === 'string';
+        this.#pushRecapSnapshot = snapshot ? { recap: recap, saved: saved === true } : null;
+        const query = `snapshot=${snapshot}&logFilePath=${encodeURIComponent( logFilePath )}&characterName=${encodeURIComponent( characterName )}&eqFolder=${encodeURIComponent( this.#userPrefDb.everquestInstallFolder ?? '' )}&userData=${encodeURIComponent( app.getPath( 'userData' ) )}&quietGap=${encodeURIComponent( recapPrefs?.quietGapSeconds ?? 30 )}&saveRecaps=${recapPrefs?.saveRecaps !== false}`;
+
+        if ( pushRecap !== null && pushRecap !== undefined && !pushRecap.isDestroyed() ) {
+            if ( pushRecap.isMinimized() ) {
+                pushRecap.restore();
+            }
+            pushRecap.loadURL( `file://${__dirname}/windows/push-recap.html?${query}` );
+            pushRecap.focus();
+            return;
+        }
+
+        pushRecap = new BrowserWindow( {
+            transparent: true,
+            frame: false,
+            resizable: true,
+            movable: true,
+            webPreferences: {
+                nodeIntegration: false,
+                contextIsolation: true,
+                devTools: app.isDev(),
+                sandbox: false,
+                preload: path.join( __dirname, '/preloaders/push-recap.js' ),
+            },
+            skipTaskbar: false,
+            maximizable: true,
+            minimizable: true,
+        } );
+
+        const size = { width: 1000, height: 720 };
+        const workAreaSize = screen.getPrimaryDisplay().workAreaSize;
+
+        pushRecap.setBounds( {
+            width: size.width,
+            height: size.height,
+            x: Math.round( ( workAreaSize.width - size.width ) / 2 ),
+            y: Math.round( ( workAreaSize.height - size.height ) / 2 ),
+        } );
+
+        pushRecap.loadURL( `file://${__dirname}/windows/push-recap.html?${query}` );
+
+        pushRecap.on( 'closed', () => {
+            if ( this.#pushRecap === pushRecap ) {
+                this.#pushRecap = null;
+                this.#pushRecapSnapshot = null;
+            }
+        } );
+
+        this.#pushRecap = pushRecap;
+        this.configureRendererMouseBlockingOnMoveResize( pushRecap );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Closes the death recap window.
      */
     closeDeathRecap() {
@@ -1307,7 +1627,12 @@ class WindowManager {
      */
     unload() {
         if ( rendererOnTopId ) {
-            clearTimeout( rendererOnTopId );
+            clearInterval( rendererOnTopId );
+            rendererOnTopId = null;
+        }
+        if ( rendererCursorId ) {
+            clearInterval( rendererCursorId );
+            rendererCursorId = null;
         }
         if ( !this.#renderer?.isDestroyed() ) {
             this.#renderer?.close();
@@ -1336,6 +1661,27 @@ class WindowManager {
      * 
      * @param {( window: BrowserWindow, identifier: string ) => void} fn Iteratee
      */
+    /**
+     * Sends the given message to the overlay renderer.
+     *
+     * @param {string} channel The ipc channel.
+     * @param {any} data The message data.
+     */
+    sendToRenderer( channel, data ) {
+        if ( this.#renderer && !this.#renderer.isDestroyed() ) {
+            this.#renderer.webContents.send( channel, data );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
     eachWindow( fn ) {
 
         if ( this.ginaImportWindow ) {
@@ -1456,7 +1802,7 @@ class WindowManager {
         overlays.forEach( overlay => {
             const display = displays.find( f => f.id === overlay.displayId );
 
-            if ( display ) {
+            if ( display && overlay.displayBounds ) {
                 let boundsChanged = !ElectronUtilities.compareRectangles( overlay.displayBounds, display.bounds, true );
 
                 // First, let's see if the OS has just swapped the display id's around.
@@ -1545,6 +1891,202 @@ class WindowManager {
 
 
     /**
+     * Moves the specified overlay to a position on a display, keeping it on that display. When a
+     * size is given, the overlay is resized too, and stays inside the display.
+     * 
+     * @param {string} overlayId The id of the desired overlay.
+     * @param {number} displayId The id of the desired display.
+     * @param {number} x The new left edge, relative to the display.
+     * @param {number} y The new top edge, relative to the display.
+     * @param {number} [width] The new width, or undefined to keep the current one.
+     * @param {number} [height] The new height, or undefined to keep the current one.
+     */
+    moveOverlayTo( overlayId, displayId, x, y, width, height ) {
+        const display = screen.getAllDisplays().find( f => f.id === displayId );
+        const overlay = typeof overlayId === 'string' ? this.#overlayDatabase.find( overlayId ) : null;
+        const displayMissing = display === null || display === undefined;
+        const overlayMissing = overlay === null || overlay === undefined;
+        if ( displayMissing || overlayMissing || !Number.isFinite( x ) || !Number.isFinite( y ) ) {
+            return;
+        }
+
+        const hasNewWidth = Number.isFinite( width ) && width > 0;
+        const hasNewHeight = Number.isFinite( height ) && height > 0;
+        if ( hasNewWidth ) {
+            overlay.windowWidth = Math.round( Math.min( width, display.size.width ) );
+        }
+        if ( hasNewHeight ) {
+            overlay.windowHeight = Math.round( Math.min( height, display.size.height ) );
+        }
+        // An overlay saved without a size is drawn at the default size on the map, so clamp
+        // with it too.
+        const overlayWidth = overlay.windowWidth > 0 ? overlay.windowWidth : 500;
+        const overlayHeight = overlay.windowHeight > 0 ? overlay.windowHeight : 400;
+        const maxX = Math.max( 0, display.size.width - overlayWidth );
+        const maxY = Math.max( 0, display.size.height - overlayHeight );
+        overlay.x = Math.round( Math.min( Math.max( 0, x ), maxX ) );
+        overlay.y = Math.round( Math.min( Math.max( 0, y ), maxY ) );
+        overlay.displayId = displayId;
+        overlay.displayBounds = display.bounds;
+
+        try {
+            this.#overlayDatabase.update( overlay );
+        } catch ( error ) {
+            log.error( `[Overlay:moveOverlayTo] Could not save overlay ${overlayId}: ${error?.message ?? error}` );
+            return;
+        }
+
+        // The main window and open editors keep their own copy of the overlay, so they need the
+        // new position or the editor's Save would write the old one back.
+        this.notifyOverlayBoundsChanged( overlay, display );
+
+        // The renderer is gone while Nag is closing; the saved position still applies next start.
+        if ( this.#renderer === null || this.#renderer === undefined || this.#renderer.isDestroyed() ) {
+            return;
+        }
+
+        // The move message only carries a position, while the update message redraws the overlay
+        // with its new size.
+        if ( hasNewWidth || hasNewHeight ) {
+            this.#renderer.webContents.send( 'renderer:overlay:update', [ overlay ] );
+            return;
+        }
+
+        this.#renderer.webContents.send( 'renderer:overlay:move', { overlayId: overlayId, x: overlay.x, y: overlay.y, displayBounds: display.bounds } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Tells the main window and the open overlay editors where an overlay now sits, in the same
+     * form as a bounds change coming from the renderer.
+     * 
+     * @param {any} overlay The overlay that moved.
+     * @param {Electron.Display} display The display the overlay is on.
+     */
+    notifyOverlayBoundsChanged( overlay, display ) {
+        const payload = {
+            overlayId: overlay.overlayId,
+            bounds: { x: overlay.x, y: overlay.y, width: overlay.windowWidth, height: overlay.windowHeight },
+            displayId: display.id,
+            displayBounds: display.bounds,
+            // Main already saved this position, unlike a drag of the overlay window itself, so an
+            // editor's Cancel must not put the old one back.
+            persisted: true,
+        };
+        const mainWindow = this.#mainWindow?.reference;
+        if ( mainWindow !== null && mainWindow !== undefined && !mainWindow.isDestroyed() ) {
+            mainWindow.webContents.send( 'overlay:event:bounds-changed', payload );
+        }
+        this.#openOverlayEditors.forEach( window => {
+            if ( !window.isDestroyed() ) {
+                window.webContents.send( 'overlay:event:bounds-changed', payload );
+            }
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Hides the overlay window while EverQuest is not in front and shows it again when EverQuest,
+     * Nag or an overlay editor is in front. Runs on each active window check, so the work with
+     * the setting off is one property read.
+     *
+     * @param {WinInfo | undefined} activeWindowInfo The program in front, from the active window
+     *      check in main.js (its owner name, owner path and process id).
+     */
+    updateOverlayVisibility( activeWindowInfo ) {
+        const isFeatureEnabled = this.#userPrefDb.hideOverlaysWhenUnfocused;
+        if ( !isFeatureEnabled && !this.#areOverlaysHiddenByFocus ) {
+            return;
+        }
+        // unload() sets the renderer to null, and the checks keep running until the app exits.
+        if ( !this.#renderer || this.#renderer.isDestroyed() ) {
+            return;
+        }
+
+        const programNames = this.#userPrefDb.keepOverlaysVisibleProgramNames;
+        if ( programNames !== this.#parsedProgramNames ) {
+            this.#parsedProgramNames = programNames;
+            this.#programMatchers = parseKeepVisibleProgramNames( programNames ).matchers;
+        }
+
+        // Every window of Nag belongs to the one main process, so this covers all of them.
+        const isNagInFront = activeWindowInfo?.processId === process.pid;
+        const ownerPath = activeWindowInfo?.ownerPath ?? '';
+        const fileName = ownerPath.substring( Math.max( ownerPath.lastIndexOf( '\\' ), ownerPath.lastIndexOf( '/' ) ) + 1 );
+        const isInFront = isNagInFront || isProgramKeptVisible( this.#programMatchers, [ activeWindowInfo?.ownerName, fileName ] );
+
+        const previousState = { isHidden: this.#areOverlaysHiddenByFocus, notInFrontSinceMs: this.#notInFrontSinceMs };
+        const openEditorCount = this.#openOverlayEditors.filter( editor => !editor.isDestroyed() ).length;
+        const nextState = decideOverlayVisibility( previousState, {
+            isFeatureEnabled: isFeatureEnabled,
+            isInFront: isInFront,
+            isForcedVisible: this.#isArrangingOverlays || openEditorCount > 0,
+            nowMs: Date.now(),
+            hideDelayMs: overlayHideDelayMs,
+        } );
+
+        this.#notInFrontSinceMs = nextState.notInFrontSinceMs;
+        if ( nextState.isHidden === previousState.isHidden ) {
+            return;
+        }
+        this.#areOverlaysHiddenByFocus = nextState.isHidden;
+        if ( nextState.isHidden ) {
+            this.#renderer.hide();
+        } else {
+            // showInactive keeps the focus on the program in front.
+            this.#renderer.showInactive();
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Raises the open overlay editors above the overlay renderer, the focused one last so it
+     * stays on top. Runs from the renderer's own always-on-top loop, so the two never alternate.
+     */
+    raiseOverlayEditors() {
+        const editors = this.#openOverlayEditors.filter( editor => !editor.isDestroyed() );
+        const focusedEditor = editors.find( editor => editor.isFocused() );
+        const ordered = editors.filter( editor => editor !== focusedEditor );
+        if ( focusedEditor !== undefined ) {
+            ordered.push( focusedEditor );
+        }
+        ordered.forEach( editor => editor.setAlwaysOnTop( true, 'screen-saver' ) );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Sends the specified overlay to the middle of the main monitor.
      * 
      * @param {string} overlayId The id of the desired overlay.
@@ -1564,6 +2106,7 @@ class WindowManager {
     
             this.#overlayDatabase.update( overlay );
     
+            this.notifyOverlayBoundsChanged( overlay, display );
             this.#renderer.webContents.send( 'renderer:overlay:move', { overlayId: overlayId, x: overlay.x, y: overlay.y, displayBounds: display.bounds } );
         }
     }
@@ -1660,11 +2203,11 @@ class WindowManager {
 
 
     /**
-     * Opens a thread that parses the given url for the eq spell resources resource.
+     * Opens a thread that parses the given url for the EQResource Spell.
      * 
      * @returns {Promise<string>} Returns the scraped spell.
      * 
-     * @param {string} url The EQ Spell Resources url.
+     * @param {string} url The EQResource Spell url.
      * @param {'spell'|'clickEffect'|undefined} scrapeAction The type of scrape action to execute.
      */
     scrapeEqsrResource( url, scrapeAction ) {
@@ -1695,19 +2238,70 @@ class WindowManager {
             if ( app.isDev() ) {
                 scraperWindow.webContents.openDevTools( { mode: 'undocked' } );
             }
-            
-            ipcMain.once( 'scraper:done[' + wi + ']', ( event, spell ) => {
-                ipcMain.removeAllListeners( 'scraper:error' );
-                scraperWindow.close();
+
+            const doneChannel = 'scraper:done[' + wi + ']';
+            const errorChannel = 'scraper:error[' + wi + ']';
+            let isSettled = false;
+            let timeoutHandle = null;
+
+            /**
+             * Answers the caller exactly once, whichever of the five endings comes first (page
+             * result, page error, load failure, timeout, window closed), and cleans up.
+             *
+             * @param {Error|null} failure The reason the scrape failed, or null when it worked.
+             * @param {any} scrapedResult The scraped data when the scrape worked.
+             */
+            const settle = ( failure, scrapedResult ) => {
+                if ( isSettled ) {
+                    return;
+                }
+                isSettled = true;
+
+                if ( failure ) {
+                    log.error( `[Scraper:EQSR] ${failure.message}` );
+                }
+
+                clearTimeout( timeoutHandle );
+                ipcMain.removeAllListeners( doneChannel );
+                ipcMain.removeAllListeners( errorChannel );
+
+                if ( scraperWindow && !scraperWindow.isDestroyed() ) {
+                    scraperWindow.close();
+                }
                 scraperWindow = null;
-                resolve( spell );
+
+                if ( failure ) {
+                    reject( failure );
+                } else {
+                    resolve( scrapedResult );
+                }
+            };
+
+            ipcMain.once( doneChannel, ( event, spell ) => {
+                settle( null, spell );
             } );
 
-            ipcMain.once( 'scraper:error[' + wi + ']', ( event, error ) => {
-                ipcMain.removeAllListeners( 'scraper:done' );
-                scraperWindow.close();
-                scraperWindow = null;
-                reject( error );
+            ipcMain.once( errorChannel, ( event, error ) => {
+                settle( error instanceof Error ? error : new Error( String( error ) ), null );
+            } );
+
+            // A page that never answers (site down, no connection) would otherwise leave the caller
+            // waiting forever. A normal scrape takes a few seconds, so 30 seconds allows for a slow
+            // connection without leaving a dialog stuck.
+            timeoutHandle = setTimeout( () => {
+                settle( new Error( 'The spell or item page took too long to answer.' ), null );
+            }, 30000 );
+
+            scraperWindow.webContents.on( 'did-fail-load',
+                ( event, errorCode, errorDescription, validatedUrl, isMainFrame ) => {
+                    // Code -3 is a navigation that was replaced by another one, not a failure.
+                    if ( isMainFrame && errorCode !== -3 ) {
+                        settle( new Error( `The spell or item page could not be loaded (${errorDescription}).` ), null );
+                    }
+                } );
+
+            scraperWindow.on( 'closed', () => {
+                settle( new Error( 'The spell or item window was closed before it finished.' ), null );
             } );
 
             scraperWindow.loadURL( `file://${__dirname}/threads/scraper-eqsr.html?i=${wi}&action=${scrapeAction}&url=${encodeURI( JSON.stringify( url ) )}` );

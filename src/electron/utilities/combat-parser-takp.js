@@ -1,6 +1,7 @@
 const _ = require( 'lodash' );
-const { CombatParser } = require( './combat-parser' );
+const { CombatParser, isChatOrEmoteText } = require( './combat-parser' );
 const { nagLog } = require( './nag-console' );
+const { whoLineRegex } = require( './everquest' );
 
 const renderDebugMessages = false;
 
@@ -67,6 +68,9 @@ const combatRgx = {
     // Direct Damage spell attacks. [https://regex101.com/r/K5N1Ss/1]
     DirectDamage: /^(?<target>.*) was hit by non-melee for (?<damage>[0-9]*) points of damage\./gi,
 
+    // Direct Damage spell attacks by another caster or pet.
+    OtherDirectDamage: /^(?<actor>.+?) hit (?<target>.+) for (?<damage>[0-9]+) points of non-melee damage\./g,
+
     // Your Damage Over Time spell reports. [https://regex101.com/r/DaGnUf/2]
     YourDoT: /^(?<target>.*) has taken (?<damage>[0-9]*) damage from (?<actor>you)r (?<attackType>.*)\.[\s]?(\((?<modifiers>.*)?\))?/gi,
 
@@ -76,8 +80,9 @@ const combatRgx = {
     // TAKP: Only the person being healed has a logged message. Useless for metrics, removed for TAKP.
     // Healing: /^.*/gi,
     
-    // ^${target} has been slain by [^!]*!$
-    SlainBy: /^(?<target>.+?) (has|have) been slain by (?<actor>[^!]*)!$/gi,
+    // ^${target} (was|has been|have been) slain by [^!]*!$
+    // Sample: Soandso was slain by Xyzzy!
+    SlainBy: /^(?<target>.+?) (was|has been|have been) slain by (?<actor>[^!]*)!$/gi,
 
     // ^You have slain ${target}!$
     YouHaveSlain: /^You have slain (?<target>.*)!$/gi,
@@ -96,7 +101,7 @@ const combatRgx = {
     PetLeader: /^(?<pet>.+?) says,? 'My leader is (?<player>.*)\.'/i,
     
     // https://regex101.com/r/cPfBq5/3
-    PetOwner: /^(?<player>.*) claims ownership of (?<pet>.+?)\./i,
+    PetOwner: /^(?:~ )?(?<player>.*) claims ownership of (?<pet>.+?)\./i,
 
     // https://regex101.com/r/kOmGrB/2
     Charmed: /^(?<charmPet>.+?) (is|has been) charmed\.$/gi,
@@ -109,9 +114,7 @@ const combatRgx = {
 
 }
 
-// https://regex101.com/r/cqfoUU/2
-// This won't capture anon people.
-const playerWhoRgx = /^(OFFLINEMODE)?\[(?<level>\d+)\s(?<classTitleOrName>Savage Lord|Arch Arcanist|Arch Animist|Arch Mage|High Priest|Grave Lord|Feral Lord|Storm Warden|Arch Convoker|Arch Lich|Lord Protector|Forest Stalker|Dread Lord|Arch Magus|Stone Fist|Scourge Knight|Grand Archanist|Storm Caller|Grand Summoner|Holy Defender|.+?)\]?\s(:?\((?<classRealName>.*?)\)\])?\s?(?<player>.*?)\s\((?<raceName>.+?)\)\s/i;
+const playerWhoRgx = whoLineRegex;
 
 class TakpCombatParser extends CombatParser {
 
@@ -159,6 +162,11 @@ class TakpCombatParser extends CombatParser {
             
             this._updateEntityVerifications( [ entry.log ] );
 
+            // Chat lines can contain damage-shaped text, and emotes can too.
+            if ( isChatOrEmoteText( entry.log ) ) {
+                return undefined;
+            }
+
             const timestamp = new Date( entry.timestamp );
             
             if ( padTime > 0 ) {
@@ -185,6 +193,16 @@ class TakpCombatParser extends CombatParser {
                 return undefined;
             }
 
+            regxResult = executCombatRgx( combatRgx.DirectDamage, entry.log );
+            if ( regxResult !== null ) {
+                return this._addDetrimentalSpellEvent( timestamp, 'You', regxResult.groups.target, +regxResult.groups.damage, 'Non-melee', null, null );
+            }
+
+            regxResult = executCombatRgx( combatRgx.OtherDirectDamage, entry.log );
+            if ( regxResult !== null ) {
+                return this._addDetrimentalSpellEvent( timestamp, regxResult.groups.actor, regxResult.groups.target, +regxResult.groups.damage, 'Non-melee', null, null );
+            }
+
             regxResult = executCombatRgx( combatRgx.MeleeDamage, entry.log );
             if ( regxResult !== null ) {
                 return this._addMeleeEvent( timestamp, regxResult.groups.actor, regxResult.groups.target, +regxResult.groups.damage, regxResult.groups.attackType, regxResult.groups.modifiers );
@@ -196,11 +214,6 @@ class TakpCombatParser extends CombatParser {
                 return this._addMeleeAvoidance( timestamp,  regxResult.groups.actor ,  regxResult.groups.target, regxResult.groups.defenseType, regxResult.groups.attackType, regxResult.groups.modifiers );
             }
             
-            regxResult = executCombatRgx( combatRgx.DirectDamage, entry.log );
-            if ( regxResult !== null ) {
-                return this._addDetrimentalSpellEvent( timestamp, 'You', regxResult.groups.target, +regxResult.groups.damage, 'Non-melee', null, null );
-            }
-
             regxResult = executCombatRgx( combatRgx.YourDoT, entry.log );
             if ( regxResult !== null ) {
                 return this._addDetrimentalSpellEvent( timestamp, regxResult.groups.actor, regxResult.groups.target, +regxResult.groups.damage, regxResult.groups.attackType, regxResult.groups.resistType, regxResult.groups.modifiers );

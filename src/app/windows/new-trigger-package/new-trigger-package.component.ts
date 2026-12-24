@@ -7,10 +7,16 @@ import * as _ from 'lodash-es';
 import { TriggerLibraryService } from '../trigger-library.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { forkJoin, Observable, Observer } from 'rxjs';
+import { finalize, tap } from 'rxjs/operators';
 import { MatChipInputEvent } from '@angular/material/chips';
 import { getPackageImportProperties } from 'src/app/core.decorators';
 import { ColoredString } from 'src/app/dialogs/dialog.model';
 import { nagId } from 'src/app/core/nag-id.util';
+import { describeUnshareableIcons } from 'src/app/utilities/timer-icons';
+import { findSoundSizeProblem } from 'src/app/utilities/package-file-ids';
+
+/** One place a folder id appears in a package folder tree. */
+type PackageFolderOccurrence = { folder: PackageFolder, siblings: PackageFolder[], parentId: string, depth: number };
 
 @Component( {
     selector: 'app-new-trigger-package',
@@ -25,10 +31,14 @@ export class NewTriggerPackageComponent implements OnInit {
     private triggerFolders: TriggerFolder[];
     private ancestryMap: Record<string, string> = {};
     private _pkgId: string;
+    /** Names the triggers whose timer icon the receiver of the package would drop. */
+    private iconWarning: string = '';
     public triggerUpdates: Record<string, string[]> = {};
     public deletedTriggerIds: string[] = [];
     public categories: string[] = TriggerPackageCategories;
     public editName: boolean = false;
+    /** True from the moment the save starts until it ends. The footer buttons use it. */
+    public isSaving: boolean = false;
 
     private _selectedCategory: string = null;
     @Input() public set selectedCategory( value: string ) {
@@ -146,6 +156,9 @@ export class NewTriggerPackageComponent implements OnInit {
      */
     pullTriggerUpdates(): void {
 
+        // addFolderAncestors and the folder-condition check walk this map;
+        // without it a moved trigger's folder lands at the package root.
+        this.buildFolderAncestryMap();
         this.deletedTriggerIds = [];
 
         this.package.model.triggers.forEach( pkgTrigger => {
@@ -164,8 +177,12 @@ export class NewTriggerPackageComponent implements OnInit {
 
                     if ( pkgTrigger.folderId !== trigger.folderId ) {
                         // if the folder was changed, ensure the new folder is added to the package.
+                        // A trigger at the root, or in a folder that no longer 
+                        // exists, has no folder to add.
                         let folder = this.findTriggerFolder( trigger.folderId, this.triggerFolders );
-                        this.addFolderAncestors( folder );
+                        if ( folder !== undefined ) {
+                            this.addFolderAncestors( folder );
+                        }
                         pkgTrigger.folderId = trigger.folderId;
                     }
 
@@ -193,6 +210,134 @@ export class NewTriggerPackageComponent implements OnInit {
             } );
 
         } );
+
+        this.removeStrayPackageFolders();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Keeps one copy of each folder in the package, the one that sits where 
+     * the folder is in the author's tree. Older updates added a moved 
+     * trigger's folder again at the package root, and installers then put 
+     * the triggers in that root copy instead of the real folder. The 
+     * installer has the same rule, minus the author's tree, in 
+     * src/electron/data/package-folders.js.
+     */
+    private removeStrayPackageFolders(): void {
+        if ( !( this.package?.model?.folders?.length > 0 ) ) {
+            return;
+        }
+
+        // Fix one duplicated id per pass and rescan, because merging children 
+        // changes where nested duplicates live. Each pass removes at least one 
+        // copy, so the loop ends.
+        let occurrences = this.findDuplicatedPackageFolder();
+        while ( occurrences !== undefined ) {
+            this.mergeDuplicatedPackageFolder( occurrences );
+            occurrences = this.findDuplicatedPackageFolder();
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns every copy of the first folder id that appears more than once 
+     * in the package folders.
+     * 
+     * @returns The copies, or undefined when every id appears once.
+     */
+    private findDuplicatedPackageFolder(): PackageFolderOccurrence[] {
+        const occurrencesByFolderId: Record<string, PackageFolderOccurrence[]> = {};
+        const collect = ( folders: PackageFolder[], parentId: string, depth: number ): void => {
+            for ( const folder of folders ?? [] ) {
+                occurrencesByFolderId[ folder.folderId ] = occurrencesByFolderId[ folder.folderId ] ?? [];
+                occurrencesByFolderId[ folder.folderId ].push( { folder, siblings: folders, parentId, depth } );
+                collect( folder.children, folder.folderId, depth + 1 );
+            }
+        };
+        collect( this.package.model.folders, null, 0 );
+
+        return Object.values( occurrencesByFolderId ).find( copies => copies.length > 1 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Keeps one copy of a duplicated package folder and removes one other 
+     * copy, moving its child folders to the kept copy.
+     * 
+     * @param occurrences Every copy of one folder id.
+     */
+    private mergeDuplicatedPackageFolder( occurrences: PackageFolderOccurrence[] ): void {
+        const folderId = occurrences[ 0 ].folder.folderId;
+
+        // Only an outermost copy can be kept; a copy inside another copy would 
+        // be removed together with that outer copy.
+        const isInsideAnotherCopy = ( occurrence: PackageFolderOccurrence ): boolean =>
+            occurrences.some( other => other !== occurrence && this.packageFolderContains( other.folder.children, occurrence.folder ) );
+        const outermost = occurrences.filter( occurrence => !isInsideAnotherCopy( occurrence ) );
+
+        // Prefer the copy whose parent matches the author's tree; fall back to 
+        // the deepest copy, since the stray copies were added at the root.
+        const authorParentId = this.ancestryMap[ folderId ];
+        const keep = outermost.find( occurrence => authorParentId !== undefined && occurrence.parentId === authorParentId )
+            ?? _.maxBy( outermost, occurrence => occurrence.depth );
+        keep.folder.children = keep.folder.children ?? [];
+
+        // Remove one other copy per pass: removing a second copy in the same
+        // pass could use a sibling list the first move already changed.
+        const drop = occurrences.find( occurrence => occurrence !== keep );
+        for ( const child of drop.folder.children ?? [] ) {
+            // Skip a child that holds the kept copy, so the tree never loops.
+            const childHoldsKeptCopy = this.packageFolderContains( [ child ], keep.folder );
+            // A child whose id the kept copy already has is still moved; the
+            // next pass merges the two, so nothing below it is lost.
+            if ( !childHoldsKeptCopy ) {
+                keep.folder.children.push( child );
+            }
+        }
+        drop.siblings.splice( drop.siblings.indexOf( drop.folder ), 1 );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns true when the given folder object sits anywhere in the trees.
+     * 
+     * @param folders The trees to search.
+     * @param node The folder object to look for.
+     */
+    private packageFolderContains( folders: PackageFolder[], node: PackageFolder ): boolean {
+        return ( folders ?? [] ).some( folder => folder === node || this.packageFolderContains( folder.children, node ) );
     }
 
 
@@ -897,8 +1042,12 @@ export class NewTriggerPackageComponent implements OnInit {
             
             if ( cont ) {
 
-                // Grab all of the files used.
-                this.package.files = this.package.files ? this.package.files : [];
+                // The folder dialog can be cancelled, so the busy state starts only after it.
+                this.isSaving = true;
+
+                // Grab all of the files used.  They are only kept on the package once the sizes
+                // are accepted.
+                const packageFiles = this.package.files ? this.package.files.slice() : [];
                 let dataObservables = [
                     this.ipcService.getAudioFileData(),
                     this.ipcService.getDetrimentalOverlayId(),
@@ -908,7 +1057,11 @@ export class NewTriggerPackageComponent implements OnInit {
                     this.ipcService.getPrimaryDisplay(),
                 ];
         
-                forkJoin( dataObservables ).subscribe( ( [ audioFiles, detrimentalOverlayId, beneficialOverlayId, textOverlayId, overlays, primaryDisplay ]: [ PackageFileModel[], string, string, string, OverlayWindowModel[], Electron.Display ] ) => {
+                // The work runs in tap, so a throw in it becomes an error and the save ends.
+                forkJoin( dataObservables ).pipe( tap( (
+                    [ audioFiles, detrimentalOverlayId, beneficialOverlayId, textOverlayId, overlays, primaryDisplay ]:
+                    [ PackageFileModel[], string, string, string, OverlayWindowModel[], Electron.Display ]
+                ) => {
             
                     this.package.model.packageOverlays = [];
             
@@ -933,9 +1086,9 @@ export class NewTriggerPackageComponent implements OnInit {
                                 let file = audioFiles.find( f => f.fileId === audoFileId );
 
                                 if ( file ) {
-                                    let exists = this.package.files.findIndex( f => f.fileId === file.fileId ) > -1;
+                                    const exists = packageFiles.findIndex( f => f.fileId === file.fileId ) > -1;
                                     if ( !exists ) {
-                                        this.package.files.push( file );
+                                        packageFiles.push( file );
                                     }
                                 }
                             } );
@@ -948,8 +1101,26 @@ export class NewTriggerPackageComponent implements OnInit {
                     this.package.model.textOverlayId = textOverlayId;
                     this.package.model.primaryDisplaySize = primaryDisplay.size;
 
+                    // A package is limited in the size of each sound and of all sounds together.
+                    const sizeProblem = findSoundSizeProblem( packageFiles );
+                    if ( sizeProblem ) {
+                        this.isSaving = false;
+                        this.snackBar.open( `${sizeProblem} Remove it from the package or use a smaller sound.`, 'dismiss', { duration: 8000 } );
+                        return;
+                    }
+                    this.package.files = packageFiles;
+
+                    // The receiver drops timer icons that are not embedded images (server cap).
+                    this.iconWarning = describeUnshareableIcons( this.package.model.triggers );
+
                     this.savePackage();
 
+                } ) ).subscribe( {
+                    error: error => {
+                        console.error( 'Could not prepare a package for saving.', error );
+                        this.isSaving = false;
+                        this.snackBar.open( 'The package could not be saved. Try again.', 'dismiss', { duration: 5000 } );
+                    }
                 } );
             
             }
@@ -972,26 +1143,39 @@ export class NewTriggerPackageComponent implements OnInit {
      */
     savePackage(): void {
         if ( this._pkgId != null ) {
-            this.libraryService.updatePackage( this.authorId, this.package, this.notes ).subscribe( pkg => {
-                if ( pkg ) {
-                    this.snackBar.open( 'Update successful!', 'dismiss', { duration: 5000 } );
-                    this.triggerPackage.emit( pkg );
-                    this.package = new TriggerPackageMetaModel();
-                    this.package.category = this._selectedCategory;
-                } else {
-                    this.dialogService.showErrorDialog( 'Sync Error', 'Could not update the package' );
-                }
-            } );
+            this.libraryService.updatePackage( this.authorId, this.package, this.notes )
+                .pipe( finalize( () => this.isSaving = false ) )
+                .subscribe( pkg => {
+                    if ( pkg ) {
+                        this.snackBar.open( `Update successful!  ${this.iconWarning}`.trim(), 'dismiss', { duration: this.iconWarning ? 15000 : 5000 } );
+                        this.triggerPackage.emit( pkg );
+                        this.package = new TriggerPackageMetaModel();
+                        this.package.category = this._selectedCategory;
+                    } else {
+                        this.dialogService.showErrorDialog( 'Sync Error', 'Could not update the package' );
+                    }
+                }, error => {
+                    // The library service already showed the error dialog.
+                    console.error( 'Could not update a package.', error );
+                } );
         } else {
-            this.libraryService.createPackage( this.authorId, this.package, this.notes ).subscribe( pkg => {
-                if ( pkg ) {
-                    this.triggerPackage.emit( pkg );
-                    this.package = new TriggerPackageMetaModel();
-                    this.package.category = this._selectedCategory;
-                } else {
-                    this.dialogService.showErrorDialog( 'Sync Error', 'Could not create the package' );
-                }
-            } );
+            this.libraryService.createPackage( this.authorId, this.package, this.notes )
+                .pipe( finalize( () => this.isSaving = false ) )
+                .subscribe( pkg => {
+                    if ( pkg ) {
+                        if ( this.iconWarning ) {
+                            this.snackBar.open( `Package created.  ${this.iconWarning}`, 'dismiss', { duration: 15000 } );
+                        }
+                        this.triggerPackage.emit( pkg );
+                        this.package = new TriggerPackageMetaModel();
+                        this.package.category = this._selectedCategory;
+                    } else {
+                        this.dialogService.showErrorDialog( 'Sync Error', 'Could not create the package' );
+                    }
+                }, error => {
+                    // The library service already showed the error dialog.
+                    console.error( 'Could not create a package.', error );
+                } );
         }
     }
 
@@ -1013,7 +1197,7 @@ export class NewTriggerPackageComponent implements OnInit {
         this.dialogService.showConfirmationDialog(
             [
                 `Are you sure you want to recover ${packageTrigger.name}?`,
-                'If the original trigger was imported from Gina or Allakhazam/EQ Spell Resources, the information on where the trigger came from will be lost. However, the trigger itself is still recoverable.'
+                'If the original trigger was imported from Gina or Allakhazam/EQResource, the information on where the trigger came from will be lost. However, the trigger itself is still recoverable.'
             ],
             'Click "Yes" to recover this trigger from the package, adding it back to your local trigger library.',
             'Click "No" to close this dialog without recovering the deleted trigger.' ).subscribe( confirmed => {

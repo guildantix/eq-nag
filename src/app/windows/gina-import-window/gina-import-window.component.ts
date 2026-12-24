@@ -210,7 +210,8 @@ export class GinaImportWindowComponent implements OnInit {
             .getGinaConfiguration( refreshCache )
             .subscribe( ginaConfig => {
                 if ( ginaConfig == null ) {
-                    this.dialogService.showWarningDialog( 'GINA failure', 'Could not find the GINA data directory' );
+                    this.loadingGinaConfig = false;
+                    this.dialogService.showWarningDialog( 'GINA failure', 'Could not read the GINA configuration. Check that GINA is installed and that its GINAConfig.xml file is not damaged.' );
                 } else {
                     this.ginaConfig = ginaConfig;
 
@@ -241,7 +242,7 @@ export class GinaImportWindowComponent implements OnInit {
                         data.push( transformsNode );
                     }
 
-                    data = data.concat( this.getGinaTriggerGroupNodes( ginaConfig.TriggerGroups.TriggerGroup, 'GINA:', [] ) );
+                    data = data.concat( this.getGinaTriggerGroupNodes( ginaConfig.TriggerGroups?.TriggerGroup ?? [], 'GINA:', [] ) );
                     
                     this.trimGroups( data );
                     this.dataSource.data = data;
@@ -618,7 +619,7 @@ export class GinaImportWindowComponent implements OnInit {
                                     if ( this.alertOverlays?.length > 0 ) {
                                         ac.overlayId = this.alertOverlays[ 0 ]?.overlayId;
                                     } else {
-                                        this.alertMissingOverlays( 'Alert Overlay' );
+                                        this.alertMissingOverlays( 'Text Overlay' );
                                         allSelected = false;
                                         return;
                                     }
@@ -639,7 +640,7 @@ export class GinaImportWindowComponent implements OnInit {
                                         if ( this.alertOverlays?.length > 0 ) {
                                             ac.endingSoonTextOverlayId = this.alertOverlays[ 0 ]?.overlayId;
                                         } else {
-                                            this.alertMissingOverlays( 'Alert Overlay' );
+                                            this.alertMissingOverlays( 'Text Overlay' );
                                             allSelected = false;
                                             return;
                                         }
@@ -649,7 +650,7 @@ export class GinaImportWindowComponent implements OnInit {
                                         if ( this.alertOverlays?.length > 0 ) {
                                             ac.endedTextOverlayId = this.alertOverlays[ 0 ]?.overlayId;
                                         } else {
-                                            this.alertMissingOverlays( 'Alert Overlay' );
+                                            this.alertMissingOverlays( 'Text Overlay' );
                                             allSelected = false;
                                             return;
                                         }
@@ -708,8 +709,12 @@ export class GinaImportWindowComponent implements OnInit {
                     this.skipDuplicateTriggerCheck = true;
                     if ( matches?.length > 0 ) {
                         this.duplicateTriggers = matches;
-                        this.scrollingElement.nativeElement.scrollTop = 0;
-                        this.nTriggerTabs.selectedIndex = 3;
+                        if ( this.scrollingElement?.nativeElement ) {
+                            this.scrollingElement.nativeElement.scrollTop = 0;
+                        }
+                        if ( this.nTriggerTabs ) {
+                            this.nTriggerTabs.selectedIndex = 3;
+                        }
                     } else {
                         this.importTrigger();
                     }

@@ -9,11 +9,12 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { IpcService } from 'src/app/ipc.service';
 import { DialogService } from 'src/app/dialogs/dialog.service';
 import { TriggerLibraryService } from '../trigger-library.service';
-import { AuthorModel, PackageTrigger, TriggerFolder, TriggerModel, TriggerPackageCategories, TriggerPackageListModel, TriggerPackageMetaModel, TriggerPackageModel } from 'src/app/core.model';
+import { AuthorModel, PackageTrigger, TriggerFolder, TriggerModel, TriggerPackageCategories, TriggerPackageListModel, TriggerPackageMetaModel, TriggerPackageModel, TriggerPackageVersion } from 'src/app/core.model';
 import { SettingsService } from 'src/app/settings/settings-http.service';
 import * as _ from 'lodash-es';
 import { MatTable } from '@angular/material/table';
 import { ArrayUtility } from 'src/app/utilities';
+import { formatLibraryTimestamp } from 'src/app/utilities/package-history';
 
 enum LibraryPanels {
     browse = 0,
@@ -44,6 +45,7 @@ export class TriggerLibraryWindowComponent implements OnInit {
     public notes: string;
     public editPackageId: string = null;
     public viewPackageId: string = null;
+    public viewVersionId: string = null;
     public categories: string[] = TriggerPackageCategories;
     private category: string = null;
     public tags: string[] = [];
@@ -76,14 +78,7 @@ export class TriggerLibraryWindowComponent implements OnInit {
         return this._tagOptions;
     }
 
-    public get filteredPackages(): TriggerPackageListModel[] {
-        let packages = this.packages?.filter( f => f.category === this.category || this.category === null || ( this.category === 'installed' && this.installedTriggers[ f.triggerPackageId ] ) );
-        if ( this.tags?.length > 0 ) {
-            return packages.filter( f => ArrayUtility.IsContainedIn( this.tags, f.tags ) );
-        } else {
-            return packages;
-        }
-    }
+    public visiblePackages: TriggerPackageListModel[] = [];
 
     public get selectedCategory(): string {
         return this.category === 'installed' ? null : this.category;
@@ -109,6 +104,56 @@ export class TriggerLibraryWindowComponent implements OnInit {
             this.loadPackages();
         } );
 
+        this.listenForMissingPackageOverlay();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Formats a package's last update for the list, as YYYY-MM-DD HH:mm.
+     *
+     * @param timestamp The time the package was last updated.
+     */
+    public formatTimestamp( timestamp: Date | string ): string {
+        return formatLibraryTimestamp( timestamp );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Opens the overlay mapping dialog whenever an install needs an overlay the user does not have.
+     * Lives in the window, so one listener serves every install, whichever package view started it.
+     * The window lives as long as the subscription, so it is never unsubscribed.
+     */
+    private listenForMissingPackageOverlay(): void {
+        this.ipcService.missingPackageOverlayFound().subscribe( packageOverlay => {
+            this.libraryService.setBusyStep( 'Waiting for overlay choice…' );
+            this.dialogService.showMapPackageOverlayDialog( packageOverlay ).subscribe( overlay => {
+                if ( overlay ) {
+                    this.libraryService.setBusyStep( 'Saving triggers…' );
+                    this.ipcService.packageOverlayMapped( packageOverlay.overlayId, overlay.overlayId );
+                } else {
+                    // The main process answers the cancel, and the install ends without a message
+                    // of its own, so the warning below is the only one.
+                    this.ipcService.packageOverlayCancelled( packageOverlay.overlayId );
+                    this.dialogService.showWarningDialog( 'Package Install Cancelled', [ 'No overlay selected.', 'The package has not been installed!' ] );
+                }
+            } );
+        } );
     }
 
     changeSort( column: 'name' | 'author' ) {
@@ -118,16 +163,84 @@ export class TriggerLibraryWindowComponent implements OnInit {
             this.sortDirection = 'asc';
         }
 
-        let sortDir: ( 'asc' | 'desc' )[] = [];
-        if ( column === 'name' ) {
-            this.sortColumns = [ column ];
-            sortDir = [ this.sortDirection ];
-        } else {
-            this.sortColumns = [ column, 'name' ];
-            sortDir = [ this.sortDirection, 'asc' ];
-        }
+        this.sortColumns = column === 'name' ? [ column ] : [ column, 'name' ];
+        this.packages = this.sortPackages( this.packages );
+        this.updateVisiblePackages();
+    }
 
-        this.packages = _.orderBy( this.packages, this.sortColumns, sortDir );
+
+
+
+
+
+
+
+
+
+    /**
+     * Recomputes the stored list shown in the table. It is stored instead of computed
+     * in a getter so the table gets the same array between changes and does not
+     * re-diff every row on each change detection pass.
+     */
+    updateVisiblePackages(): void {
+        const packages = this.packages?.filter( f => f.category === this.category || this.category === null || ( this.category === 'installed' && this.installedTriggers[ f.triggerPackageId ] ) );
+        if ( this.tags?.length > 0 ) {
+            this.visiblePackages = packages.filter( f => ArrayUtility.IsContainedIn( this.tags, f.tags ) );
+        } else {
+            this.visiblePackages = packages;
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Identifies a table row by its package id so unchanged rows are kept
+     * when the list is replaced.
+     *
+     * @param index The row index.
+     * @param triggerPackage The package in the row.
+     */
+    trackByPackageId( index: number, triggerPackage: TriggerPackageListModel ): string {
+        return triggerPackage.triggerPackageId;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Sorts packages by the current sort column, comparing numbers inside names
+     * by value (Package 2 comes before Package 10).
+     * 
+     * @param packages The packages to sort.
+     */
+    private sortPackages( packages: TriggerPackageListModel[] ): TriggerPackageListModel[] {
+        const compare = ( a: string, b: string ) => ( a ?? '' ).localeCompare( b ?? '', undefined, { numeric: true, sensitivity: 'base' } );
+        const direction = this.sortDirection === 'asc' ? 1 : -1;
+        const byAuthor = this.sortColumns[ 0 ] === 'author';
+
+        return packages?.slice().sort( ( a, b ) => {
+            if ( byAuthor ) {
+                const result = compare( a.author, b.author );
+                if ( result !== 0 ) {
+                    return result * direction;
+                }
+                return compare( a.name, b.name );
+            }
+            return compare( a.name, b.name ) * direction;
+        } );
     }
 
 
@@ -170,6 +283,7 @@ export class TriggerLibraryWindowComponent implements OnInit {
         } else {
             this.tags.push( tag );
         }
+        this.updateVisiblePackages();
     }
     
 
@@ -182,14 +296,40 @@ export class TriggerLibraryWindowComponent implements OnInit {
 
 
     /**
+     * Applies the tags picked in the tag selector. The selector only reports the new value,
+     * so the filtered list is rebuilt here after the value is stored instead of relying on
+     * the order of the binding's listeners.
+     *
+     * @param selectedTags The tags now selected.
+     */
+    onTagsChanged( selectedTags: string[] ): void {
+        this.tags = selectedTags;
+        this.updateVisiblePackages();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Selects the given category, allowing the fitler to remove packages not in the category.
+     * A category click leaves the package view, so it does nothing while that view is locked.
      * 
      * @param category The category to select.
      */
     selectCategory( category: string ) {
+        if ( this.libraryService.isLeaveLocked() ) {
+            return;
+        }
         this._tagOptions = null;
         this.category = this.panel === LibraryPanels.browse && this.isCategorySelected( category ) ? null : category;
         this.panel = LibraryPanels.browse;
+        this.updateVisiblePackages();
     }
 
 
@@ -305,10 +445,12 @@ export class TriggerLibraryWindowComponent implements OnInit {
     /**
      * Shows the details panel on the given trigger package.
      * 
-     * @param triggerPackage The desired trigger package.
+     * @param packageId The id of the desired trigger package.
+     * @param versionId The version shown in the list, so the details can be reused from the cache.
      */
-    showTriggerDetails( packageId: string ): void {
+    showTriggerDetails( packageId: string, versionId: string ): void {
         this.viewPackageId = packageId;
+        this.viewVersionId = versionId;
         this.panel = LibraryPanels.viewTrigger;
     }
 
@@ -345,13 +487,54 @@ export class TriggerLibraryWindowComponent implements OnInit {
      */
     loadPackages() {
         this.loadingLibrary = true;
+        this.refreshPackages( () => this.loadingLibrary = false );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Turns the installed package list into a lookup by package id, so one call answers
+     * the installed question for every package instead of one call per package.
+     *
+     * @param installed The installed package versions.
+     */
+    private buildInstalledMap( installed: TriggerPackageVersion[] ): Record<string, boolean> {
+        const installedMap: Record<string, boolean> = {};
+        installed?.forEach( installedPackage => installedMap[ installedPackage.packageId ] = true );
+        return installedMap;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Fetches the installed packages and the server list and shows them. Shared by the
+     * loading path with a spinner and the silent refresh after Back to List.
+     *
+     * @param onRefreshed Called once the new list is applied.
+     */
+    private refreshPackages( onRefreshed?: () => void ): void {
         this.ipcService.getInstalledPackages().subscribe( installed => {
             this.libraryService.getPackagesList( this.author?.authorId, installed.map( f => f.packageId ) ).subscribe( packages => {
-                this.packages = _.orderBy( packages.filter(f => f.name?.length > 0), [ 'name' ] );
-                packages.forEach( pkg => {
-                    this.ipcService.isPackageInstalled( pkg.triggerPackageId ).subscribe( installed => this.installedTriggers[ pkg.triggerPackageId ] = installed );
-                } );
-                this.loadingLibrary = false;
+                this.installedTriggers = this.buildInstalledMap( installed );
+                this.packages = this.sortPackages( packages.filter( f => f.name?.length > 0 ) );
+                this.updateVisiblePackages();
+                if ( onRefreshed !== undefined ) {
+                    onRefreshed();
+                }
             } );
         } );
     }
@@ -366,11 +549,38 @@ export class TriggerLibraryWindowComponent implements OnInit {
 
     
     /**
-     * Shows the browse panel.
+     * Shows the browse panel at once with the list already loaded, then refreshes the list
+     * in the background without a spinner. The server list may have changed, and the user may
+     * have installed or uninstalled the package in the details view.
      */
     showBrowsePackages() {
-        this.loadPackages();
         this.panel = LibraryPanels.browse;
+        this.refreshPackages();
     }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Reloads the whole list after a package was deleted, since it is gone from the server.
+     */
+    onPackageDeletedFromDetails(): void {
+        this.panel = LibraryPanels.browse;
+        this.loadPackages();
+    }
+
+
+
+
+
+
+
+
 
 }

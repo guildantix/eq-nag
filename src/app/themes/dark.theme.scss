@@ -247,6 +247,14 @@ $bg-extreme-dark: #191919;
                 .color-green {
                     color: $color-titlebar-green !important;
                 }
+
+                button.mat-icon-button {
+                    color: $color-titlebar-txt-main-hover !important;
+
+                    &:hover {
+                        color: #ffffff !important;
+                    }
+                }
             }
         }
     }
@@ -512,6 +520,75 @@ $bg-extreme-dark: #191919;
         background-color: #0000002e;
     }
 
+    // The flat form-field look only belongs to the Settings tab, the combat statistics settings pane and the Push tab.
+    // Everywhere else (trigger and action editors, dialogs, overlays) keeps the original fields, so these rules
+    // stay under their hosts.
+    app-settings,
+    combat-statistics,
+    app-push-tracker {
+        mat-form-field {
+            .mat-form-field-infix {
+                border-top: none !important;
+                padding: 6px 0 !important;
+                width: auto;
+            }
+            .mat-form-field-flex {
+                align-items: center;
+                box-sizing: border-box;
+                min-height: 36px;
+                padding: 0 8px;
+                border: 1px solid rgba(255, 255, 255, .16);
+                border-radius: 4px;
+                background-color: rgba(0, 0, 0, .18);
+            }
+            .mat-form-field-underline {
+                display: none;
+            }
+            .mat-form-field-wrapper {
+                padding-bottom: 0;
+            }
+            .mat-form-field-subscript-wrapper {
+                position: static;
+                margin-top: 4px;
+                padding: 0;
+                font-size: 12px;
+            }
+            .mat-hint {
+                padding-left: 0;
+                font-size: 12px;
+                color: rgba($text, .7);
+            }
+            .mat-form-field-label .mat-placeholder-required.mat-form-field-required-marker {
+                position: static;
+            }
+            &.mat-form-field-has-label {
+                padding-top: 18px;
+            }
+            &.mat-focused .mat-form-field-flex {
+                border-color: $color-green;
+            }
+            &.mat-form-field-disabled {
+                border: none;
+                background: none;
+                .mat-form-field-flex {
+                    border-color: rgba(255, 255, 255, .08);
+                    background-color: rgba(255, 255, 255, .03);
+                }
+            }
+            &.mat-form-field-invalid {
+                border: none;
+                background: none;
+                .mat-form-field-flex {
+                    border-color: rgba($color-red-warn, .6);
+                }
+            }
+            margin: 4px 0;
+            padding: 0;
+            border: none;
+            background: none;
+        }
+    }
+
     .mat-table {
         thead {
             tr {
@@ -538,18 +615,6 @@ $bg-extreme-dark: #191919;
     }
 
     .app-dialog {
-        &.red-warn-glow > mat-dialog-container {
-            box-shadow: 0 0 5px 1px $color-red-warn;
-            border: 1px solid $color-red-warn;
-        }
-        &.blue-glow > mat-dialog-container {
-            box-shadow: 0 0 5px 1px $color-blue;
-            border: 1px solid $color-blue;
-        }
-        &.yellow-glow > mat-dialog-container {
-            box-shadow: 0 0 5px 1px $color-yellow;
-            border: 1px solid $color-yellow;
-        }
         .mat-dialog-container {
             background-color: #353535;
         }
@@ -627,6 +692,11 @@ $bg-extreme-dark: #191919;
         color: $color-green;
     }
 
+    // The open animation scales the panel, and a nested menu opened meanwhile lines up against the shrunken panel and overlaps its labels.
+    .mat-menu-panel.trigger-main-menu {
+        transform: none !important;
+    }
+
     .context-menu-background,
     .trigger-main-menu {
         &.sub-menu {
@@ -643,11 +713,11 @@ $bg-extreme-dark: #191919;
             background-color: #00000040;
         }
         h3 {
-            font-weight: 300;
-            font-size: 18px;
+            font-weight: 500;
+            font-size: 14px;
         }
         h2 {
-            font-weight: 100;
+            font-weight: 500;
             font-size: 16px;
             padding: 10px 16px;
             margin: 0;
@@ -986,11 +1056,31 @@ button.connected-button {
     }
 }
 
-mat-tab-group {
-    mat-tab-group.sub-tabs {
-        .mat-tab-header {
-            background-color: #181818;
-            padding-left: 5em;
+// Sub-tab rows inside a main tab (Combat) are shorter and darker
+// than the main tab bar, so they read as a second level instead of a copy of it.
+mat-tab-group.sub-tabs {
+    > .mat-tab-header {
+        background-color: #161616;
+        box-shadow: inset 0 3px 4px -2px rgba(0, 0, 0, .6);
+        border-bottom: 1px solid #2c2c2c;
+        padding-left: 8px;
+
+        .mat-tab-label {
+            height: 32px;
+            min-width: 0;
+            padding: 0 18px;
+            font-size: 12px;
+            letter-spacing: .02em;
+            opacity: 1;
+            color: #9e9e9e;
+
+            &.mat-tab-label-active {
+                color: $color-bright-white;
+            }
+        }
+
+        .mat-ink-bar {
+            background-color: #b26ef0;
         }
     }
 }
@@ -1022,10 +1112,10 @@ h3 {
     &.header-glow {
         margin-top: -15px;
         font-size: 21px;
-        font-weight: 300;
+        font-weight: 500;
     }
     &.sub-header {
-        font-weight: 100;
+        font-weight: 500;
         opacity: 0.9;
         margin-top: -16px;
         padding-bottom: 6px;
@@ -1042,7 +1132,7 @@ h3 {
             width: calc(100% - 11px);
         }
         &.warning {
-            font-weight: 300;
+            font-weight: 400;
             color: $color-titlebar-red;
         }
 

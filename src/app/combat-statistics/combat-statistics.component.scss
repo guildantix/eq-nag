@@ -1,11 +1,11 @@
 div.tab-content {
-    overflow-y: scroll;
+    overflow-y: auto;
     position: fixed;
     left: 0;
     right: 0;
-    bottom: 0;
-    top: 176px;
-    top: 226px;
+    bottom: var(--nag-console-height, 24px);
+    // Main tab bar, the 32px sub-tab row (dark.theme.scss, .sub-tabs) and the toolbar.
+    top: 210px;
     padding: 20px 1em 20px 1em !important;
 
     > fieldset:not(:first-of-type) {

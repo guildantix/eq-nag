@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>EQ Nag</title>
+<style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+    body {
+        box-sizing: border-box;
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: #1b1b1b;
+        border: 1px solid #2c2c2c;
+        border-radius: 12px;
+        font-family: system-ui, "Segoe UI", sans-serif;
+        user-select: none;
+        -webkit-app-region: drag;
+    }
+    .logo { border-radius: 18px; display: block; }
+    .wave { animation: wave-pulse 4s infinite; animation-timing-function: cubic-bezier( 0.42, 0, 0.58, 1 ); }
+    .wave-center { animation-delay: 0.1s; }
+    .wave-right { animation-delay: 0.2s; }
+    @keyframes wave-pulse {
+        0%, 30% { fill: #8207c4; }
+        35% { fill: #ffffff; }
+        40%, 100% { fill: #8207c4; }
+    }
+    #status { font-size: 13px; font-weight: 500; color: #d6d6d6; }
+    .track { position: relative; width: 240px; height: 3px; background: #2c2c2c; overflow: hidden; }
+    .bar { position: absolute; top: 0; left: 0; width: 40%; height: 100%; background: #9b3fd6; animation: slide 1.6s infinite linear; }
+    @keyframes slide {
+        from { transform: translateX( -100% ); }
+        to { transform: translateX( 250% ); }
+    }
+    #version { position: absolute; left: 16px; bottom: 12px; font-size: 11px; color: #9a9a9a; }
+</style>
+</head>
+<body>
+    <svg xmlns="http://www.w3.org/2000/svg" class="logo" viewBox="0 0 512 512" width="150" height="150">
+      <!-- Background -->
+      <rect x="0" y="0" width="512" height="512" fill="#1b1b1b"/>
+    
+      <!-- Wave left -->
+      <path class="wave wave-left" fill="#8207c4" d="M77.5 192.3h50.9c8.2-.2 14 3.4 17.8 10.5l16 30c3.5 6.9 2.5 12.4-2.7 15.2a13.1 13.1 0 0 1-18.2-5c-4.3-7.9-8.5-15.8-12.3-24-1.7-3.7-4-4.9-8-4.8-14.3.2-28.7.1-43 0-7.5 0-11.9-3.6-12.3-10.1-.5-6.6 3.6-10.9 11.8-11.8z">
+    </path>
+    
+      <!-- Wave center -->
+      <path class="wave wave-center" fill="#8207c4" d="M312.9 220c-16.2 31.4-32.3 62.4-48.2 93.6-2.2 4.3-5 7.3-10.1 7.7-6 .5-10.5-2.5-11.7-8.4-.6-2.6-.6-5.3-.6-8v-213l-1.2-.3c-1 1.7-2 3.3-2.8 5L183.5 202c-1 2-2 4.2-3.4 6.1-3.4 5.3-9 7-13.6 4.2-5.9-3.4-7.6-9-4.6-14.8l78.9-153.3c1-2 2-4 3.3-5.6 2.7-3.6 6.4-5.2 11-4.3 4.6 1 7.8 3.8 8.8 8.5.6 2.9.6 6 .6 9V264l1.2.4c.9-1.4 1.8-2.9 2.5-4.4l65.6-127c1-1.9 2-3.9 3.2-5.6 3.4-5 8.8-6.3 13.4-3.6 5.6 3.4 7.4 9 4.6 14.5L312.9 220z">
+    </path>
+    
+      <!-- Wave right -->
+      <path class="wave wave-right" fill="#8207c4" d="M436.8 213.3c-16.6 0-32.8-.2-49 0A19 19 0 0 1 369 202c-5.3-10.4-11-20.6-16.3-31-3.8-7.5 1-15.2 9.5-15.5 4.2-.1 7.2 2 9.2 5.7 4.2 8.1 8.6 16.1 12.6 24.4 2 4.1 4.3 5.8 9 5.7 14-.4 28-.2 42-.1 7.5 0 11.2 2.8 12.5 9 2 9.4-.6 12.6-10.7 13z">
+    </path>
+      <!-- Inside g -->
+      <path fill="#8306c6" d="M331.1 391.9c5.5-.1 5.7 3.3 5 6.8-2 10.6-4.4 21.2-6.6 31.7-.3 1.7-1 3.3-1 5-.3 3.7-2.2 4.9-5.9 4.7-5.9-.3-7.4-1.5-6.3-7.1 2.3-11.6 4.9-23.1 7.5-34.7.8-3.5 2.3-6.7 7.3-6.4z"/>
+    
+      <!-- Inside a -->
+      <path fill="#8306c6" d="m252 431.7 1.9-9.1c2-8.4 5-10 14-7.6-1.6 7.5-3 15.2-4.8 22.7-1.1 4.3-5 2-7.6 2.1-1.4 0-3.2-1.8-4-3.3-.5-1 .2-2.9.4-4.8z"/>
+    
+      <!-- Bottom block -->
+      <path fill="#8306c6" d="M0 334.8 L512 334.8 L512 498 L0 498 Z m208.2 74-1.1 4.5a19.4 19.4 0 0 1-2.2-6.9c-2.3-13.6-4.7-27.2-6.8-40.9-.5-3.1-1.7-4.2-4.8-4.1-5.5.2-11 .2-16.5 0-3.8-.3-5.2 1.1-6 4.8-4.5 22.1-9.2 44.3-14 66.4l-4 19.2c4.2 0 7.7-.3 11.1 0 4.5.5 6.9-.8 7.2-5.6.3-3.3 1.3-6.5 2-9.8l8-37.4c1.5 1.4 2 3 2.2 4.4 2.6 14.6 5.3 29.2 7.7 43.8.5 3.5 1.8 4.8 5.4 4.6 5-.3 10-.2 15 0 3.7.2 5.2-1 6-4.7 4.4-21.9 9.1-43.7 13.7-65.5l4.3-20.2c-4.7 0-8.7.3-12.6 0-3.6-.3-4.8 1.2-5.5 4.6-2.8 14-6 28-9 42.8m114.3 42.3c.4 0 1.2.1 1.3.4 1.7 4.4-1.5 9.4-6.2 9.5l-25 .1c-1.4 0-3.7 1.1-4.1 2.2-1 2.5-1.2 5.4-1.7 8 1 .5 1.4.8 1.8.8 9.7.9 19.3 2 29 2.4 15.5.7 24-6 27.3-21.1 2.8-12.2 5.4-24.4 8-36.6 1.3-6 2.8-12 3.7-18.1 1.7-11.5-3.7-19.2-15-20.5a64 64 0 0 0-19.4.8 23 23 0 0 0-18.5 16.6 268.2 268.2 0 0 0-8.3 38c-1.7 12.7 8 20.6 20.7 18.4l6.4-1m-34.8-31.5c1.3-6.6 3-13.3 4-20 2-12.4-2.9-19.6-15.3-21-8-.8-16.2.3-24.3.9-8.2.6-9.8 2.9-8.7 12h11.3c3.9 0 7.7.2 11.5.4 4 .3 5.9 2 5.2 6.5-.6 4.6-2.6 5.6-6.6 4.2-1.2-.4-2.6-.4-4-.6-10.5-1.8-20 2.3-24.6 11.9a64.1 64.1 0 0 0-5.3 17.6c-2.2 13.4 4 21 17.7 21 10 0 19.9-1.3 29.8-2.4 1.3-.1 3-2.3 3.4-3.8l5.9-26.7z"/>
+    </svg>
+    <div id="status">Starting Nag…</div>
+    <div class="track"><div class="bar"></div></div>
+    <div id="version"></div>
+</body>
+</html>

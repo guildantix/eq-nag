@@ -3,7 +3,7 @@ mat-option {
         text-transform: capitalize;
         padding-left: 10px;
         opacity: 0.55;
-        font-weight: 100;
+        font-weight: 400;
         float: right;
     }
 }
@@ -43,6 +43,12 @@ section {
     }
 }
 
+.clear-options {
+    display: flex;
+    gap: 25px;
+    padding: 0 25px 10px;
+}
+
 .text-editor-container {
     display: flex;
     flex-direction: row;
@@ -78,7 +84,7 @@ section {
 }
 
 .table-container {
-    overflow: scroll;
+    overflow: auto;
     height: calc(100% - 106px);
     
     table {

@@ -22,13 +22,21 @@ const {
     OwnedTriggerAction,
     TriggerConditionTypes,
     TriggerParseHistoryModel,
+    legacyPushRecapActionType,
+    pushRecapFeatureKey,
 } = require( './models/trigger' );
 const ForwardRef = require( '../forward-ref' );
+const { sanitizeTriggerIcons } = require( '../utilities/icons' );
+const { removeDuplicatePackageFolders } = require( './package-folders' );
 const customAlphabet = require( 'nanoid' ).customAlphabet;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const idLen = 16;
 const nanoid = customAlphabet( alphabet, 16 );
 const ArrayUtilities = require( '../utilities/arrays' );
+const { normalizeSharedModel, normalizeSharedOverlayInput, serverShareLimits } = require( '../utilities/share-trigger-fields' );
+const { getShareLimits } = require( '../utilities/file-share-origin' );
+const { buildReportConsoleLines, buildReportLogLines, maxLoggedItemLines, readReport } = require( '../utilities/share-report' );
+const log = require( 'electron-log' );
 const StringUtilities = require( "../utilities/string" );
 const Fuse = require( 'fuse.js' );
 const eqZones = require( './models/everquest-zones' );
@@ -43,11 +51,15 @@ const captureZoneTrigger = require( "./predefined-triggers/capture-zone.json" );
 const displaySpellBeingCastTrigger = require( "./predefined-triggers/display-spell-being-cast.json" );
 /** @type {Trigger} */
 const captureCastingTrigger = require( "./predefined-triggers/capture-casting.json" );
+/** @type {Trigger} */
+const pushRecapTrigger = require( './predefined-triggers/push-recap.json' );
 
 /** @type {FilesDatabaseStore} */
 var _fileStore;
 /** @type {UserPreferencesStore} */
 var _userPreferences;
+/** @type {{ find: ( overlayId: string ) => object }} */
+let _overlayDatabase;
 
 /** @type {Fuse.fuseOptions_tags} */
 const fuseOptions_tags = {
@@ -275,6 +287,29 @@ class TriggerDatabaseStore extends Store {
             this.storeDataFile( this.#data );
         }
 
+        // Beta builds let the user create their own Push Recap trigger in a folder of their
+        // choice.  While that one is on, keep it and skip the bundled copy, or one emote opens
+        // two windows.  A switched-off one doesn't count, so Push Recap still works.
+        const hasUserPushRecapTrigger = this.#data.triggers.some( trigger => {
+            return !trigger.predefined && trigger.enabled !== false
+                && trigger.actions?.some( action => {
+                    return ( action.actionType === ActionTypes.Features && action.featureKey === pushRecapFeatureKey )
+                        || action.actionType === legacyPushRecapActionType;
+                } );
+        } );
+        const pushRecapIndex = ArrayUtilities.findIndex( this.#data?.triggers, f => f.triggerId === pushRecapTrigger.triggerId );
+        if ( pushRecapIndex > -1 ) {
+            if ( hasUserPushRecapTrigger ) {
+                this.#data.triggers.splice( pushRecapIndex, 1 );
+                this.storeDataFile( this.#data );
+            } else {
+                this.#data.triggers[ pushRecapIndex ] = pushRecapTrigger;
+            }
+        } else if ( !hasUserPushRecapTrigger ) {
+            this.#data.triggers.push( pushRecapTrigger );
+            this.storeDataFile( this.#data );
+        }
+
     }
 
 
@@ -386,35 +421,39 @@ class TriggerDatabaseStore extends Store {
      * @param {function} sendTick The send tick method.
      * @param {FilesDatabaseStore} fileStore The file store.
      * @param {UserPreferencesStore} userPreferences The overlay store.
+     * @param {{ find: ( overlayId: string ) => object }} [overlayDatabase] The overlay store, so a
+     * shared overlay that already exists here is not asked for.
      */
-    attachIpcEvents( mainWindowRef, sendTick, fileStore, userPreferences ) {
+    attachIpcEvents( mainWindowRef, sendTick, fileStore, userPreferences, overlayDatabase ) {
 
         _fileStore = fileStore;
         _userPreferences = userPreferences;
+        _overlayDatabase = overlayDatabase;
 
-        ipcMain.on( 'trigger:get:full-name', ( event, triggerId ) => {
+        ipcMain.handle( 'trigger:get:full-name', ( event, triggerId ) => {
             if ( triggerId ) {
-                event.sender.send( 'trigger:get:full-name', this.getTriggerFullName( triggerId ) );
+                return this.getTriggerFullName( triggerId );
             }
+            return undefined;
         } );
 
-        ipcMain.on( 'trigger:get:history', ( event, triggerId ) => {
+        ipcMain.handle( 'trigger:get:history', ( event, triggerId ) => {
             let successful = successfulTriggerExecutions?.filter( f => f.triggerId === triggerId ) ?? [];
             let failed = failedTriggerExecutions?.filter( f => f.triggerId === triggerId ) ?? [];
             let exceptions = exceptionHistory?.filter( f => f.triggerId === triggerId ) ?? [];
 
-            event.sender.send( 'trigger:get:history', {
+            return {
                 successful: _.orderBy( successful, [ 'timestamp' ], [ 'asc' ] ),
                 failed: _.orderBy( Array.prototype.concat( failed, exceptions ), [ 'timestamp' ], [ 'asc' ] )
-            } );
+            };
         } );
 
-        ipcMain.on( 'trigger:get:history:all', ( event ) => {
+        ipcMain.handle( 'trigger:get:history:all', ( event ) => {
 
-            event.sender.send( 'trigger:get:history:all', {
+            return {
                 successful: _.orderBy( successfulTriggerExecutions ?? [], [ 'timestamp' ], [ 'asc' ] ),
                 exceptions: _.orderBy( exceptionHistory ?? [], [ 'timestamp' ], [ 'asc' ] )
-            } );
+            };
 
         } );
 
@@ -473,6 +512,7 @@ class TriggerDatabaseStore extends Store {
             ( event, triggers ) => {
                 let triggerIds = [];
                 for ( let i = 0; i < triggers?.length; i++ ) {
+                    sanitizeTriggerIcons( triggers[ i ] );
                     triggerIds.push( this.add( triggers[ i ], i === triggers.length - 1 ) );
                 }
                 event.sender.send( 'trigger:mass-create', triggerIds );
@@ -485,12 +525,12 @@ class TriggerDatabaseStore extends Store {
             sendTick();
         } );
 
-        ipcMain.on( 'trigger:get', ( event, triggerId ) => {
+        // handle() pairs each reply with its own invoke() call, so overlapping requests never mix.
+        ipcMain.handle( 'trigger:get', ( event, triggerId ) => {
             if ( triggerId != null && triggerId.length > 0 ) {
-                event.sender.send( 'trigger:get', this.find( triggerId ) );
-            } else {
-                event.sender.send( 'trigger:get', this.getAll() );
+                return this.find( triggerId );
             }
+            return this.getAll();
         } );
 
         ipcMain.on( 'trigger:update', ( event, trigger ) => {
@@ -511,12 +551,12 @@ class TriggerDatabaseStore extends Store {
             sendTick();
         } );
 
-        ipcMain.on( 'trigger:get:stored-variables', ( event, data ) => {
-            event.sender.send( 'trigger:get:stored-variables', this.getVariableNames() );
+        ipcMain.handle( 'trigger:get:stored-variables', ( event, data ) => {
+            return this.getVariableNames();
         } );
 
-        ipcMain.on( 'trigger:get:counters', ( event, data ) => {
-            event.sender.send( 'trigger:get:counters', this.getCounterNames() );
+        ipcMain.handle( 'trigger:get:counters', ( event, data ) => {
+            return this.getCounterNames();
         } );
         
         // Folder methods.
@@ -529,8 +569,8 @@ class TriggerDatabaseStore extends Store {
             sendTick();
         } );
 
-        ipcMain.on( 'trigger:search', ( event, args ) => {
-            event.sender.send( 'trigger:search', this.searchTriggers( args.term, args.folderIds ) );
+        ipcMain.handle( 'trigger:search', ( event, args ) => {
+            return this.searchTriggers( args.term, args.folderIds );
         } );
 
         ipcMain.on( 'trigger:search:properties', ( event, args ) => {
@@ -562,13 +602,25 @@ class TriggerDatabaseStore extends Store {
             sendTick();
         } );
 
+        // A throw must still answer. Without a reply, the window waits and its buttons stay off.
         ipcMain.on( 'pkg:install', ( event, pkg ) => {
-            this.installTriggerPkg( pkg, event );
+            try {
+                this.installTriggerPkg( pkg, event );
+            } catch ( error ) {
+                this.#replyInstallFailed( event, error );
+                return;
+            }
             this.emitInstalledIds();
         } );
 
         ipcMain.on( 'pkg:uninstall', ( event, packageId ) => {
-            event.sender.send( 'pkg:uninstall', this.uninstallTriggerPkg( packageId ) );
+            try {
+                this.uninstallTriggerPkg( packageId );
+                event.sender.send( 'pkg:uninstall', true );
+            } catch ( error ) {
+                log.error( 'Could not uninstall a trigger package.', error );
+                event.sender.send( 'pkg:uninstall', false );
+            }
         } );
 
         ipcMain.on( 'pkg:isInstalled', ( event, packageId ) => {
@@ -592,8 +644,28 @@ class TriggerDatabaseStore extends Store {
                 this.emitInstalledIds();
             } );
 
+        // The receive dialog reads the share's triggers before they are installed, so it asks for
+        // them to be cleaned first.
+        ipcMain.on( 'quickShare:sanitize', ( event, quickShares ) => {
+            const sanitizedShares = ( Array.isArray( quickShares ) ? quickShares : [] ).map( quickShare => {
+                const repairReport = normalizeSharedModel( quickShare?.model, getShareLimits( quickShare ) );
+                this.logShareRepairs( 'quickShare:sanitize', repairReport );
+                return { model: repairReport.isUsable ? quickShare.model : null, repairReport: repairReport };
+            } );
+
+            event.sender.send( 'quickShare:sanitize', sanitizedShares );
+        } );
+
+        // The app window sends the finished report of an install, with the skipped sounds added.
+        // The report is then written to the app log and the Nag console once, for every kind of
+        // install.
+        ipcMain.on( 'pkg:install-report', ( event, installReport ) => {
+            this.logShareInstallReport( readReport( installReport ), mainWindowRef );
+        } );
+
         ipcMain.on( 'quickShare:install', async ( event, quickShare ) => {
-            event.sender.send( 'quickShare:install', await this.installQuickshare( quickShare, event ) );
+            const installResult = await this.installQuickshare( quickShare, event );
+            event.sender.send( 'quickShare:install', installResult.installComplete, installResult.repairReport );
             this.emitInstalledIds();
         } );
 
@@ -1527,9 +1599,23 @@ class TriggerDatabaseStore extends Store {
      * @param {Electron.Size} packagePrimaryDisplaySize The original event args.
      * @param {Electron.IpcMainEvent} event The original event args.
      * @param {(overlayMap: Record<string, string>) => void} callback The callback function executed after all overlay maps have been completed.
+     * @param {{ maxTextLength: number, maxIconLength: number }} [limits] The size caps for the
+     * overlay values, the server caps when left out.
+     * @param {() => void} [onCancelled] Runs when the user cancels the overlay choice. The install
+     * stops and nothing is saved. Without it, a cancel is not sent and the install waits forever.
      */
-    installPackagedOverlays( packageId, packageOverlays, defaultOverlayIds, packagePrimaryDisplaySize, event, callback ) {
-        let overlayMap = this.#data.packageOverlayMap ?? {};
+    installPackagedOverlays(
+        packageId, packageOverlays, defaultOverlayIds, packagePrimaryDisplaySize, event, callback, limits = serverShareLimits,
+        onCancelled = null
+    ) {
+        // The overlays come from a share, so every value is checked before it is used.
+        const cleanedOverlayInput = normalizeSharedOverlayInput( packageOverlays, defaultOverlayIds, packagePrimaryDisplaySize, limits );
+        packageOverlays = cleanedOverlayInput.packageOverlays;
+        defaultOverlayIds = cleanedOverlayInput.defaultOverlayIds;
+        packagePrimaryDisplaySize = cleanedOverlayInput.primaryDisplaySize;
+
+        // No prototype, so an id such as toString never reads an inherited member.
+        const overlayMap = Object.assign( Object.create( null ), this.#data.packageOverlayMap );
         
         let finalize = () => {
             this.#data.packageOverlayMap = overlayMap;
@@ -1538,14 +1624,33 @@ class TriggerDatabaseStore extends Store {
             this.storeDataFile( this.#data );
         }
 
-        overlayMap[ defaultOverlayIds.detrimentalOverlayId ] = _userPreferences.detrimentalOverlayId;
-        overlayMap[ defaultOverlayIds.beneficialOverlayId ] = _userPreferences.beneficialOverlayId;
+        // A share without a default id must not write a key named "undefined".
+        if ( defaultOverlayIds.detrimentalOverlayId ) {
+            overlayMap[ defaultOverlayIds.detrimentalOverlayId ] = _userPreferences.detrimentalOverlayId;
+        }
+        if ( defaultOverlayIds.beneficialOverlayId ) {
+            overlayMap[ defaultOverlayIds.beneficialOverlayId ] = _userPreferences.beneficialOverlayId;
+        }
         // This was added after the original feature and may be null for older trigger packages.
         overlayMap[ defaultOverlayIds.textOverlayId ? defaultOverlayIds.textOverlayId : _userPreferences.alertOverlayId ] = _userPreferences.alertOverlayId;
         
+        // A share made from this profile (or a copy of it) carries overlays that still exist here
+        // under the same id. Only the defaults and earlier prompts were checked before, so such an
+        // overlay was reported missing even though the user already has it.
+        packageOverlays?.forEach( packageOverlay => {
+            const isUnmapped = overlayMap[ packageOverlay.overlayId ] === null || overlayMap[ packageOverlay.overlayId ] === undefined;
+            if ( isUnmapped && _overlayDatabase?.find( packageOverlay.overlayId ) ) {
+                overlayMap[ packageOverlay.overlayId ] = packageOverlay.overlayId;
+            }
+        } );
+
         let missingOverlays = packageOverlays?.filter( f => overlayMap[ f.overlayId ] == null ) ?? [];
         let myDisplaySize = screen.getPrimaryDisplay().size;
-        let sizeRatio = { heightRatio: myDisplaySize.height / packagePrimaryDisplaySize?.height ?? 1, widthRatio: myDisplaySize.width / packagePrimaryDisplaySize?.width ?? 1 };
+        // Without the size of the sharer's display there is nothing to scale by, so the ratio is 1.
+        const sizeRatio = {
+            heightRatio: packagePrimaryDisplaySize ? myDisplaySize.height / packagePrimaryDisplaySize.height : 1,
+            widthRatio: packagePrimaryDisplaySize ? myDisplaySize.width / packagePrimaryDisplaySize.width : 1,
+        };
         
         let installOverlay =
             /**
@@ -1557,10 +1662,25 @@ class TriggerDatabaseStore extends Store {
 
                 if ( i < missingOverlays.length ) {
                     // If we still have more overlays to process, then send that to the sender.
-                    ipcMain.once( `trigger:missing-overlay:${missingOverlays[ i ].overlayId}`, ( event, userOverlayId ) => {
+                    // Each listener removes the other. A cancelled install then leaves no listener.
+                    // A later install of the same overlay cannot get a wrong answer.
+                    const mappedChannel = `trigger:missing-overlay:${missingOverlays[ i ].overlayId}`;
+                    const cancelChannel = `trigger:missing-overlay-cancel:${missingOverlays[ i ].overlayId}`;
+                    const onOverlayMapped = ( event, userOverlayId ) => {
+                        ipcMain.removeListener( cancelChannel, onOverlayCancelled );
                         overlayMap[ missingOverlays[ i ].overlayId ] = userOverlayId;
                         installOverlay( i + 1 );
-                    } );
+                    };
+                    const onOverlayCancelled = () => {
+                        ipcMain.removeListener( mappedChannel, onOverlayMapped );
+                        if ( onCancelled !== null ) {
+                            onCancelled();
+                        }
+                    };
+                    ipcMain.once( mappedChannel, onOverlayMapped );
+                    if ( onCancelled !== null ) {
+                        ipcMain.once( cancelChannel, onOverlayCancelled );
+                    }
 
                     if ( packagePrimaryDisplaySize ) {
                         // Because the origin of the renderer is at the top left 
@@ -1577,8 +1697,8 @@ class TriggerDatabaseStore extends Store {
                             // Center the new overlay.
                             missingOverlays[ i ].windowWidth = missingOverlays[ i ].windowWidth * sizeRatio.widthRatio;
                             missingOverlays[ i ].windowHeight = missingOverlays[ i ].windowHeight * sizeRatio.heightRatio;
-                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].x / 2 );
-                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].y / 2 );
+                            missingOverlays[ i ].x = ( myDisplaySize.width / 2 ) - ( missingOverlays[ i ].windowWidth / 2 );
+                            missingOverlays[ i ].y = ( myDisplaySize.height / 2 ) - ( missingOverlays[ i ].windowHeight / 2 );
 
                         } else {
                             // Position relative to source display.
@@ -1614,6 +1734,72 @@ class TriggerDatabaseStore extends Store {
 
     
     /**
+     * Writes a line to the log when a share was rejected. What was skipped or corrected in a share
+     * that was accepted is logged with the finished install report, see logShareInstallReport.
+     *
+     * @param {string} source The name of the step that cleaned the share.
+     * @param {object} repairReport The result of cleaning the share, with isUsable, failureReason
+     * and skippedCount.
+     */
+    logShareRepairs( source, repairReport ) {
+        if ( !repairReport.isUsable ) {
+            log.warn( `[trigger-database:${source}] Share rejected (${repairReport.failureReason}); ${repairReport.skippedCount} trigger(s) skipped.` );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Writes the report of an install to the app log. It has one line for the install and one
+     * warning for each trigger or sound that was skipped or corrected. It also sends the same
+     * report to the Nag console, as a success line. When something was skipped or corrected, it
+     * adds an expandable line that lists every item.
+     *
+     * @param {object | null} installReport The report, as read by readReport. Nothing is written
+     * for a report that could not be read.
+     * @param {ForwardRef} mainWindowRef The main window, which shows the console.
+     */
+    logShareInstallReport( installReport, mainWindowRef ) {
+        if ( installReport === null ) {
+            return;
+        }
+
+        buildReportLogLines( installReport, maxLoggedItemLines ).forEach( line => {
+            if ( line.level === 'warn' ) {
+                log.warn( line.text );
+            } else {
+                log.info( line.text );
+            }
+        } );
+
+        const consoleLines = buildReportConsoleLines( installReport );
+
+        if ( consoleLines.success !== null ) {
+            mainWindowRef.reference?.webContents.send( 'console:success', Object.assign( { timestamp: new Date() }, consoleLines.success ) );
+        }
+
+        if ( consoleLines.problem !== null ) {
+            mainWindowRef.reference?.webContents.send( 'console:error', Object.assign( { timestamp: new Date() }, consoleLines.problem ) );
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
      * Installs the given trigger package.
      * 
      * @note Files are installed in the Angular, prior to calling this function.
@@ -1627,13 +1813,24 @@ class TriggerDatabaseStore extends Store {
             throw 'Trigger database not loaded!';
         }
 
+        // The package comes from a server, so its triggers are cleaned first.
+        const repairReport = normalizeSharedModel( pkg?.model );
+        this.logShareRepairs( 'installTriggerPkg', repairReport );
+
+        if ( !repairReport.isUsable ) {
+            event.sender.send( 'pkg:install', false, repairReport );
+            return;
+        }
+
         let defaultOverlayIds = {
             detrimentalOverlayId: pkg.model.detrimentalOverlayId,
             beneficialOverlayId: pkg.model.beneficialOverlayId,
             textOverlayId: pkg.model.textOverlayId,
         };
 
-        this.installPackagedOverlays( pkg.triggerPackageId, pkg.model.packageOverlays, defaultOverlayIds, pkg.model.primaryDisplaySize, event, overlayMap => {
+        this.installPackagedOverlays(
+            pkg.triggerPackageId, pkg.model.packageOverlays, defaultOverlayIds, pkg.model.primaryDisplaySize, event,
+            this.#guardInstallStep( event, overlayMap => {
 
             let triggerVersion = this.#data.installedPackages.find( f => f.packageId === pkg.triggerPackageId );
 
@@ -1657,14 +1854,17 @@ class TriggerDatabaseStore extends Store {
             pkg.model?.triggers?.forEach( pkgTrigger => {
                 pkgTrigger.actions?.forEach( pkgAction => {
 
+                    const endedTextOverlayId = overlayMap[ pkgAction.endedTextOverlayId ] ?? _userPreferences.alertOverlayId;
+                    const endingSoonTextOverlayId = overlayMap[ pkgAction.endingSoonTextOverlayId ] ?? _userPreferences.alertOverlayId;
+
                     if ( pkgAction.actionType === ActionTypes.DisplayText ) {
                         pkgAction.overlayId = overlayMap[ pkgAction.overlayId ] ?? _userPreferences.alertOverlayId;
                     } else {
                         pkgAction.overlayId = overlayMap[ pkgAction.overlayId ];
                     }
                 
-                    pkgAction.endedTextOverlayId = overlayMap[ pkgAction.overlayId ] ?? _userPreferences.alertOverlayId;
-                    pkgAction.endingSoonTextOverlayId = overlayMap[ pkgAction.overlayId ] ?? _userPreferences.alertOverlayId;
+                    pkgAction.endedTextOverlayId = endedTextOverlayId;
+                    pkgAction.endingSoonTextOverlayId = endingSoonTextOverlayId;
                 } );
             } );
 
@@ -1687,16 +1887,77 @@ class TriggerDatabaseStore extends Store {
             //     }
             // } );
 
+            // Sounds the updated triggers used before the update are checked afterwards.
+            const incomingTriggerIds = new Set( ( pkg.model?.triggers ?? [] ).map( f => f.triggerId ) );
+            const previousFileIds = this.#getAudioFileIds( this.#data.triggers.filter( f => incomingTriggerIds.has( f.triggerId ) ) );
+
             // Finally, install the triggers.
-            pkg.model?.triggers?.forEach( pkgTrigger => this.installPackageTrigger( pkg.triggerPackageId, pkgTrigger, folderMap ) );
+            const vacatedFolderIds = new Set();
+            pkg.model?.triggers?.forEach( pkgTrigger => {
+                vacatedFolderIds.add( this.installPackageTrigger( pkg.triggerPackageId, pkgTrigger, folderMap ) );
+            } );
+            this.removeEmptyFolders( vacatedFolderIds );
+
+            // A sound that an update replaced, and nothing uses anymore, is only removed if a
+            // package import created it.
+            previousFileIds
+                .filter( fileId => !this.#isAudioFileUsed( fileId ) )
+                .forEach( fileId => _fileStore.deletePackageFile( fileId ) );
 
             // Save changes to the data.
             this.processPredefinedTriggers();
             this.storeDataFile( this.#data );
             
-            event.sender.send( 'pkg:install', true );
-        } );
+            event.sender.send( 'pkg:install', true, repairReport );
+        } ), serverShareLimits, () => event.sender.send( 'pkg:install', false, repairReport ) );
 
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Wraps a step of a package install that runs after the user answers an overlay prompt. That
+     * step runs from an IPC listener, so a throw there would not reach the handler of the install.
+     *
+     * @param {Electron.IpcMainEvent} event The event args of the install request.
+     * @param {(overlayMap: Record<string, string>) => void} installStep The step to protect.
+     */
+    #guardInstallStep( event, installStep ) {
+        return ( overlayMap ) => {
+            try {
+                installStep( overlayMap );
+            } catch ( error ) {
+                this.#replyInstallFailed( event, error );
+            }
+        };
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Logs a failed package install and answers the window without a report. The window reads the
+     * missing report as a failure, so it can stop its busy state.
+     *
+     * @param {Electron.IpcMainEvent} event The event args of the install request.
+     * @param {unknown} error The error that stopped the install.
+     */
+    #replyInstallFailed( event, error ) {
+        log.error( 'Could not install a trigger package.', error );
+        event.sender.send( 'pkg:install', false, null );
     }
 
 
@@ -1711,8 +1972,9 @@ class TriggerDatabaseStore extends Store {
     /**
      * Installs the given quickshare triggers, folders, and files.
      * 
-     * @returns {Promise<boolean>} Returns a buffer.
-     * 
+     * @returns {Promise<{ installComplete: boolean, repairReport: object }>} Resolves when the
+     * install is done, with how many triggers were corrected or skipped.
+     *
      * @param {QuickShareMetaModel} quickShare The quickshare to install.
      * @param {Electron.IpcMainEvent} event The event args.
      */
@@ -1720,6 +1982,16 @@ class TriggerDatabaseStore extends Store {
         
         if ( this.#data.triggers === null || this.#data.triggers === undefined ) {
             throw 'Trigger database not loaded!';
+        }
+
+        // The quick share comes from a server or a file, so its triggers are cleaned first. Only
+        // a share the main process read from a file gets the larger file limits.
+        const shareLimits = getShareLimits( quickShare );
+        const repairReport = normalizeSharedModel( quickShare?.model, shareLimits );
+        this.logShareRepairs( 'installQuickshare', repairReport );
+
+        if ( !repairReport.isUsable ) {
+            return Promise.resolve( { installComplete: false, repairReport: repairReport } );
         }
 
         let defaultOverlayIds = {
@@ -1751,6 +2023,9 @@ class TriggerDatabaseStore extends Store {
                 // the client.
                 quickShare.model?.triggers?.forEach( trigger => {
                     trigger.actions?.forEach( action => {
+
+                        const endedTextOverlayId = overlayMap[ action.endedTextOverlayId ] ?? _userPreferences.alertOverlayId;
+                        const endingSoonTextOverlayId = overlayMap[ action.endingSoonTextOverlayId ] ?? _userPreferences.alertOverlayId;
     
                         if ( action.actionType === ActionTypes.DisplayText ) {
                             action.overlayId = overlayMap[ action.overlayId ] ?? _userPreferences.alertOverlayId;
@@ -1758,8 +2033,8 @@ class TriggerDatabaseStore extends Store {
                             action.overlayId = overlayMap[ action.overlayId ];
                         }
 
-                        action.endedTextOverlayId = overlayMap[ action.overlayId ] ?? _userPreferences.alertOverlayId;
-                        action.endingSoonTextOverlayId = overlayMap[ action.overlayId ] ?? _userPreferences.alertOverlayId;
+                        action.endedTextOverlayId = endedTextOverlayId;
+                        action.endingSoonTextOverlayId = endingSoonTextOverlayId;
     
                     } );
                 } );
@@ -1768,18 +2043,76 @@ class TriggerDatabaseStore extends Store {
                 // folder ids to existing folders. If a folder does not exist,  it is 
                 // created  using  the  folder  id  in  the trigger   package  folder.
                 let folderMap = this.installPackageFolders( quickShare.model?.folders );
-                quickShare.model?.triggers?.forEach( trigger => this.installPackageTrigger( quickShare.quickShareId, trigger, folderMap ) );
+                const vacatedFolderIds = new Set();
+                quickShare.model?.triggers?.forEach( trigger => vacatedFolderIds.add( this.installPackageTrigger(
+                    quickShare.quickShareId, trigger, folderMap, shareLimits.maxIconLength
+                ) ) );
+                this.removeEmptyFolders( vacatedFolderIds );
     
                 // Save changes to the data.
                 this.processPredefinedTriggers();
                 this.storeDataFile( this.#data );
     
-                resolve( true );
-            } );
+                resolve( { installComplete: true, repairReport: repairReport } );
+            }, shareLimits );
 
         } );
 
         return p;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns the ids of all audio files the given triggers use.
+     *
+     * @param {Trigger[]} triggers The triggers to read.
+     * @returns {string[]}
+     */
+    #getAudioFileIds( triggers ) {
+        const fileIds = [];
+
+        triggers?.forEach( trigger => {
+            trigger.actions?.forEach( action => {
+                [ action.audioFileId, action.endedPlayAudioFileId, action.endingPlayAudioFileId ].forEach( fileId => {
+                    if ( fileId && fileIds.indexOf( fileId ) === -1 ) {
+                        fileIds.push( fileId );
+                    }
+                } );
+            } );
+        } );
+
+        return fileIds;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns true if any trigger uses the given audio file.
+     *
+     * @param {string} fileId The id of the audio file.
+     * @returns {boolean}
+     */
+    #isAudioFileUsed( fileId ) {
+        return _.some( this.#data.triggers, trigger => {
+            return _.some( trigger.actions, action => {
+                return action.audioFileId === fileId || action.endedPlayAudioFileId === fileId || action.endingPlayAudioFileId === fileId;
+            } );
+        } );
     }
 
 
@@ -1805,56 +2138,17 @@ class TriggerDatabaseStore extends Store {
 
         let packageTriggers = _.remove( this.#data.triggers, f => f.packageId === packageId );
         let packageFolders = packageTriggers.map( f => f.folderId );
-        let packageFiles = [];
-
-        packageTriggers.forEach( trigger => {
-            trigger.actions.forEach( action => {
-                if ( action.audioFileId && packageFiles.indexOf( action.audioFileId ) === -1 ) {
-                    packageFiles.push( action.audioFileId );
-                }
-                if ( action.endedPlayAudioFileId && packageFiles.indexOf( action.endedPlayAudioFileId ) === -1 ) {
-                    packageFiles.push( action.endedPlayAudioFileId );
-                }
-                if ( action.endingPlayAudioFileId && packageFiles.indexOf( action.endingPlayAudioFileId ) === -1 ) {
-                    packageFiles.push( action.endingPlayAudioFileId );
-                }
-            } );
-        } );
+        const packageFiles = this.#getAudioFileIds( packageTriggers );
 
         // If the audio files from this package are not referenced by any other 
         // triggers, then we need to remove these files from the system.  This 
         // algorithm must be executed after the removal of the package triggers.
-        let filesForRemoval = _.remove( packageFiles, fileId => {
-
-            let usedAudio = _.some( this.#data.triggers, trigger => {
-                return _.some( trigger.actions, action => {
-                    return action.audioFileId === fileId;
-                } );
-            } );
-            let usedEndedAudio = _.some( this.#data.triggers, trigger => {
-                return _.some( trigger.actions, action => {
-                    return action.endedPlayAudioFileId === fileId;
-                } );
-            } );
-            let usedEndingAudio = _.some( this.#data.triggers, trigger => {
-                return _.some( trigger.actions, action => {
-                    return action.endingPlayAudioFileId === fileId;
-                } );
-            } );
-
-            return !usedAudio && !usedEndedAudio && !usedEndingAudio;
-        } );
+        const filesForRemoval = _.remove( packageFiles, fileId => !this.#isAudioFileUsed( fileId ) );
         
-        filesForRemoval?.forEach( fileId => _fileStore.deleteFile( fileId ) );
+        filesForRemoval?.forEach( fileId => _fileStore.deletePackageFile( fileId ) );
 
         // Remove any empty folders that were imported with the package.
-        let foldersForRemoval = _.remove( packageFolders, folderId => {
-            return !_.some( this.#data.triggers, trigger => trigger.folderId === folderId );
-        } );
-
-        foldersForRemoval?.forEach( folderId => {
-            this.removeFolder( this.#data.folders, folderId );
-        } );
+        this.removeEmptyFolders( packageFolders );
 
         _.remove( this.#data.installedPackages, f => f.packageId === packageId );
 
@@ -1883,18 +2177,55 @@ class TriggerDatabaseStore extends Store {
 
 
     /**
-     * Removes the specified folder form the store.
+     * Removes each of the given folders that holds no triggers and no child 
+     * folders. Passes repeat until one removes nothing, so the result does not 
+     * depend on the order of the ids (a parent listed before its child is 
+     * removed once the child is gone).
      * 
+     * @param {Iterable<string | null>} folderIds The candidate folder ids; nulls are skipped.
+     */
+    removeEmptyFolders( folderIds ) {
+        const remaining = new Set( Array.from( folderIds ).filter( folderId => folderId !== null && folderId !== undefined ) );
+        let removedAny = true;
+
+        while ( removedAny ) {
+            removedAny = false;
+            for ( const folderId of remaining ) {
+                const holdsTriggers = this.#data.triggers.some( trigger => trigger.folderId === folderId );
+                if ( !holdsTriggers && this.removeFolder( this.#data.folders, folderId ) ) {
+                    remaining.delete( folderId );
+                    removedAny = true;
+                }
+            }
+        }
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Removes the specified folder from the store, at any depth. Only a folder
+     * with no child folders is removed, because the uninstall check only looks
+     * at the folder's own triggers, not at its subfolders.
+     *
      * @param {TriggerFolder[]} folders The list of folders to search.
      * @param {string} folderId The id of the folder to remove.
+     * @returns {boolean} True when the folder was found and removed.
      */
     removeFolder( folders, folderId ) {
-        let folder = _.remove( folders, f => f.folderId === folderId );
-        if ( !folder ) {
-            folders?.forEach( f => {
-                this.removeFolder( f.children, folderId );
-            } );
+        // _.remove returns an array, so check its length: the old truthiness
+        // check never searched below the root.
+        const removed = _.remove( folders, f => f.folderId === folderId && !( f.children?.length > 0 ) );
+        if ( removed.length > 0 ) {
+            return true;
         }
+        return ( folders ?? [] ).some( f => this.removeFolder( f.children, folderId ) );
     }
 
 
@@ -1913,8 +2244,11 @@ class TriggerDatabaseStore extends Store {
      * @param {string} packageId The id of the package.
      * @param {PackageTrigger} packageTrigger The package trigger to install.
      * @param {Record<string, string>} folderMap The folder id map.
+     * @param {number} [maxIconLength] The largest accepted icon, the server cap when left out.
+     * @returns {string | null} The id of a stray root folder the trigger was 
+     * moved out of, so the caller can remove it once it is empty; otherwise null.
      */
-    installPackageTrigger( packageId, packageTrigger, folderMap ) {
+    installPackageTrigger( packageId, packageTrigger, folderMap, maxIconLength = serverShareLimits.maxIconLength ) {
         /** @type {Trigger} */
         let trigger;
 
@@ -1922,6 +2256,7 @@ class TriggerDatabaseStore extends Store {
 
         /** @type {Record<string, import("electron").Rectangle>} */
         let listPositions = {};
+        let vacatedFolderId = null;
 
         if ( i > -1 ) {
             trigger = this.#data.triggers.find( f => f.triggerId === packageTrigger.triggerId );
@@ -1932,6 +2267,19 @@ class TriggerDatabaseStore extends Store {
             lists.forEach( list => {
                 listPositions[ list.actionId ] = list.staticPosition;
             } );
+
+            // Move the trigger to the package's folder when its folder is gone,
+            // or when it still sits in a root folder carrying the package's own
+            // id (a stray copy from an older install). A trigger the user moved
+            // elsewhere, or a folder the user nested, stays where they put it.
+            const mappedFolderId = folderMap[ packageTrigger.folderId ];
+            const folderIsMissing = !this.folderExists( trigger.folderId, this.#data.folders );
+            const inStrayPackageFolder = trigger.folderId === packageTrigger.folderId
+                && this.#data.folders.some( folder => folder.folderId === trigger.folderId );
+            if ( mappedFolderId !== undefined && mappedFolderId !== trigger.folderId && ( folderIsMissing || inStrayPackageFolder ) ) {
+                vacatedFolderId = inStrayPackageFolder ? trigger.folderId : null;
+                trigger.folderId = mappedFolderId;
+            }
 
         } else {
             trigger = new Trigger();
@@ -1947,6 +2295,8 @@ class TriggerDatabaseStore extends Store {
             onCreatedHandlers.forEach( fn => fn( trigger ) );
 
         }
+
+        sanitizeTriggerIcons( packageTrigger, maxIconLength );
 
         trigger.name = packageTrigger.name;
         trigger.capturePhrases = packageTrigger.capturePhrases;
@@ -1967,6 +2317,7 @@ class TriggerDatabaseStore extends Store {
             }
         } );
 
+        return vacatedFolderId;
     }
 
 
@@ -2009,9 +2360,9 @@ class TriggerDatabaseStore extends Store {
     installPackageFolders( packageFolders ) {
         let folders = this.getFolders();
         /** @type {Record<string, string>} */
-        let folderMap = {};
+        const folderMap = Object.create( null );
 
-        packageFolders?.forEach( pkgFolder => {
+        removeDuplicatePackageFolders( packageFolders ).forEach( pkgFolder => {
             
             // If there exists a folder with the name, then map the package 
             // folder id to the existing folder id.
@@ -2157,7 +2508,8 @@ class TriggerDatabaseStore extends Store {
      */
     removeOverlayMapping( overlayId ) {
         for ( let key in this.#data.packageOverlayMap ) {
-            if ( this.#data.packageOverlayMap.hasOwnProperty( key ) && this.#data.packageOverlayMap[ key ] === overlayId ) {
+            // Right after an install the map has no prototype, so it has no hasOwnProperty method.
+            if ( Object.hasOwn( this.#data.packageOverlayMap, key ) && this.#data.packageOverlayMap[ key ] === overlayId ) {
                 this.#data.packageOverlayMap[ key ] = null;
             }
         }
@@ -2200,12 +2552,13 @@ class TriggerDatabaseStore extends Store {
      * 
      * @param {string} folderId The folder id.
      * @param {TriggerFolder[]} folders The list of folders to search.
+     * @returns {string} Returns the folder path, or an empty string when the folder is not found.
      */
     getFolderFullName( folderId, folders ) {
         for ( let i = 0; i < folders?.length; i++ ) {
 
             if ( folders[ i ].folderId === folderId ) {
-                return folders[ i ].name;
+                return `${folders[ i ].name} / `;
             } else {
                 let fullFolderIds = this._recGetFolderIds( folderId, folders[ i ].children );
                 if ( fullFolderIds ) {
@@ -2220,6 +2573,10 @@ class TriggerDatabaseStore extends Store {
                 }
             }
         }
+
+        // A trigger can point at a folder that no longer exists. An empty prefix stops the
+        // name from becoming the text "undefined" followed by the trigger name.
+        return '';
     }
 
 
