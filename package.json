@@ -1,6 +1,6 @@
 {
   "name": "electron-angular-eq-parse",
-  "version": "0.3.0",
+  "version": "0.3.3",
   "main": "main.js",
   "description": "An EverQuest Notification AGent",
   "license": "MIT",
