@@ -102,6 +102,7 @@ export class IpcService {
     private _pushScanProgress: Subject<PushScanProgress> = new Subject<PushScanProgress>();
     private _pushScanDone: Subject<PushScanStatus> = new Subject<PushScanStatus>();
     private _pushRecapPreferencesChanged: Subject<PushRecapPreferences> = new Subject<PushRecapPreferences>();
+    private _maximizedChanged: Subject<boolean> = new Subject<boolean>();
 
     /**
      * The only route to the Electron preload object, keeping the dependency in one place.
@@ -145,6 +146,10 @@ export class IpcService {
 
                 this.bridge.ipc.on( 'settings:changed:pushRecap', ( event: any, data: PushRecapPreferences ) => {
                     ngZone.run( () => this._pushRecapPreferencesChanged.next( data ) );
+                } );
+
+                this.bridge.ipc.on( 'app:maximize:changed', ( event: any, isMaximized: boolean ) => {
+                    ngZone.run( () => this._maximizedChanged.next( isMaximized ) );
                 } );
 
                 this.bridge.ipc.on( 'ask_combat_group_migration', ( event: any, data: boolean ) => {
@@ -1111,6 +1116,66 @@ export class IpcService {
 
     public minimizeApp(): void {
         this.bridge.ipc.send( 'app:minimize' );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Maximizes the main window, or restores it when it is already maximized.
+     */
+    public toggleMaximizeApp(): void {
+        this.bridge.ipc.send( 'app:maximize:toggle' );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Returns whether the main window is maximized now. The UI uses it at load, because the window
+     * can already be maximized then.
+     */
+    public getIsMaximized(): Observable<boolean> {
+        return new Observable<boolean>( ( observer: Observer<boolean> ) => {
+            this.bridge.ipc.invoke<boolean>( 'app:maximize:get' )
+                .then( isMaximized => {
+                    this.ngZone.run( () => {
+                        observer.next( isMaximized );
+                        observer.complete();
+                    } );
+                } )
+                .catch( error => {
+                    this.ngZone.run( () => observer.error( error ) );
+                } );
+        } );
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Emits when the main window is maximized or restored, by the button or in another way.
+     */
+    public onMaximizedChanged(): Observable<boolean> {
+        return this._maximizedChanged.asObservable();
     }
 
     public sendToTray(): void {

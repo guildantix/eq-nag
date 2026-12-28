@@ -68,6 +68,8 @@ export class MainComponent implements OnInit {
     public closeAfterArchive: boolean = false;
     public showingUpdateConfirmation: boolean = false;
     public dropActive: boolean = false;
+    /** True while the main window is maximized. Selects the icon of the maximize button. */
+    public isMaximized: boolean = false;
     private _dragDepth: number = 0;
 
     /**
@@ -223,6 +225,9 @@ export class MainComponent implements OnInit {
 
 
     ngOnInit(): void {
+
+        this.ipcService.getIsMaximized().subscribe( isMaximized => this.isMaximized = isMaximized );
+        this.ipcService.onMaximizedChanged().subscribe( isMaximized => this.isMaximized = isMaximized );
 
         this.ipcService.getPushRecapPreferences().subscribe( prefs => this.showPushTab = prefs?.showTab === true );
         this.ipcService.onPushRecapPreferencesChanged().subscribe( prefs => this.showPushTab = prefs?.showTab === true );
@@ -709,6 +714,22 @@ export class MainComponent implements OnInit {
 
     minimizeTaskbar(): void {
         this.ipcService.minimizeApp();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Maximizes the main window, or restores it when it is already maximized.
+     */
+    toggleMaximize(): void {
+        this.ipcService.toggleMaximizeApp();
     }
 
     sendToTray(): void {

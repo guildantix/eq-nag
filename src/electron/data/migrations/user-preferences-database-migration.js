@@ -8,7 +8,7 @@ const customAlphabet = require( 'nanoid' ).customAlphabet;
 const alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const nanoid = customAlphabet( alphabet, 16 );
 
-const currentUserPreferencesDbVersion = 12;
+const currentUserPreferencesDbVersion = 13;
 
 /**
  * 
@@ -169,6 +169,14 @@ function executeDataMigration( data ) {
         data.keepOverlaysVisibleProgramNames = data.keepOverlaysVisibleProgramNames ?? defaultKeepVisibleProgramNames;
 
         data.version = 12;
+
+    }
+    if ( !data.version || data.version < 13 ) {
+
+        // Add the maximized state of the main window. A value that is already saved stays.
+        data.windowMaximized = data.windowMaximized ?? false;
+
+        data.version = 13;
 
     }
     
