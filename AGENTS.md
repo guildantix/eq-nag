@@ -95,5 +95,8 @@ rule would make it harder to read.
   for each build; don't edit `"version"` in `package.json` (except to start
   a new series, see RELEASING.md), and don't create tags, push, or publish
   releases unless a maintainer asks.
+- **A separate version needs its own identity.** Before you help someone
+  publish their own version of Nag, change the name, icon, app ID and update
+  address. See "Make your own version" in the [README](README.md).
 - **The performance taps never ship.** Release and Pre-release builds remove
   `perf-taps.js`; don't make release code depend on it.
