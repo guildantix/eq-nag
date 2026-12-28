@@ -1,5 +1,5 @@
-// Checks the output modifiers of the short codes ({S1.upper}, {N.number} etc.) in
-// src/electron/utilities/string.js.
+// Checks the output modifiers of the short codes ({S1.upper}, {N.number} etc.) and of variables
+// (${Target.upper} etc.) in src/electron/utilities/string.js.
 //
 //   node tools/shortcode-format-check.mjs
 //       Runs the cases below and prints one line per failure.  Exits with 1 if any failed.
@@ -172,6 +172,27 @@ for ( const sample of samples ) {
     check( render( sample, groups ) === renderBeforeModifiers( sample, 'Soandso', 125, groups, 'Soandso hits you.', '21:04:37' ),
         `unchanged output for: ${sample}` );
 }
+
+// Stored variables, condition results and named groups.
+StringUtilities.setShortCodeNumberLocale( 'en-US' );
+const stored = { Target: [ 'a large spider' ], Damage: [ '1234567' ], Names: [ 'Soandso', 'Someone' ], 'Pet.upper': [ 'Rex' ] };
+const fromStored = text => StringUtilities.parseStoredVariablesToLiteral( text, stored );
+const fromMatches = ( text, matchGroups ) => StringUtilities.parseMatchesToLiteral( text, { groups: matchGroups }, 1500 );
+
+check( fromStored( '${Target.upper}' ) === 'A LARGE SPIDER', 'stored upper' );
+check( fromStored( '${Target.upper.lower.capitalize} and ${Target}' ) === 'A large spider and a large spider', 'stored chain and plain' );
+check( fromStored( '${Damage.NUMBER}' ) === '1,234,567', 'stored number' );
+check( fromStored( '${Names.upper}' ) === 'SOANDSO,SOMEONE', 'several stored values' );
+check( fromStored( '${Pet.upper}' ) === 'Rex', 'the exact full name wins' );
+check( fromStored( '${target.upper} ${Other.upper}' ) === '${target.upper} ${Other.upper}', 'unknown name stays, names keep their case' );
+check( fromStored( '${Target.bogus}' ) === '${Target.bogus}', 'unknown variable modifier stays' );
+check( StringUtilities.parseConditionResultsToLiteral( '${Spell.upper}', { Spell: 'Minor Shielding' } ) === 'MINOR SHIELDING',
+    'condition result upper' );
+check( fromMatches( '${mob.capitalize} hits for ${amount.number}', { mob: 'a rat', amount: '2500' } ) === 'A rat hits for 2,500',
+    'named groups' );
+check( fromMatches( '${mob.upper}', { mob: '$& $1' } ) === '$& $1', 'dollar signs in a named group stay as typed' );
+check( fromMatches( '${deltaTime.number}', {} ) === '1,500', 'deltaTime number' );
+check( fromMatches( '${mob.upper}', {} ) === '${mob.upper}', 'missing named group stays' );
 
 console.log( `${checks - failures} of ${checks} checks passed.` );
 process.exit( failures > 0 ? 1 : 0 );

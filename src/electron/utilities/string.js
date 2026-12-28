@@ -495,7 +495,10 @@ function parseStoredVariablesToLiteral( value, storedVariables ) {
         }
     }
 
-    return value;
+    return parseVariableModifiersToLiteral( value, name => {
+        const values = getStoredValueList( storedVariables, name );
+        return values.length > 0 ? values.join( ',' ) : undefined;
+    } );
 }
 
 
@@ -534,7 +537,7 @@ function parseConditionResultsToLiteral( value, conditionResults ) {
         }
     }
 
-    return value;
+    return parseVariableModifiersToLiteral( value, name => conditionResults[ name ] || undefined );
 }
 
 
@@ -818,6 +821,8 @@ function parseMatchesToLiteral( value, matches, deltaTime ) {
         }
     }
 
+    value = parseVariableModifiersToLiteral( value, name => name === 'deltaTime' ? deltaTime : matches.groups?.[ name ] );
+
     // #{([0-9]+?)}     This is a test #{1} so that testing can #{2}.
     //
     //                      Match 1
@@ -1030,6 +1035,12 @@ let shortCodeNumberLocale = undefined;
  * "S1" and the modifiers are ".lower.capitalize".
  */
 const shortCodeModifierPattern = /\{(S[0-9]{0,3}|N[0-9]{0,3}|C|TS)((?:\.(?:number|upper|lower|capitalize)){1,3})\}/gi;
+/**
+ * Finds a stored variable or named group with 1 to 3 modifiers.  Example: in
+ * "${Target.lower.capitalize} is slowed" the name is "Target" and the modifiers are
+ * ".lower.capitalize".  A plain ${Target} has no dot modifier and never matches.
+ */
+const variableModifierPattern = /\$\{([^{}]+?)((?:\.(?:number|upper|lower|capitalize)){1,3})\}/gi;
 /** Matches a whole number, with optional sign and decimals, like -1234 or 1234.5. */
 const shortCodeNumberTextPattern = /^-?[0-9]+(?:\.[0-9]+)?$/;
 
@@ -1170,6 +1181,40 @@ function parseShortCodeModifiersToLiteral( value, characterName, duration, group
         }
 
         return applyShortCodeModifiers( plainValue === undefined || plainValue === null ? '' : String( plainValue ), modifierText );
+    } );
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Replaces variables that have modifiers, like ${Target.upper}, with their changed values.  Call
+ * it after the plain names, so a variable whose full name is "Target.upper" wins.
+ *
+ * @param {string} value The string literal.
+ * @param {( name: string ) => any} getPlainValue Gives the value of a name, or undefined if the
+ *        name has no value.
+ * @returns {string} The string with the modified variables replaced.
+ */
+function parseVariableModifiersToLiteral( value, getPlainValue ) {
+    // Most texts have no variable with a modifier, so they skip the pattern.
+    if ( !value || value.indexOf( '.' ) === -1 || value.indexOf( '${' ) === -1 ) {
+        return value;
+    }
+
+    return value.replace( variableModifierPattern, ( token, name, modifierText ) => {
+        const plainValue = getPlainValue( name );
+        if ( plainValue === undefined || plainValue === null ) {
+            return token;
+        }
+
+        return applyShortCodeModifiers( String( plainValue ), modifierText );
     } );
 }
 
