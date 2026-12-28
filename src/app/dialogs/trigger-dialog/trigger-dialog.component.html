@@ -20,7 +20,7 @@
                     <div class="tab-content">
                         
                         <fieldset class="margin-t-20">
-                            <legend><span class="title">General</span>
+                            <legend><span class="title">Name</span>
                                 <span class="trigger-id" *ngIf="isDev">{{ model.triggerId }}</span>
                                 <span class="spacer"></span>
                                 <mat-checkbox [(ngModel)]="model.predefined" name="cbxPredefined" *ngIf="isDev">Predefined</mat-checkbox>
@@ -31,14 +31,7 @@
                                 <mat-label>Trigger name</mat-label>
                                 <input matInput name="txtTriggerName" type="text" [(ngModel)]="model.name" required />
                             </mat-form-field>
-        
-                            <mat-form-field>
-                                <mat-label>Comments</mat-label>
-                                <textarea matInput name="txtComments" [(ngModel)]="model.comments" rows="5"></textarea>
-                            </mat-form-field>
                         </fieldset>
-                        
-                        <app-conditions [(conditions)]="model.conditions"></app-conditions>
                         
                         <app-capture-phrases [(capturePhrases)]="model.capturePhrases" [(captureMethod)]="model.captureMethod" [(useCooldown)]="model.useCooldown" [(cooldownDuration)]="model.cooldownDuration"></app-capture-phrases>
     
@@ -59,6 +52,19 @@
                             </mat-form-field>
 
                         </fieldset>
+
+                        <fieldset class="comment-card" [class.folded]="!isCommentCardOpen">
+                            <legend class="full-width"><span class="title">Comment</span><span class="spacer"></span>
+                                <button mat-button type="button" color="accent" *ngIf="!isCommentCardOpen"
+                                    (click)="openCommentCard( commentField )"><mat-icon>add</mat-icon>Add</button></legend>
+
+                            <mat-form-field>
+                                <mat-label>Comments</mat-label>
+                                <textarea matInput #commentField name="txtComments" [(ngModel)]="model.comments" rows="5"></textarea>
+                            </mat-form-field>
+                        </fieldset>
+
+                        <app-conditions [(conditions)]="model.conditions"></app-conditions>
 
                         <app-trigger-hotkeys [(hotkeys)]="model.hotkeys"></app-trigger-hotkeys>
 
