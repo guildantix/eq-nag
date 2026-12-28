@@ -3,8 +3,8 @@ title: Snippets and variables
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 5
-applies_to: "0.2.32"
-last_verified: 2026-12-18
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Snippets and variables
@@ -24,6 +24,7 @@ This page has one entry for each snippet. Try any of them in the tester on [Rege
 | [{% include chip.html k="cap" n="1" g="Aa" t="{LN}" %}](#snip-ln) | Capture | Matches a name in a List action | Not for text |
 | [{% include chip.html k="val" g="+" t="+{Counter}" %}](#snip-counter) | Value | Not for phrases | A counter's current value |
 | [{% include chip.html k="val" g="$" t="${Variable}" %}](#snip-var) | Value or capture | A stored variable's values | A stored variable, else a named group |
+| [`{S1.upper}` and others](#snip-format) | Text format | Not for phrases | The captured text or number in another format |
 | [`{1}` `#{1}` `${1}`](#snip-index) | Capture | Not for phrases | A numbered group |
 
 ## Which text fields accept snippets
@@ -145,7 +146,7 @@ Shown      Floor in 2m 30s
 
 {% include chip.html k="out" g="&para;" t="{L}" %} Output only.
 
-- **What it is:** The whole log line, without the `[timestamp]`. Before 0.2.32, `{L}` gave only the part that the phrase matched. To get only the part that the phrase matched, write `${0}` in a regex phrase. In a plain-text phrase, `${0}` is the whole line, the same as `{L}`.
+- **What it is:** The whole log line, without the `[timestamp]`. Before 0.3.2, `{L}` gave only the part that the phrase matched. To get only the part that the phrase matched, write `${0}` in a regex phrase. In a plain-text phrase, `${0}` is the whole line, the same as `{L}`.
 - **Where you can use it:** Show text, Speak, Clipboard and the other text fields. It also works in End Early, worn-off and counter-reset phrases. Nag matches the line as literal text there. Never in a capture phrase.
 
 ```
@@ -169,7 +170,7 @@ Shown      Matched: tells you, 'need a port'
 
 ## {LOGTIME}: the time of the log line {#snip-logtime}
 
-{% include chip.html k="out" g="&#8986;" t="{LOGTIME}" %} Output only. New in 0.2.32.
+{% include chip.html k="out" g="&#8986;" t="{LOGTIME}" %} Output only. New in 0.3.2.
 
 - **What it is:** The time of the log line that fired the trigger, as `HH:mm:ss`. It uses the 24-hour clock, like the game.
 - **Where you can use it:** the text fields. Never in a phrase.
@@ -180,6 +181,30 @@ Shown   Pull at 21:04:37
 ```
 
 The time comes from the log line, not from your PC clock. If you use Simulate Log, you see the time of the simulated line. A timer's ended text shows the time the timer started.
+
+## {S1.upper} and {N1.number}: text formats {#snip-format}
+
+New in 0.3.2. Add a dot and a format to a snippet to change how the value shows.
+
+| Format | What it does | Example | Shown |
+|---|---|---|---|
+| `.number` | Adds digit groups, in the format of your Windows region. It rounds off decimals. | `{N1.number}` | `1,234,567` |
+| `.upper` | All capital letters. | `{S1.upper}` | `A LARGE SPIDER` |
+| `.lower` | All small letters. | `{S1.lower}` | `a large spider` |
+| `.capitalize` | Makes the first letter a capital. The other letters do not change. | `{S1.capitalize}` | `A large spider` |
+
+- **Where you can use it:** the text fields, with `{S1}`, `{N1}`, `{C}` and `{TS}`. Never in a phrase.
+- **More than one format:** you can add up to three. Nag applies them from left to right, for example `{S1.lower.capitalize}`.
+
+```
+Log line   A large spider hits Soandso for 1234567 points of damage.
+Phrase     ^{S1} hits {S2} for {N1} points of damage\.$
+Text       {S1.upper}: {N1.number}
+Shown      A LARGE SPIDER: 1,234,567
+```
+
+{: .nag-doesnot }
+**Does not** work with a stored variable or a named group, such as `${Target.upper}`. `.number` does not change text that is not a number.
 
 ## {LN} and {L1}: List action names {#snip-ln}
 
@@ -237,7 +262,7 @@ Variables Nag keeps for you: `${Character}` is your character name, `${CurrentZo
 
 `${deltaTime}` is a special value for text in **Sequential** triggers, for example in Show text. It is the number of milliseconds since the previous phrase in the sequence matched. It is 0 on the first phrase. Use it only in text. In a regex phrase, Nag reads it as a stored variable named `deltaTime`. This variable never has a value, so the phrase never matches.
 
-**Ignore Case.** Since 0.2.32, a stored variable in a regex phrase follows the **Ignore Case** setting of the phrase. When **Ignore Case** is on, a stored value matches in any letter case. If one stored value has the exact spelling of the log text, Nag uses that value. The named group then holds the stored spelling. When **Ignore Case** is off, the text must match the stored value exactly. A plain-text phrase always ignores case.
+**Ignore Case.** Since 0.3.2, a stored variable in a regex phrase follows the **Ignore Case** setting of the phrase. When **Ignore Case** is on, a stored value matches in any letter case. If one stored value has the exact spelling of the log text, Nag uses that value. The named group then holds the stored spelling. When **Ignore Case** is off, the text must match the stored value exactly. A plain-text phrase always ignores case.
 
 {: .nag-doesnot }
 **Does not** match a stored value in other letter case when **Ignore Case** is off. A variable with no stored value never matches, in both kinds of phrase. In a plain-text phrase, Nag tries a maximum of 1000 combinations of values. If a phrase needs more, the Console shows a message.

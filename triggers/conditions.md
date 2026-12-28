@@ -66,13 +66,15 @@ For a zone condition, use **Contains** with the base zone name, for example `Cha
 | `SpellBeingCast` | The **Capture spell casting** trigger that comes with Nag. It stores the spell on "You begin casting ..." (and on "You activate ..." and "You begin singing ..."), and clears it when the spell is interrupted, resisted, does not take hold, fizzles or is reflected. |
 | `Character` | Your character name. Always set. |
 
-You can make your own with a **Store Variable** action. It stores the first capture group of the phrase that fired it, or the whole matched text if the phrase has no groups.
+You can make your own with a **Store Variable** action. It stores the text in **Value to store**. If that is empty, it stores the first capture group of the phrase that fired it, or the whole matched text if the phrase has no groups.
 
 The **Store Variable** action has these options for a **Local Variable**:
 
 | Option | What it does |
 |---|---|
 | **Variable name** | The name other triggers use in conditions and in `${Name}`. |
+| **Value to store** | The value to save, as snippets or plain text. Leave it empty to save the first capture group. |
+| **Always replace value** | Keeps only the newest value. |
 | **Check if value is used?** | Only saves the value if some trigger uses it as a condition value. |
 | **Loop-back for value?** | When the log loads, Nag loops backwards through the log to find the most recent matching line. |
 
@@ -82,7 +84,7 @@ A counter appears in the same **Variable Name** list, under **Counters**. When y
 
 ## How a variable stores its values
 
-A variable is a list, not a single value. Each Store Variable action adds a value to the end of the list. The list can hold the same value more than once. Behind the scenes there can be several values at once because a second spell can start before the first has finished, and because of lag.
+A variable is a list, not a single value. Each Store Variable action adds a value to the end of the list, unless **Always replace value** is on. The list can hold the same value more than once. Behind the scenes there can be several values at once because a second spell can start before the first has finished, and because of lag.
 
 That is why the operators above ask whether the list "holds" or "contains" a value instead of "is" a value.
 

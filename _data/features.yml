@@ -192,10 +192,6 @@
   feature: "Hotkeys menu"
   page: null
   status: missing
-- id: supported-servers
-  feature: "Supported servers"
-  page: null
-  status: missing
 - id: update-notes
   feature: "Update notes window"
   page: whats-new/index.md

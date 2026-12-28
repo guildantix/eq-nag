@@ -8,7 +8,38 @@ hide_meta: true
 
 What changed in each Nag release. To see these notes in Nag, open the **Update notes** window. Click **Notes** at the top of the **Settings** tab.
 
-Pages marked **Applies to v0.2.30** or **Applies to v0.2.31** describe pre-release versions. The latest stable release is 0.2.28. On 0.2.28, some settings are in different places.
+The latest release is 0.3.2. It contains all changes from the 0.2.29 to 0.3.1 pre-releases. Pages marked with an older version were last checked with that version.
+
+## v0.3.2
+
+The first full release since 0.2.28. If you update from 0.2.28, read the notes for 0.2.29, 0.2.30 and 0.2.31 below too. This list has the changes after 0.2.31.
+
+**If one of your triggers uses `{L}`, check it.** `{L}` now gives the whole log line, not only the part that the phrase matched. See [{L}]({{ '/triggers/snippets#snip-l' | relative_url }}).
+
+### New
+
+- **Hide overlays when EverQuest is not in front.** The overlays come back when you go back to EverQuest or Nag. You can add other programs that keep them on screen. Off by default. See [Overlay visibility]({{ '/reference/settings#overlay-visibility' | relative_url }}).
+- **Text formats.** `{N1.number}` shows `1,234,567`. `{S1.upper}`, `{S1.lower}` and `{S1.capitalize}` change capital letters. See [Text formats]({{ '/triggers/snippets#snip-format' | relative_url }}).
+- **`{LOGTIME}`** shows the time of the log line, for example `13:14:15`. See [{LOGTIME}]({{ '/triggers/snippets#snip-logtime' | relative_url }}).
+- **Features action.** Death Recap and Push Recap are now in one action. Your triggers change automatically. See the [Actions reference]({{ '/triggers/actions' | relative_url }}).
+- **Store Variable** can save your own text, and it can keep only the newest value. See [Store Variable]({{ '/triggers/actions#store-variable' | relative_url }}).
+- **New actions start with an overlay** and 6 seconds already set.
+- **Resize overlays on the map.** You can do this on the **Overlays** tab.
+- **Import report.** After an import, you can see which triggers Nag installed, changed or skipped.
+- **Quick Share codes stay in the Console.** Click a code to copy it again.
+- **Simulate Log** can clear cooldowns, or everything, before each test. See [Test it with Simulate Log]({{ '/triggers/why-didnt-it-fire#test-it-with-simulate-log' | relative_url }}).
+- **Anonymous players from `/who`** go into the player list of Combat Statistics. You set their class and level.
+
+### Fixes
+
+- **Stored variables follow Ignore Case again.** A phrase with `${Target}` now matches when EverQuest changes the capital letters of a name.
+- **More text formatting works again** in trigger text, with larger size limits.
+- **Timer previews** follow your settings more closely, and sliders show the change while you drag.
+- **Floating combat text overlays:** Nag warns you before you delete one that is in use.
+- **Trigger Library:** the controls stay at the top of an open set, and you can see that an install is running.
+- **Shares with an empty folder** no longer skip other folders.
+- **Timer from spell** no longer waits forever when the server does not answer. It stops after 30 seconds.
+- **Class icons** are sharper on scaled screens.
 
 ## v0.2.31 (pre-release)
 

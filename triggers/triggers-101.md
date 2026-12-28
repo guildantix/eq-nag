@@ -3,7 +3,7 @@ title: Triggers 101
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 1
-applies_to: "0.2.32"
+applies_to: "0.3.2"
 ---
 
 # Triggers 101

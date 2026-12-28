@@ -3,7 +3,7 @@ title: "Why didn't my trigger fire?"
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 24
-applies_to: "0.2.31"
+applies_to: "0.3.2"
 last_verified: 2026-12-16
 ---
 
@@ -109,6 +109,11 @@ Simulate Log feeds lines you paste to your real triggers, as if the game had wri
 1. Click the three-dot menu in the **Triggers** tab and choose **Simulate Log**.
 2. Click **Paste Log Entries**, paste one or more lines, and click OK.
 3. Pick your character in the list and click the green play button.
+
+Two boxes control what Nag clears before each test:
+
+- **Clear cooldowns before test** is on by default. Without it, a trigger that is still in its cooldown does not fire again.
+- **Clear everything before test** is off by default. It restarts the log monitor of the character.
 
 Give at least one line a timestamp, such as `[Sat Nov 01 20:15:03 2026] Fizzlethorp tells you, 'hello'`. A line without one borrows the timestamp of the nearest line that has one. If no line has a timestamp, Nag drops them all.
 
