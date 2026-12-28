@@ -34,8 +34,7 @@ Actions run from top to bottom in the order that you see. When the order is impo
 | List | Start and manage a list. | [List](#list) |
 | Screen Glow | Renders a glow around the main display. | [Screen Glow](#screen-glow) |
 | Clear All | Stops all active components. | [Clear All](#clear-all) |
-| Display Death Recap | Displays the Death Recap window. | [Display Death Recap](#display-death-recap) |
-| Display Push Recap | Displays the Push Recap window. | [Display Push Recap](#display-push-recap) |
+| Features | Opens a Nag feature window: Death Recap or Push Recap. | [Features](#features) |
 
 {: .note }
 Text boxes in actions accept snippets such as `{S1}`, `${Name}` and `+{Counter}`. See the [Triggers & Regex]({{ '/triggers/' | relative_url }}) section for the snippet reference. A snippet only fills in if the phrase that fired the action captured it.
@@ -219,16 +218,32 @@ Things to know:
 - It restarts Nag's log reader after a short pause.
 - Nag ships a built-in **Clear All** trigger. It runs when your character does the `/em clears their mind` emote. The three-dot menu in the **Triggers** tab has **Hotkeys**, then **Clear All**, to make you an in-game hotkey for it.
 
-## Display Death Recap
+<span id="display-death-recap"></span>
+<span id="display-push-recap"></span>
 
-Opens the Death Recap window for your last death. The editor note is: "This action will load the latest death recap window." There are no settings, just **Trigger on phrase**.
+## Features
 
-See [Death Recap]({{ '/guides/death-recap' | relative_url }}) for what the window shows.
+Opens a Nag feature window. Select the feature in the **Feature** list. The text under the list tells what the feature does.
 
-## Display Push Recap
+| Feature | What it does |
+|---|---|
+| **Death Recap** | Opens the Death Recap window for your last death. This is the default. |
+| **Push Recap** | Opens the Push Recap window for the last boss kill in the log. |
 
-Opens the Push Recap window for the last boss kill in the log. The editor note is: "This action will load the Push Recap window for the last boss kill in the log." There are no settings, just **Trigger on phrase**.
+The action summary shows the feature, for example "Features: Push Recap". The action has no other settings, only **Trigger on phrase**.
 
-Nag ships a built-in **Push Recap** trigger that does this when your character does the `/em wonders who is pushing` emote. The three-dot menu in the **Triggers** tab has **Hotkeys**, then **Push Recap**, to make you an in-game hotkey for it. If you make your own trigger with this action and turn it on, Nag removes the built-in copy the next time Nag loads its triggers, so one emote doesn't open two windows.
+{: .note }
+The **Features** action is new in Nag 0.3.2. In Nag 0.2.31 and older, the action type picker has **Display Death Recap** and **Display Push Recap** instead.
 
-See [Push Recap]({{ '/guides/push-recap' | relative_url }}) for what the window shows.
+Nag ships a built-in **Push Recap** trigger. It uses **Features** with **Push Recap**, and it runs when your character does the `/em wonders who is pushing` emote. To make an in-game hotkey for it, open the three-dot menu in the **Triggers** tab. Click **Hotkeys**, then **Push Recap**. If you make your own trigger with **Push Recap** and turn it on, Nag removes the built-in copy. This occurs the next time Nag loads its triggers, so one emote does not open two windows.
+
+### Triggers from older versions
+
+When Nag starts, it changes each saved **Display Push Recap** action to **Features** with **Push Recap**. Triggers with **Display Death Recap** need no change. They show as **Features** with **Death Recap**. Nag also changes shared triggers when you install them from a package, Quick Share or a .nag file.
+
+{: .warning }
+Nag 0.2.31 and older open the Death Recap window for a shared **Features** action with **Push Recap**. Tell the players that get your trigger to update Nag.
+
+A shared trigger can use a feature that your version of Nag does not know. Then the action does nothing, and the editor shows this text: "This version of Nag does not know the feature "...", so this action does nothing."
+
+See [Death Recap]({{ '/guides/death-recap' | relative_url }}) and [Push Recap]({{ '/guides/push-recap' | relative_url }}) for what the windows show.

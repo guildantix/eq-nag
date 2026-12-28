@@ -124,8 +124,8 @@
   feature: "Clear All action"
   page: triggers/actions.md
   status: documented
-- id: action-display-death-recap
-  feature: "Display Death Recap action"
+- id: action-features
+  feature: "Features action (Death Recap, Push Recap)"
   page: triggers/actions.md
   status: documented
 - id: action-speak-options

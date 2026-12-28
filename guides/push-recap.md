@@ -2,8 +2,8 @@
 title: Push Recap
 parent: How-to guides
 nav_order: 12
-applies_to: "0.2.30"
-last_verified: 2026-11-26
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Push Recap
@@ -154,7 +154,7 @@ Nag decides that a fight is over when nothing happened for a while.
 
 ## Make it open from a trigger
 
-If you want your own trigger to open the recap, give it a **Display Push Recap** action. See [Actions reference]({{ '/triggers/actions#display-push-recap' | relative_url }}).
+If you want your own trigger to open the recap, give it a **Features** action. Then select **Push Recap** in the **Feature** list. See [Features]({{ '/triggers/actions#features' | relative_url }}) in the Actions reference.
 
 {: .note }
 You don't need to do this when you use the built-in **Push Recap** trigger. It is already on.

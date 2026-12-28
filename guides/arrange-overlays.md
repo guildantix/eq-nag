@@ -2,8 +2,8 @@
 title: Overlays
 parent: How-to guides
 nav_order: 5
-applies_to: "0.2.31"
-last_verified: 2026-12-16
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Overlays
@@ -37,7 +37,7 @@ When you make an overlay, you select its type. The type sets what the overlay ca
 
 The type list also has **Chart**. It is gray because you cannot select it yet.
 
-The other actions do not use an overlay. These are **Speak**, **Play sound**, **Clipboard**, **Counter**, **Store Variable**, **Clear Variable**, **Clear All**, **Screen Glow**, **Display Death Recap** and **Display Push Recap**. The **List** action has its own position. Use **Arrange Overlays** to move it.
+The other actions do not use an overlay. These are **Speak**, **Play sound**, **Clipboard**, **Counter**, **Store Variable**, **Clear Variable**, **Clear All**, **Screen Glow** and **Features**. The **List** action has its own position. Use **Arrange Overlays** to move it.
 
 {: .note }
 When a trigger action asks for an overlay, it lists only the overlays of the correct type. For example, a **Show text** action lists only text overlays.
