@@ -29,6 +29,10 @@
             </mat-form-field>
         </p>
         
+        <ng-container *ngIf="model != null">
+            <ng-container *ngTemplateOutlet="serviceChoice"></ng-container>
+        </ng-container>
+
         <p>If you don't see your character in the list you can select the character's log file instead.</p>
         <button mat-button color="accent" (click)="showFileSelector()">Select Log File</button>
 
@@ -42,7 +46,7 @@
             
             <div class="field-list">
                 <div class="field-line"><label>Character Name</label><span>{{model.name}}</span></div>
-                <div class="field-line"><label>Service</label><span *ngIf="model.p99">P1999</span><span *ngIf="model.daybreak">Daybreak</span><span *ngIf="model.takp">TAKP</span><span *ngIf="model.thj">THJ</span></div>
+                <ng-container *ngTemplateOutlet="serviceChoice"></ng-container>
                 <div class="field-line"><label>Server</label><span style="text-transform: capitalize;">{{model.server}}</span></div>
                 <div class="field-line"><label>Log file</label><span>{{model.logFile}}</span></div>
             </div>
@@ -61,25 +65,25 @@
             </mat-form-field>
 
             <mat-form-field style="width: 50%;">
-                <mat-label>Service</mat-label>
-                <mat-select [(ngModel)]="selectedService" name="manualService">
-                    <mat-option value="p99">P1999</mat-option>
-                    <mat-option value="daybreak">Daybreak</mat-option>
-                    <mat-option value="takp">TAKP</mat-option>
-                    <mat-option value="thj">THJ</mat-option>
-                    <mat-option value="other">Other</mat-option>
-                </mat-select>
-            </mat-form-field>
-
-            <mat-form-field style="width: 50%;">
                 <mat-label>Server</mat-label>
                 <input matInput [(ngModel)]="model.server" name="manualServer" />
             </mat-form-field>
 
         </p>
+
+        <ng-container *ngTemplateOutlet="serviceChoice"></ng-container>
         
         <button mat-button color="accent" (click)="createManualModel()" [disabled]="!model.name || !model.server || !selectedService">Continue</button>
 
+    </ng-template>
+
+    <ng-template #serviceChoice>
+        <div class="service-choice">
+            <span class="service-label">Service</span>
+            <mat-radio-group class="inline" aria-label="Service" [value]="selectedService" (change)="selectService( $event.value )">
+                <mat-radio-button *ngFor="let service of serviceOptions" [value]="service.value">{{service.label}}</mat-radio-button>
+            </mat-radio-group>
+        </div>
     </ng-template>
 
     <input type="file" #fileSelector style="display:none;" accept="*.txt" (change)="fileSelected($event)" />
@@ -89,7 +93,8 @@
 
     <button mat-button class="color-orange" (click)="cancelCharacter()" *ngIf="model != null"><mat-icon>chevron_left</mat-icon>&nbsp;Back</button>
     <button mat-button mat-dialog-close class="t-confirm-no" color="warn">Cancel</button>
-    <button mat-button (click)="create()" class="t-confirm-yes" color="accent" [disabled]="model == null || panel === 'manualInput'">Create</button>
+    <button mat-button (click)="create()" class="t-confirm-yes" color="accent" [disabled]="model == null || selectedService === null || panel === 'manualInput'">Create</button>
     <span class="create-hint" *ngIf="model == null">Choose a character or log file first</span>
+    <span class="create-hint" *ngIf="model != null && selectedService === null">Choose the service first</span>
 
 </mat-dialog-actions>

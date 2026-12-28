@@ -4,6 +4,19 @@
     align-items: center;
 }
 
+.service-choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+/* The same width as the labels in the review panel, so that the rows line up. */
+.service-label {
+    min-width: 200px;
+    padding: 5px;
+    letter-spacing: 0.5px;
+}
+
 .create-hint {
     font-size: 12px;
     color: rgba(255,255,255,.5);

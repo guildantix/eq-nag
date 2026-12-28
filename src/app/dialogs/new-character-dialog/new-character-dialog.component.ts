@@ -24,7 +24,13 @@ export class NewCharacterDialogComponent implements OnInit {
     public server: NewCharacterOptionModel;
     public existingCharacters: CharacterModel[] = [];
     public panel: 'missingInstallFolder' | 'selectCharacter' | 'modelReview' | 'manualInput' = 'selectCharacter';
-    public selectedService: string = 'daybreak';
+    public selectedService: string | null = null;
+    public readonly serviceOptions: { value: string, label: string }[] = [
+        { value: 'daybreak', label: 'Daybreak' },
+        { value: 'p99', label: 'P1999' },
+        { value: 'takp', label: 'TAKP / Quarm' },
+        { value: 'other', label: 'Other' },
+    ];
     public otherServiceName: string = '';
 
     @ViewChild( 'fileSelector' ) private fileSelector: ElementRef<HTMLInputElement>;
@@ -128,6 +134,7 @@ export class NewCharacterDialogComponent implements OnInit {
      * @param daybreak If  true, the selected character is on the daybreak service.
      */
     selectModel( e: MatSelectChange, p99: boolean = false, daybreak: boolean = false ): void {
+        this.selectedService = null;
         this.model = e.value;
         this.model.p99 = p99 === true;
         this.model.thj = e.value.thj === true;
@@ -147,6 +154,29 @@ export class NewCharacterDialogComponent implements OnInit {
 
 
     
+    /**
+     * Sets the service flags of the new character from the choice of the player.
+     * 
+     * @param service The service that the player picked.
+     */
+    selectService( service: string ): void {
+        this.selectedService = service;
+        this.model.daybreak = service === 'daybreak';
+        this.model.p99 = service === 'p99';
+        this.model.takp = service === 'takp';
+        // The THJ server does not exist now, so a new character is never on it.
+        this.model.thj = false;
+    }
+
+
+
+
+
+
+
+
+
+
     /**
      * Changes the selected server.
      * 
@@ -208,6 +238,7 @@ export class NewCharacterDialogComponent implements OnInit {
      */
     cancelCharacter() {
         this.model = undefined;
+        this.selectedService = null;
         this.fileSelector.nativeElement.value = null;
         this.panel = this.eqFolder == null ? 'missingInstallFolder' : 'selectCharacter';
     }
@@ -226,11 +257,6 @@ export class NewCharacterDialogComponent implements OnInit {
      */
     createManualModel() {
         this.model.server = this.model.server?.toLowerCase() || '';
-        this.model.p99 = this.selectedService == 'p99';
-        this.model.daybreak = this.selectedService == 'daybreak';
-        this.model.takp = this.selectedService == 'takp';
-        this.model.thj = this.selectedService == 'thj';
-
         this.panel = 'modelReview';
     }
 
@@ -252,6 +278,7 @@ export class NewCharacterDialogComponent implements OnInit {
         if ( this.fileSelector.nativeElement.files?.length > 0 ) {
             const characterLogPath = window.api.getPathForFile( this.fileSelector.nativeElement.files[ 0 ] );
             const eqInstallFolder: string = characterLogPath.split( '\\Logs' )[ 0 ];
+            this.selectedService = null;
 
             // eqlog_Erythor_thj.txt
             let thj = /eqlog_(?<Character>.*)_thj\.txt$/gi.exec( characterLogPath );
