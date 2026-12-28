@@ -482,7 +482,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
             
             if ( !this.logTime && this.logDays.length > 0 ) {
                 // If the user selects a day without selecting a time, default time is midnight.
-                this.logTime = '12:00 AM';
+                this.logTime = '00:00';
             }
 
             if ( this.logTime ) {
