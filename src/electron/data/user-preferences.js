@@ -366,6 +366,43 @@ class UserPreferencesStore extends Store {
         this.storeDataFile( this.#data );
     }
 
+
+
+
+
+
+
+
+
+
+    /**
+     * True when the main window was maximized, so that the next start maximizes it again.
+     *
+     * @type {boolean}
+     */
+    get windowMaximized() {
+        return this.#data.windowMaximized === true;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Saves whether the main window is maximized.
+     *
+     * @param {boolean} val True when the window is maximized.
+     */
+    set windowMaximized( val ) {
+        this.#data.windowMaximized = val === true;
+        this.storeDataFile( this.#data );
+    }
+
     get logFile() {
         return this.#data.logFile;
     }

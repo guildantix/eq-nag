@@ -260,6 +260,8 @@ class UserPreferencesStoreModel {
     pushRecap;
     /** @type {boolean} */
     minimizeToTrayOnLoad;
+    /** @type {boolean} */
+    windowMaximized;
     /** @type {string} */
     lastViewedUpdateNotes;
     /** @type {LogMaintenanceRules} */

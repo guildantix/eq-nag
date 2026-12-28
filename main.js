@@ -108,6 +108,11 @@ const __dirname = path.dirname( __filename );
 var mainWindow, logWatcherWindow, testWindow;
 var enableDevMode = false;
 /**
+ * True from the creation of the main window until its first show, when the window was maximized at
+ * the last quit.
+ */
+let isMaximizePending = false;
+/**
  * True once the main window has finished loading and may be shown. A second launch must not show
  * the window before that, because it would appear blank.
  */
@@ -164,6 +169,49 @@ unhandled( {
 app.isDev = () => enableDevMode === true && process.defaultApp === true;
 
 /**
+ * Shows the main window. The first show also maximizes a window that was maximized at the last
+ * quit. This waits for the show, because BrowserWindow.maximize() also shows a hidden window.
+ */
+function showMainWindow() {
+    if ( isMaximizePending ) {
+        isMaximizePending = false;
+        mainWindow.maximize();
+    }
+    mainWindow.show();
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Returns the main window bounds to save. A maximized or minimized window gives the bounds that it
+ * goes back to, so these states do not replace the normal size.
+ *
+ * @returns {Electron.Rectangle} The bounds to save.
+ */
+function getMainWindowBoundsToSave() {
+    if ( mainWindow.isMaximized() || mainWindow.isMinimized() ) {
+        return mainWindow.getNormalBounds();
+    }
+    return mainWindow.getBounds();
+}
+
+
+
+
+
+
+
+
+
+
+/**
  * Creates a tray menu for the application.
  * 
  * @returns Returns the new application tray menu.
@@ -173,7 +221,7 @@ function createTray() {
     const contextMenu = Menu.buildFromTemplate( [
         {
             label: 'Show', click: function () {
-                mainWindow.show();
+                showMainWindow();
             }
         },
         {
@@ -185,7 +233,7 @@ function createTray() {
     ] );
 
     appTrayMenu.on( 'double-click', function ( event ) {
-        mainWindow.show();
+        showMainWindow();
     } );
 
     appTrayMenu.setToolTip( 'Nag' );
@@ -317,6 +365,8 @@ function createWindow() {
 
     remoteMain.enable( mainWindow.webContents );
 
+    isMaximizePending = userPreferences.windowMaximized;
+
     mainWindow.setBackgroundColor( '#1a1a1a' );
 
     trayMenu = createTray();
@@ -340,15 +390,25 @@ function createWindow() {
     } );
 
     mainWindow.on( 'resize', function ( e ) {
-        let bounds = mainWindow.webContents.getOwnerBrowserWindow().getBounds();
+        const bounds = getMainWindowBoundsToSave();
         userPreferences.windowWidth = bounds.width;
         userPreferences.windowHeight = bounds.height;
     } );
 
     mainWindow.on( 'move', function () {
-        let bounds = mainWindow.webContents.getOwnerBrowserWindow().getBounds();
+        const bounds = getMainWindowBoundsToSave();
         userPreferences.windowX = bounds.x;
         userPreferences.windowY = bounds.y;
+    } );
+
+    // The title bar button must also follow a double-click on the title bar and Windows snap.
+    mainWindow.on( 'maximize', () => {
+        userPreferences.windowMaximized = true;
+        mainWindow.webContents.send( 'app:maximize:changed', true );
+    } );
+    mainWindow.on( 'unmaximize', () => {
+        userPreferences.windowMaximized = false;
+        mainWindow.webContents.send( 'app:maximize:changed', false );
     } );
 
     mainWindow.webContents.once( 'dom-ready', () => {
@@ -390,7 +450,7 @@ function createWindow() {
 
             mainWindowReadyToShow = true;
             if ( !userPreferences.minimizeToTrayOnLoad ) {
-                mainWindow.show();
+                showMainWindow();
             }
         } );
     } );
@@ -623,7 +683,7 @@ if ( !allowMultipleInstances && !instanceLock ) {
                 }
 
                 mainWindow.setAlwaysOnTop( true );
-                mainWindow.show();
+                showMainWindow();
                 mainWindow.setAlwaysOnTop( false );
                 mainWindow.focus();
 
@@ -781,6 +841,16 @@ process.on( 'exit', () => {
 ipcMain.on( 'app:minimize', ( event, data ) => {
     mainWindow.minimize();
 } );
+
+ipcMain.on( 'app:maximize:toggle', () => {
+    if ( mainWindow.isMaximized() ) {
+        mainWindow.unmaximize();
+    } else {
+        mainWindow.maximize();
+    }
+} );
+
+ipcMain.handle( 'app:maximize:get', () => mainWindow.isMaximized() );
 
 ipcMain.on( 'app:minimize:tray', ( event, data ) => {
     mainWindow.hide();
