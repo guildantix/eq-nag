@@ -36,4 +36,23 @@ source code in this repository; nobody builds releases on their own computer.
 - **Updates:** Nag only downloads updates from this repository's releases and
   checks each file's SHA-512 before installing it.
 
+## Make your own version
+
+You can use the code: see the [license](LICENSE). If you publish your own
+version, give it its own name, icon and app ID, so players can tell it from
+this one:
+
+- **Name and icon:** `productName` in `package.json`, and the icon files. Do
+  not use "Nag" or "EQ Nag" alone as the name.
+- **App ID:** `appId` in `package.json`. With the same ID, your installer can
+  replace the player's copy of Nag.
+- **Settings folder:** `name` in `package.json`. With the same name, both
+  versions write to the same settings files.
+- **Updates:** `publish` in `package.json`. Point it to your own repository.
+- **Version number:** do not use a higher number than ours unless your version
+  has real changes. Players read a higher number as a newer Nag.
+
+Keep the license file and its copyright text. You can say that your version is
+based on EQ Nag, with a link to this page.
+
 Maintainers: see [RELEASING.md](RELEASING.md).
