@@ -112,7 +112,11 @@ var enableDevMode = false;
  * the window before that, because it would appear blank.
  */
 let mainWindowReadyToShow = false;
-const updateCheckInterval = 10 * 60 * 1000;
+/**
+ * The time between two update checks. New releases are rare and Nag also checks at each start,
+ * so more frequent checks only add network traffic.
+ */
+const updateCheckInterval = 4 * 60 * 60 * 1000;
 /** @type {NodeJS.Timeout | undefined} The id of the timer that periodically checks for updates. */
 let updateCheckTimerId = undefined;
 const winManager = new WindowManager(__dirname);
@@ -1336,6 +1340,13 @@ const scheduler = async () => {
 app.whenReady().then( () => {
 
     userPreferences.attachIpcEvents( mainWindowRef, sendTick, logBootstrapRef );
+    // The next timed check can be hours away. This listener comes after the one of the preference
+    // store, so the check reads the saved value.
+    ipcMain.on( 'settings:set', ( event, setting ) => {
+        if ( setting.key === 'allowPrerelease' && setting.value === true ) {
+            checkForUpdates();
+        }
+    } );
     winManager.attachIpcEvents( mainWindowRef, overlayDatabase, userPreferences, characterDatabase );
     dkpDatabase.attachIpcEvents( mainWindowRef, sendTick );
     combatDatabase.attachIpcEvents( mainWindowRef, sendTick );
