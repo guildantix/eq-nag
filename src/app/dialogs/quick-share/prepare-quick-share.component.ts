@@ -33,6 +33,29 @@ interface QuickShareTreeNode {
     hasChildren: boolean;
 }
 
+
+
+
+
+
+
+
+
+
+/**
+ * The share button that the player clicks: upload and copy the code, save a file, or both.
+ */
+type ShareChoice = 'copyCode' | 'saveFile' | 'both';
+
+
+
+
+
+
+
+
+
+
 class QuickShareTreeObject {
     name: string;
     children: QuickShareTreeObject[] = [];
@@ -72,36 +95,15 @@ export class PrepareQuickShareDialogComponent implements OnInit {
     public dataSource = new MatTreeFlatDataSource( this.treeControl, this.treeFlattener );
     public hasChild = ( _: number, node: QuickShareTreeNode ) => node.expandable;
     public creatingQuickShare: boolean = false;
-    public shareToServer: boolean = true;
-    public saveAsFile: boolean = false;
+    /**
+     * The share button of the share in progress, so only that button shows the spinner.
+     */
+    public clickedShareChoice: ShareChoice = null;
     /**
      * The id of the share uploaded in this dialog, so a retry of a cancelled save does not
      * upload again.
      */
     private _uploadedQuickShareId: string = null;
-    public readonly shareCodeExample: string = '{NAG:quick-share/...}';
-    /**
-     * The label of the main button, which depends on whether the share is uploaded, saved, or both.
-     */
-    public get shareButtonLabel(): string {
-        return this.shareToServer && this.saveAsFile ? 'Share and Save' : this.saveAsFile ? 'Save File...' : 'Copy to Clipboard';
-    }
-
-
-
-
-
-
-
-
-
-
-    /**
-     * True when at least one share target is chosen, so the main button can be enabled.
-     */
-    public get canShare(): boolean {
-        return this.shareToServer || this.saveAsFile;
-    }
 
     private allFolders: TriggerFolder[] = [];
     private allTriggers: TriggerModel[] = [];
@@ -476,11 +478,33 @@ export class PrepareQuickShareDialogComponent implements OnInit {
 
 
     /**
-     * Creates the quickshare object and submits the quickshare to the nag
-     * service to generate an id.
+     * True when the player selects one trigger or more, so the share buttons can be enabled.
      */
-    createQuickShare(): void {
+    public get hasSelectedTriggers(): boolean {
+        return this.treeControl.dataNodes?.some( node => !node.isFolder && node.selected ) ?? false;
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Creates the quickshare object, then uploads it to the nag service, saves it as a file,
+     * or does both.
+     *
+     * @param shareChoice The share button that the player clicked.
+     */
+    createQuickShare( shareChoice: ShareChoice ): void {
         this.creatingQuickShare = true;
+        this.clickedShareChoice = shareChoice;
+
+        const shareToServer = shareChoice !== 'saveFile';
+        const saveAsFile = shareChoice !== 'copyCode';
 
         // If the current user has already created their author account, then 
         // that record is used, otherwise the user is presented with a dialog 
@@ -488,7 +512,7 @@ export class PrepareQuickShareDialogComponent implements OnInit {
         let authorObs = new Observable<AuthorModel>( observer => {
             this.ipcService.getAuthor().subscribe( author => {
                 
-                if ( author?.authorId || !this.shareToServer ) {
+                if ( author?.authorId || !shareToServer ) {
                     observer.next( author );
                     observer.complete();
 
@@ -603,11 +627,11 @@ export class PrepareQuickShareDialogComponent implements OnInit {
 
                 // Submits the final quickshare to the server to generate a
                 // quickShareId, when sharing to the server.
-                const alreadyUploaded = this.shareToServer && !!this._uploadedQuickShareId;
+                const alreadyUploaded = shareToServer && !!this._uploadedQuickShareId;
                 let outgoingRepairNote = '';
                 let upload: Observable<string>;
 
-                if ( this.shareToServer && !alreadyUploaded ) {
+                if ( shareToServer && !alreadyUploaded ) {
 
                     // The server limits are checked here, before the upload, so a receiver is never
                     // sent damaged data. The file save below keeps the full content, since a file
@@ -629,7 +653,7 @@ export class PrepareQuickShareDialogComponent implements OnInit {
                         } ) );
 
                 } else {
-                    upload = of( this.shareToServer ? this._uploadedQuickShareId : null );
+                    upload = of( shareToServer ? this._uploadedQuickShareId : null );
                 }
 
                 upload.subscribe( quickShareId => {
@@ -644,7 +668,7 @@ export class PrepareQuickShareDialogComponent implements OnInit {
                         this.snackBar.open( `Quickshare copied to clipboard.${repairText}${serverIconWarning}`, 'Dismiss', { duration: serverIconWarning ? 15000 : repairText ? 8000 : 5000 } );
                     }
 
-                    if ( this.saveAsFile ) {
+                    if ( saveAsFile ) {
                         this.saveShareFile(
                             author, quickShare, quickShareFiles, quickShareFolders, quickShareTriggers, quickShareId, fileIconWarning
                         );
@@ -656,7 +680,7 @@ export class PrepareQuickShareDialogComponent implements OnInit {
 
                     // QuickShareService.handleError shows the error dialog, so the snackbar only
                     // offers the file save as an alternative.
-                    if ( !this.saveAsFile ) {
+                    if ( !saveAsFile ) {
                         this.snackBar.open( 'Couldn\'t upload the share. You can still save it as a file.', 'Dismiss', { duration: 5000 } );
                     }
 
