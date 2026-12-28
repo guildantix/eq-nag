@@ -279,6 +279,8 @@ var mouseForwardingPaused = false;
 var screenGlower = null;
 /** @type {number} */
 var screenGlowTimerId = null;
+/** @type {string} The instance id of the action that started the current glow. */
+let screenGlowInstanceId = null;
 let showCriticalsInline = false;
 const intMaxValue = 9007199254740991;
 let uuid = 0;
@@ -2077,6 +2079,8 @@ function Renderer( originX, originY, glowOnStart ) {
 
     ipcRenderer.on( 'component:destroy', function ( event, instanceId ) {
         
+        endGlow( instanceId );
+
         for ( let overlayId in overlayInstances ) {
             if ( overlayInstances.hasOwnProperty( overlayId ) ) {
                 
@@ -3661,6 +3665,7 @@ function render( overlayId, comp ) {
 
             if ( comp?.action?.actionType === ActionTypes.ScreenGlow ) {
                 renderGlow( comp.action.textColor, comp.action.duration * 1000, comp.action.flash );
+                screenGlowInstanceId = comp.instanceId;
 
             }
         } else if ( comp?.action?.actionType === ActionTypes.List ) {
@@ -6177,6 +6182,31 @@ function renderGlow( color, duration, flash ) {
         }, duration );
 
     }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Removes the screen glow at once. All triggers share the glow, so only the action that started the
+ * current glow can end it.
+ *
+ * @param {string} instanceId The instance id of the action that ends early.
+ */
+function endGlow( instanceId ) {
+    if ( !screenGlower || instanceId !== screenGlowInstanceId ) {
+        return;
+    }
+
+    window.clearTimeout( screenGlowTimerId );
+    document.body.removeChild( screenGlower );
+    screenGlower = null;
 }
 
 

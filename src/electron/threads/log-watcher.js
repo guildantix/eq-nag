@@ -887,6 +887,9 @@ function LogWatcher(character, logPosition) {
             }
         }
 
+        // A token that is past its end must not keep this window open.
+        _.remove( cancellableComponents, token => token.expiresAt < Date.now() );
+
         if ( lists.length > 0 || activeCounters || cancellableComponents?.length > 0 || secondaryTriggerActions?.length > 0 ) {
             // We're still alive, don't kill us!
             e.sender.send( 'log:pulse', true );
@@ -2775,10 +2778,21 @@ function parseLogEntries( raw, simulating, padTime ) {
             let tokenIds = [];
             cancellableComponents.forEach( token => {
 
+                // Text and glow end by themselves and do not tell this window.
+                if ( token.expiresAt < Date.now() ) {
+                    tokenIds.push( token.instanceId );
+                    return;
+                }
+
                 try {
                     if ( token._parse( log ) ) {
-                        // Broadcast the remove action.
-                        ipcRenderer.send( 'overlay:destroy:component', token.instanceId );
+                        if ( token.stopSound ) {
+                            // This window plays the sound, so it can stop it here.
+                            token.stopSound();
+                        } else {
+                            // Broadcast the remove action.
+                            ipcRenderer.send( 'overlay:destroy:component', token.instanceId );
+                        }
     
                         // Mark the item for removal.
                         tokenIds.push( token.instanceId );
@@ -3040,12 +3054,18 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
     if ( action.actionType === ActionTypes.DisplayText ) {
         /* --== Display Text ==-- */
     
-        displayTextComponent( res, timestamp, action, deltaTime, simulating, trigger.triggerId );
+        const instanceId = displayTextComponent( res, timestamp, action, deltaTime, simulating, trigger.triggerId );
+        // The extra second covers the time the overlay window needs to show the text.
+        const expiresAt = Date.now() + action.duration * 1000 + 1000;
+        addEndEarlyToken( action, trigger, res, deltaTime, { instanceId, expiresAt } );
     
     } else if ( action.actionType === ActionTypes.PlayAudio ) {
         /* --== Play Audio ==-- */
     
-        playAudioFile( action.audioFileId, action.audioVolume );
+        const instanceId = nanoid();
+        const stopSound = playAudioFile( action.audioFileId, action.audioVolume,
+            () => _.remove( cancellableComponents, token => token.instanceId === instanceId ) );
+        addEndEarlyToken( action, trigger, res, deltaTime, { instanceId, stopSound } );
 
     } else if ( action.actionType === ActionTypes.Clipboard ) {
         /* --== Copy text to clipboard ==-- */
@@ -3166,7 +3186,10 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
     } else if ( action.actionType === ActionTypes.ScreenGlow ) {
         /* --== Screen Glow ==-- */
         
-        displayScreenGlow( action, trigger.triggerId );
+        const instanceId = displayScreenGlow( action, trigger.triggerId );
+        // A glow without a duration lasts 5 seconds. The overlay window can add up to 2 seconds.
+        const expiresAt = Date.now() + ( action.duration > 0 ? action.duration * 1000 : 5000 ) + 2000;
+        addEndEarlyToken( action, trigger, res, deltaTime, { instanceId, expiresAt } );
         
     } else if ( action.actionType === ActionTypes.ClearAll ) {
         /* --== Clear All ==-- */
@@ -3177,6 +3200,72 @@ function executeTriggerAction( trigger, action, timestamp, res, deltaTime, simul
         
         displayListAction( res, action, trigger );
     }
+}
+
+
+
+
+
+
+
+
+
+
+/**
+ * Watches later log lines for the End Early phrases of a text, glow or sound instance. The line
+ * that started the instance cannot end it, because Nag checks this list before the triggers run.
+ *
+ * @param {TriggerAction} action The action that started the instance.
+ * @param {LogTrigger} trigger The trigger that owns the action.
+ * @param {PhraseParse} res The information from the parsed phrase.
+ * @param {number} deltaTime The milliseconds since the previous sequential capture.
+ * @param {{instanceId: string, expiresAt?: number, stopSound?: () => void}} instance The id of the
+ *         instance, with the time it ends by itself or the function that stops its sound.
+ */
+function addEndEarlyToken( action, trigger, res, deltaTime, instance ) {
+    // A phrase that was added but never typed into would match every line.
+    const endEarlyPhrases = action.endEarlyPhrases?.filter( phrase => phrase.phrase?.trim() ) ?? [];
+    if ( endEarlyPhrases.length === 0 ) {
+        return;
+    }
+
+    const renderedPhrases = renderPhrases( endEarlyPhrases, trigger._conditionResults, res.result, deltaTime );
+    const renderedRegExs = renderedPhrases.map(
+        ( phrase, i ) => compilePlayerPattern( phrase, getPhraseRegexOptions( endEarlyPhrases[ i ] ), trigger ) );
+
+    cancellableComponents.push( {
+        ...instance,
+        _parse: ( logEntry ) => {
+            for ( let i = 0; i < renderedRegExs.length; i++ ) {
+                const match = renderedRegExs[ i ].exec( logEntry );
+                if ( match ) {
+                    if ( enableLogging ) {
+                        sendInformationToLog( `Action ended early: [${logEntry}]` );
+                    }
+
+                    logHistoryMgr.addSuccessfulTriggerParsedEvent(
+                        logEntry,
+                        trigger.triggerId,
+                        action.actionId,
+                        'Trigger Cancel Action',
+                        renderedPhrases[ i ],
+                        endEarlyPhrases[ i ].phrase,
+                        {
+                            phraseId: endEarlyPhrases[ i ].phraseId,
+                            result: match,
+                            renderedPhrase: renderedPhrases[ i ],
+                            dependencyResult: res.result,
+                        },
+                        trigger._conditionResults,
+                        deltaTime );
+
+                    return true;
+                }
+            }
+
+            return false;
+        },
+    } );
 }
 
 
@@ -4008,6 +4097,8 @@ function clearAll() {
  * 
  * @param {TriggerAction} action The screen glow action to render.
  * @param {string} triggerId The id of the trigger that caused this action to be rendered.
+ *
+ * @return {string} The instance id of the glow.
  */
 function displayScreenGlow( action, triggerId ) {
     let comp = new OverlayComponent();
@@ -4019,6 +4110,8 @@ function displayScreenGlow( action, triggerId ) {
     logInstanceIds.push( comp.instanceId );
     
     ipcRenderer.send( 'overlay:send:component', comp );
+
+    return comp.instanceId;
 }
 
 
@@ -5388,23 +5481,43 @@ function calculateBeneficialCastingMilliseconds( castTime, timerDuration, trigge
  * Plays the specified audio file.
  * 
  * @param {string} fileId The id of the desired file.
+ * @param {number} volume The volume of the action, from 1 to 100.
+ * @param {() => void} onFinished Runs when the sound ends, stops or cannot play.
+ *
+ * @return {() => void} Stops this sound, also before it starts to play.
  */
-function playAudioFile( fileId, volume ) {
+function playAudioFile( fileId, volume, onFinished ) {
+    let player = null;
+    let isStopped = false;
+
     ipcRenderer.once( 'audio-file:get:url', ( e, url ) => {
-        if ( url ) {
-            let player = new Audio( url );
+        if ( url && !isStopped ) {
+            player = new Audio( url );
             player.volume = ( masterVolume / 100 ) * ( audioVolume / 100 ) * ( volume > 0 ? volume / 100 : 1 );
             player.play();
             audioPlayers.push( player );
-            player.addEventListener( 'ended', ( event ) => {
+
+            const releasePlayer = () => {
                 let i = audioPlayers.indexOf( player );
                 if ( i > -1 ) {
                     audioPlayers.splice( i, 1 );
                 }
-            } );
+                onFinished();
+            };
+            // A stopped sound raises "pause" and not "ended".
+            player.addEventListener( 'ended', releasePlayer );
+            player.addEventListener( 'pause', releasePlayer );
+            player.addEventListener( 'error', releasePlayer );
+        } else {
+            onFinished();
         }
     } );
     ipcRenderer.send( 'audio-file:get:url', fileId );
+
+    return () => {
+        isStopped = true;
+        player?.pause();
+    };
 }
 
 

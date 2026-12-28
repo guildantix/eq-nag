@@ -92,4 +92,13 @@
 
         </div>
     </mat-tab>
+    <mat-tab label="End Early">
+        <div class="card-tab-content">
+
+            <app-phrases [(phrases)]="action.endEarlyPhrases">
+                <span style="font-size: 12px; font-weight: 400; line-height: 10px;">If any of these phrases match a new log entry, the text goes away early.</span>
+            </app-phrases>
+
+        </div>
+    </mat-tab>
 </mat-tab-group>
