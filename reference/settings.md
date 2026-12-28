@@ -3,8 +3,8 @@ title: Settings reference
 parent: Reference
 grand_parent: Documentation
 nav_order: 1
-applies_to: "0.2.31"
-last_verified: 2026-12-16
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Settings reference
@@ -67,6 +67,16 @@ Create, move and test overlays on the **Overlays** tab. See the [Overlays guide]
 | **Default detrimental timer overlay** | The overlay new detrimental timers use. |
 | **Default beneficial timer overlay** | The overlay new beneficial timers use. |
 | **Default text overlay** | The overlay new text alerts use. |
+
+### Overlay visibility
+
+| Setting | What it does |
+|---|---|
+| **Hide overlays when EverQuest is not in front** | Hides the overlays while you use another program. They come back when EverQuest, Nag or an overlay is in front again. They always show while you arrange or edit them. Off by default. New in 0.3.2. |
+
+### Advanced: Programs that keep overlays on screen
+
+Type the names of other programs that must not hide the overlays. Separate names with `|`. Use `*` for any characters, for example `eqgame*.exe`. **Reset** puts the standard list back.
 
 ### Advanced: Overlay positions
 

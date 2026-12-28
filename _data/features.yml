@@ -184,12 +184,12 @@
   feature: "Settings window"
   page: reference/settings.md
   status: documented
+- id: supported-servers
+  feature: "Supported servers and service types"
+  page: reference/servers.md
+  status: documented
 - id: hotkey-menu
   feature: "Hotkeys menu"
-  page: null
-  status: missing
-- id: supported-servers
-  feature: "Supported servers"
   page: null
   status: missing
 - id: update-notes

@@ -3,8 +3,8 @@ title: Actions reference
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 20
-applies_to: "0.2.31"
-last_verified: 2026-12-16
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Actions reference
@@ -174,10 +174,12 @@ Saves a value so other triggers can use it in conditions, in capture phrases and
 |---|---|
 | **Storage Type** | **Local Variable** or **Persistent Dictionary**. |
 | **Variable name** | The name other triggers use. In text and phrases, write `${VariableName}`. |
+| **Value to store** | The value to save. Leave it empty to save the first capture group. You can use snippets, such as `{S2}` or `${Name}`, or plain text, such as `Ready`. New in 0.3.2. |
+| **Always replace value** | Keeps only the newest value. When it is off, Nag adds each new value to the list of the variable. New in 0.3.2. |
 | **Check if value is used?** | Only saves the value if an active trigger's condition asks for it. |
 | **Loop-back for value?** | When Nag starts reading a log, it looks backward through the log for the latest matching line, so the variable has a value right away. |
 
-The value saved is the first capture group of the phrase that fired the action. If the phrase has no capture group, the whole matched text is saved. A variable can hold several values at once.
+If **Value to store** is empty, Nag saves the first capture group of the phrase that fired the action. If the phrase has no capture group, Nag saves the whole matched text. A variable can hold several values at once, unless **Always replace value** is on.
 
 A **Persistent Dictionary** keeps its values after Nag closes. It uses **Variable name** as the dictionary key, such as `CastTimes[{S1}]`, and **Value** as the text to store. The name must have the `Name[key]` form, with the square brackets. Without the brackets, Nag gives an error. Timers can read a stored value through the **Storage Formula** link next to **Timer duration**.
 

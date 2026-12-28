@@ -30,3 +30,4 @@ The details of every advanced feature. For a task with steps to follow, see the 
 [Reference]({{ '/reference/' | relative_url }}): every setting in Nag, explained.
 
 - [Settings reference]({{ '/reference/settings' | relative_url }}): every section of the **Settings** tab, option by option.
+- [Supported servers]({{ '/reference/servers' | relative_url }}): log file names and what differs on Daybreak (live), P1999, TAKP and Project Quarm.

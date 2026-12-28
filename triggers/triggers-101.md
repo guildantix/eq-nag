@@ -3,6 +3,7 @@ title: Triggers 101
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 1
+applies_to: "0.3.2"
 ---
 
 # Triggers 101
@@ -64,7 +65,7 @@ The same words are used in these pages, in the Regex Visualizer in the app and i
 |---|---|---|
 | **Capture** (slot) | {% include chip.html k="cap" n="1" g="Aa" t="{S1}" %} {% include chip.html k="cap" n="2" g="#" t="{N1}" %} {% include chip.html k="cap" n="3" g="&#9201;" t="{TS}" %} {% include chip.html k="cap" n="4" g="&#9873;" t="(?<Target>...)" %} | A part of the log line that changes, which Nag grabs. Round chip. |
 | **Value** (insert) | {% include chip.html k="val" g="@" t="{C}" %} {% include chip.html k="val" g="$" t="${SpellBeingCast}" %} {% include chip.html k="val" g="+" t="+{Deaths}" %} | Something Nag already knows and fills in: your character name, a stored variable, a counter. Square chip, blue. |
-| **Output only** | {% include chip.html k="out" g="&para;" t="{L}" %} | Only works in text you display or speak. Never put it in a phrase. |
+| **Output only** | {% include chip.html k="out" g="&para;" t="{L}" %} {% include chip.html k="out" g="&#8986;" t="{LOGTIME}" %} | Works in text you display or speak. `{L}` also works in End Early, worn-off and counter-reset phrases, where Nag matches the line as literal text. Never put it in a capture phrase. |
 | **Phrase** | <code>^{S1} tells you, '{S2}'$</code> | The pattern a log line is tested against. |
 | **Rendered text** | Tell from Fizzlethorp | Text after Nag has replaced the chips with real values. |
 | **Slot number** | 1, 2, 3 | The order of the captures from left to right. Also the color used on these pages. |

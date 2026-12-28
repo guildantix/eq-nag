@@ -12,7 +12,8 @@
   var TIMESTAMP_RX = /^\[(.*?)\]\s*/i;
 
   /**
-   * Whether this browser can switch Ignore case off inside a group, as Nag does for stored values.
+   * Whether this browser can switch Ignore case off inside a group. Nag does this for stored values
+   * only when the phrase has Ignore case off and the rest of the regex ignores case.
    * Chrome 125, Firefox 132 and Safari 18 can; older browsers fall back to a check after the match.
    */
   var CAN_SWITCH_CASE_OFF = ( function () {
@@ -69,6 +70,28 @@
     } else {
       return a.toLowerCase() === b.toLowerCase();
     }
+  }
+
+  // Port of string.js getCurrentClockTime: the local time as HH:mm:ss.
+  function getCurrentClockTime() {
+    var now = new Date();
+    return [ now.getHours(), now.getMinutes(), now.getSeconds() ].map( function ( part ) {
+      return String( part ).padStart( 2, '0' );
+    } ).join( ':' );
+  }
+
+  /**
+   * Reads the HH:mm:ss of a log line from its [timestamp], as Nag does for {LOGTIME}.
+   * Example: "[Wed Dec 16 21:04:37 2026] You say, 'hi'" gives "21:04:37".
+   *
+   * @param {string} rawLine The log line with its timestamp.
+   * @returns {string|undefined} The time, or undefined when the line has no readable time.
+   */
+  function getLogTime( rawLine ) {
+    var stamp = TIMESTAMP_RX.exec( rawLine );
+    var timeMatch = stamp ? /(\d{2}:\d{2}:\d{2})/.exec( stamp[ 1 ] ) : null;
+
+    return timeMatch ? timeMatch[ 1 ] : undefined;
   }
 
   // Port of string.js getDurationLabel.
@@ -154,9 +177,10 @@
    * @param {function} makeId Returns the random id Nag puts in generated group names. It gets
    *   the position of the variable, so that every variable gets its own group name.
    * @param {object} storedVariables The stored values of each variable name.
+   * @param {boolean} ignoreCase True when the phrase ignores case, so stored values match in any case.
    * @returns {{source: string, nChecks: object[], varChecks: object[]}}
    */
-  function expandPhrase( phrase, characterName, makeId, storedVariables ) {
+  function expandPhrase( phrase, characterName, makeId, storedVariables, ignoreCase ) {
     var value = phrase;
     var nChecks = [];
     var varChecks = [];
@@ -305,6 +329,7 @@
     // both at once. A variable used again becomes a backreference, so it must match the same text.
     // Example: ^${Target} hits ${Target}\.$ with Target = Soandso|Someone becomes
     // ^(?<nag_x>(?-i:Soandso|Someone)) hits \k<nag_x>\.$
+    // With Ignore case on, the (?-i: ) is left out, so the values match in any letter case.
     var checksByKey = Object.create( null );
 
     value = value.replace( /\${(.[^}]*)}/g, function ( fullMatch, variableName ) {
@@ -315,9 +340,9 @@
       var check = { key: variableName, name: 'nag_' + makeId( varChecks.length ) };
       var candidates = getStoredCandidates( storedVariables, variableName );
       // Longest first, so a value that starts with another stored value is still found whole.
-      // (?-i: ) keeps the values exact under Ignore case. With no value, the group can never match.
+      // Without Ignore case, (?-i: ) only guards the exact spelling. With no value, the group can never match.
       var alternation = candidates.length > 0
-        ? ( CAN_SWITCH_CASE_OFF ? '(?-i:' : '(?:' ) + candidates.map( escapeRegex ).join( '|' ) + ')'
+        ? ( CAN_SWITCH_CASE_OFF && ignoreCase !== true ? '(?-i:' : '(?:' ) + candidates.map( escapeRegex ).join( '|' ) + ')'
         : '(?!)';
 
       check.hasValues = candidates.length > 0;
@@ -380,13 +405,16 @@
     var value = text;
     var match = ctx.match;
     var groups = match ? match.groups : null;
-    var logEntry = match ? match[ 0 ] : null;
+    // The whole line without the timestamp, as Nag does. The phrase matches the stripped line.
+    var logEntry = match ? match.input : null;
 
     // parseShortCodeValuesToLiteral
     if ( value ) {
       value = value.replace( /{TS}/gi, getDurationLabel( ctx.duration ) );
       value = value.replace( /{C}/gi, ctx.characterName );
-      value = value.replace( /{L}/gi, logEntry );
+      // Before {L}, so a "{LOGTIME}" typed inside the log line stays as typed.
+      value = value.replace( /{LOGTIME}/gi, function () { return ctx.logTime || getCurrentClockTime(); } );
+      value = value.replace( /{L}/gi, function () { return logEntry; } );
       if ( groups ) {
         Object.keys( groups ).forEach( function ( key ) {
           if ( key.match( /^[N|S][0-9]{0,}$/gi ) ) {
@@ -498,7 +526,7 @@
     var out = { expansion: null, regex: null, match: null, error: '', failed: '', notes: [] };
     var expansion;
     try {
-      expansion = expandPhrase( phrase, options.characterName, options.makeId, options.storedVariables );
+      expansion = expandPhrase( phrase, options.characterName, options.makeId, options.storedVariables, options.ignoreCase );
     } catch ( expandError ) {
       out.expansion = { source: phrase, nChecks: [], varChecks: [] };
       out.error = cleanError( expandError );
@@ -523,9 +551,6 @@
         out.notes.push( '${' + check.key + '} has no stored value, so this phrase can never match.' );
       }
     } );
-    if ( options.ignoreCase && !CAN_SWITCH_CASE_OFF && expansion.varChecks.length > 0 ) {
-      out.notes.push( 'This browser cannot keep stored values case-exact under Ignore case, so a value in another case may match here and not in Nag.' );
-    }
 
     var match = out.regex.exec( line );
 
@@ -541,11 +566,18 @@
         }
 
         if ( match.groups[ check.name ] && values && values.length > 0 ) {
+          // The exact spelling wins; with Ignore case on, a stored value in another letter case is next.
           for ( var i = 0; i < values.length; i++ ) {
             if ( compare( match.groups[ check.name ], values[ i ] ) ) {
               match.groups[ check.key ] = values[ i ];
               found = true;
               break;
+            }
+          }
+          for ( var j = 0; options.ignoreCase && !found && j < values.length; j++ ) {
+            if ( compare( match.groups[ check.name ], values[ j ], false ) ) {
+              match.groups[ check.key ] = values[ j ];
+              found = true;
             }
           }
         }
@@ -1104,6 +1136,7 @@
             match: shown,
             storedVariables: storedVariables,
             counters: counters,
+            logTime: getLogTime( raw ),
             deltaTime: 0
           }, displayMode );
         } catch ( renderError ) {

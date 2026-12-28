@@ -3,8 +3,8 @@ title: Capture phrases
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 2
-applies_to: "0.2.31"
-last_verified: 2026-12-16
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Capture phrases
@@ -88,7 +88,7 @@ Each phrase has its own **i** button in the **Ignore case** column. Hover it to 
 - New phrases start with Ignore Case on.
 - It only changes a regex phrase. A plain-text phrase always ignores case.
 - It is the JavaScript `i` flag, the only regex flag Nag uses. When it is off, `you` does not match `You`.
-- In a regex phrase, Ignore Case does not apply to a stored `${Variable}` match. The captured text must be exactly the same as the stored value. A plain-text phrase also ignores case for a stored variable.
+- Since 0.3.2, Ignore Case also applies to a stored `${Variable}` in a regex phrase. When Ignore Case is on, a stored value matches in any letter case. An exact spelling wins. The captured group holds the stored spelling. When Ignore Case is off, the text must be exactly the same as the stored value. A plain-text phrase always ignores case for a stored variable.
 
 ## The Regex Visualizer
 
