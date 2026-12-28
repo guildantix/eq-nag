@@ -399,6 +399,9 @@ class TriggerGate {
 
             } else if ( condition.operatorType === OperatorTypes.Contains ) {
                 return storeContainsValue( stored, name, values ).exists;
+
+            } else if ( condition.operatorType === OperatorTypes.DoesNotContain ) {
+                return !storeContainsValue( stored, name, values ).exists;
             }
 
         } else if ( condition.conditionType === TriggerConditionTypes.CounterValue ) {

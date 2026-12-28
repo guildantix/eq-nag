@@ -178,12 +178,14 @@ var OperatorTypes = {
     '4': 'LessThan',
     '8': 'GreaterThan',
     '16': 'Contains',
+    '32': 'DoesNotContain',
     IsNull: 0,
     Equals: 1,
     DoesNotEqual: 2,
     LessThan: 4,
     GreaterThan: 8,
     Contains: 16,
+    DoesNotContain: 32,
 }
 
 var ImportTypes = {

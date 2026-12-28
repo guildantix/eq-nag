@@ -2289,7 +2289,16 @@ function generateTriggerFns() {
                                     trigger._conditionResults[ variableName ] = storedValue.value;
     
                                 }
-                                
+
+                            } else if ( condition.operatorType === OperatorTypes.DoesNotContain ) {
+
+                                // No value matched, so there is no result to store. A write
+                                // here would remove the result of another condition on the same
+                                // variable.
+                                if ( storeContainsValue( variableName, _conditionValues.get( condition ) ).exists ) {
+                                    conditionsPassed = false;
+                                }
+
                             }
                         } else if ( condition.conditionType === TriggerConditionTypes.CounterValue ) {
                             const counterValue = counters[ variableName ]?.value ?? null;
