@@ -2,8 +2,8 @@
 title: Overlays
 parent: How-to guides
 nav_order: 5
-applies_to: "0.2.32"
-last_verified: 2026-12-18
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Overlays

@@ -3,8 +3,8 @@ title: Actions reference
 parent: "Triggers & Regex"
 grand_parent: Documentation
 nav_order: 20
-applies_to: "0.2.32"
-last_verified: 2026-12-18
+applies_to: "0.3.2"
+last_verified: 2026-12-28
 ---
 
 # Actions reference
@@ -231,7 +231,7 @@ Opens a Nag feature window. Select the feature in the **Feature** list. The text
 The action summary shows the feature, for example "Features: Push Recap". The action has no other settings, only **Trigger on phrase**.
 
 {: .note }
-The **Features** action is new in Nag 0.2.32. In Nag 0.2.31 and older, the action type picker has **Display Death Recap** and **Display Push Recap** instead.
+The **Features** action is new in Nag 0.3.2. In Nag 0.2.31 and older, the action type picker has **Display Death Recap** and **Display Push Recap** instead.
 
 Nag ships a built-in **Push Recap** trigger. It uses **Features** with **Push Recap**, and it runs when your character does the `/em wonders who is pushing` emote. To make an in-game hotkey for it, open the three-dot menu in the **Triggers** tab. Click **Hotkeys**, then **Push Recap**. If you make your own trigger with **Push Recap** and turn it on, Nag removes the built-in copy. This occurs the next time Nag loads its triggers, so one emote does not open two windows.
 
