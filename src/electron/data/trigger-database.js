@@ -39,6 +39,7 @@ const { buildReportConsoleLines, buildReportLogLines, maxLoggedItemLines, readRe
 const log = require( 'electron-log' );
 const StringUtilities = require( "../utilities/string" );
 const Fuse = require( 'fuse.js' );
+const { getTriggersWithinScoreLimit, searchTriggersByTerm } = require( '../utilities/trigger-search' );
 const eqZones = require( './models/everquest-zones' );
 const FilesDatabaseStore = require( "./files-database" );
 const UserPreferencesStore = require( "./user-preferences" );
@@ -60,38 +61,6 @@ var _fileStore;
 var _userPreferences;
 /** @type {{ find: ( overlayId: string ) => object }} */
 let _overlayDatabase;
-
-/** @type {Fuse.fuseOptions_tags} */
-const fuseOptions_tags = {
-    // isCaseSensitive: false,
-    includeScore: true,
-    // shouldSort: true,
-    // includeMatches: false,
-    // findAllMatches: false,
-    // minMatchCharLength: 1,
-    // location: 0,
-    // threshold: 0.6,
-    // distance: 100,
-    // useExtendedSearch: false,
-    // ignoreLocation: false,
-    // ignoreFieldNorm: false,
-    keys: [
-        { name: 'name', weight: 1.0 },
-        { name: 'actions.displayText', weight: 1.0 },
-        { name: 'actions.endingSoonText', weight: 1.0 },
-        { name: 'actions.endingSoonSpeakPhrase', weight: 1.0 },
-        { name: 'actions.endingClipboardText', weight: 1.0 },
-        { name: 'actions.endedText', weight: 1.0 },
-        { name: 'actions.endedClipboardText', weight: 1.0 },
-        { name: 'actions.endedSpeakPhrase', weight: 1.0 },
-        { name: 'comments', weight: 0.9 },
-        { name: 'allakhazamUrl', weight: 0.9 },
-        { name: 'capturePhrases.phrase', weight: 0.9 },
-        // We provide low weights on the id fields to enforce an exact match.
-        { name: 'triggerId', weight: 0.01 },
-        { name: 'folderId', weight: 0.01 },
-    ]
-};
 
 /** @type {Fuse.fuseOptions_tags} */
 const fuseOptions_names = {
@@ -1259,48 +1228,16 @@ class TriggerDatabaseStore extends Store {
 
 
     /**
-     * Searches through all triggers trying to find any match.  This is a fuzzy 
-     * search and the results are given in order of best match on top.
-     * 
+     * Searches the triggers for the text that the player typed. Triggers that contain the text
+     * come first. A fuzzy search is used only when there is no such trigger.
+     *
      * @returns {TriggerModel[]} Returns a list of matched triggers.
-     * 
+     *
      * @param {string} term The search term to query.
      * @param {string[]} folderIds If provided, only returns triggers that exist in a folder in this list.
      */
     searchTriggers( term, folderIds ) {
-        let fuse = new Fuse( this.#data.triggers, fuseOptions_tags );
-
-        let results = fuse.search( term );
-
-
-        if ( results && results.length > 0 ) {
-
-            let scoreLimit = 0.85;
-            let scores = _.map( results, item => item.score );
-            let minScore = _.min( scores );
-
-            if ( minScore < 0.35 ) {
-                scoreLimit = 0.35;
-            } else if ( minScore < 0.50 ) {
-                scoreLimit = 0.50;
-            }
-
-            return _.map( results, fuseResult => {
-                let item = fuseResult.item;
-                item.score = fuseResult.score;
-                item.refIndex = fuseResult.refIndex;
-                return item;
-            } ).filter( item => {
-                if ( folderIds == null || folderIds.length == 0 ) {
-                    return item.score <= scoreLimit;
-                } else {
-                    return folderIds.indexOf( item.folderId ) > -1 && item.score <= scoreLimit;
-                }
-            } );
-
-        } else {
-            return [];
-        }
+        return searchTriggersByTerm( this.#data.triggers, term, folderIds );
     }
 
 
@@ -1526,12 +1463,7 @@ class TriggerDatabaseStore extends Store {
             //     scoreLimit = 0.50;
             // }
 
-            return _.uniq( _.map( results, fuseResult => {
-                let item = fuseResult.item;
-                item.score = fuseResult.score;
-                item.refIndex = fuseResult.refIndex;
-                return item;
-            } ).filter( item => item.score <= scoreLimit ), t => t.triggerId );
+            return _.uniq( getTriggersWithinScoreLimit( results, scoreLimit ), t => t.triggerId );
 
         } else {
             return [];
