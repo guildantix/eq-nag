@@ -56,9 +56,8 @@ class Store {
     configName;
 
     constructor( opts ) {
-        // Renderer process has to get `app` module via `remote`, whereas the main process can get it directly
         // app.getPath('userData') will return a string of the user's app data directory path.
-        this.userDataPath = ( electron.app || electron.remote.app ).getPath( 'userData' );
+        this.userDataPath = electron.app.getPath( 'userData' );
         // We'll use the `configName` property to set the file name and path.join to bring it all together as a string
         this.#path = path.join( this.userDataPath, opts.configName + '.json' );
         this.#defaults = opts.defaults;

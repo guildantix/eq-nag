@@ -1,4 +1,3 @@
-const { getCurrentWindow, screen } = require( '@electron/remote' );
 const { ipcRenderer } = require( 'electron' );
 const { mouseZIndex } = require( './constants' );
 
@@ -26,7 +25,7 @@ var mouseEnabledDoms = undefined;
 function setIgnoreMouseEvents() {
     if ( mouseEnabled ) {
         mouseEnabled = false;
-        getCurrentWindow().setIgnoreMouseEvents( true, { forward: false } );
+        ipcRenderer.send( 'window:click-through:set', true );
         if ( !trackingDynamicMouse ) {
             trackingDynamicMouse = true;
         }
@@ -50,7 +49,7 @@ function setIgnoreMouseEvents() {
 function setHandleMouseEvents( keepEnabled ) {
     if ( !mouseEnabled ) {
         mouseEnabled = true;
-        getCurrentWindow().setIgnoreMouseEvents( false );
+        ipcRenderer.send( 'window:click-through:set', false );
         if ( keepEnabled ) {
             trackingDynamicMouse = false;
         }
@@ -72,8 +71,7 @@ function setHandleMouseEvents( keepEnabled ) {
  * @returns {{x: number, y: number}} The mouse coordinates.
  */
 function getMouseUpdate() {
-    const { x, y } = screen.getCursorScreenPoint();
-    return { x, y };
+    return ipcRenderer.sendSync( 'window:cursor:get' );
 }
 
 

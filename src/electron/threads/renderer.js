@@ -18,7 +18,7 @@ const StyleSheetUtil = require( '../utilities/style-sheet' );
 const { FctStylesModel, FctModel, FctTypes, FctRenderComponent, HitAccumulationModel } = require( '../data/models/fct' );
 const ElectronUtilities = require( '../utilities/electron' );
 const { StyleProperties, WinInfo } = require( '../data/models/common' );
-const { getCurrentWindow, screen } = require( '@electron/remote' );
+const { getPrimaryDisplay } = require( '../utilities/primary-display' );
 const { DateUtilities } = require( '../utilities/dates' );
 const { SharedTriggerPermissions } = require( '../data/models/sharing-service' );
 const { StylePropertiesModel } = require( '../data/models/core' );
@@ -631,7 +631,7 @@ function createRollPanel() {
  * @param {HTMLDivElement} panelElement The panel.
  */
 function placeRollPanelDefault( panelElement ) {
-    const workArea = screen.getPrimaryDisplay().workArea;
+    const workArea = getPrimaryDisplay().workArea;
     panelElement.style.left = ( origin.x + Math.round( workArea.width * 0.15 ) ) + 'px';
     panelElement.style.top = ( origin.y + Math.round( workArea.height * 0.2 ) ) + 'px';
 }
@@ -1435,8 +1435,8 @@ function Renderer( originX, originY, glowOnStart ) {
                             dpsWindow.style.height = '350px';
     
                             // center element on main monitor
-                            dpsWindow.style.left = ( origin.x + ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( dpsWindow.offsetWidth / 2 ) ) + 'px';
-                            dpsWindow.style.top = ( origin.y + ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( dpsWindow.offsetHeight / 2 ) ) + 'px';
+                            dpsWindow.style.left = ( origin.x + ( getPrimaryDisplay().workArea.width / 2 ) - ( dpsWindow.offsetWidth / 2 ) ) + 'px';
+                            dpsWindow.style.top = ( origin.y + ( getPrimaryDisplay().workArea.height / 2 ) - ( dpsWindow.offsetHeight / 2 ) ) + 'px';
 
                             // Re-engage move/resize.
                             disableMoveResize( dpsWindow );
@@ -1461,8 +1461,8 @@ function Renderer( originX, originY, glowOnStart ) {
                     dpsWindow.style.height = '350px';
 
                     // center element on main monitor
-                    dpsWindow.style.left = ( origin.x + ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( dpsWindow.offsetWidth / 2 ) ) + 'px';
-                    dpsWindow.style.top = ( origin.y + ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( dpsWindow.offsetHeight / 2 ) ) + 'px';
+                    dpsWindow.style.left = ( origin.x + ( getPrimaryDisplay().workArea.width / 2 ) - ( dpsWindow.offsetWidth / 2 ) ) + 'px';
+                    dpsWindow.style.top = ( origin.y + ( getPrimaryDisplay().workArea.height / 2 ) - ( dpsWindow.offsetHeight / 2 ) ) + 'px';
                 }
 
                 dpsWindow.style.display = 'block';
@@ -2356,8 +2356,8 @@ function renderToken( token ) {
             listDiv.style.minWidth = listObj.bounds.width + 'px';
         } else {
             // center element on main monitor
-            listDiv.style.left = ( origin.x + ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( listDiv.offsetWidth / 2 ) ) + 'px';
-            listDiv.style.top = ( origin.y + ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( listDiv.offsetHeight / 2 ) ) + 'px';
+            listDiv.style.left = ( origin.x + ( getPrimaryDisplay().workArea.width / 2 ) - ( listDiv.offsetWidth / 2 ) ) + 'px';
+            listDiv.style.top = ( origin.y + ( getPrimaryDisplay().workArea.height / 2 ) - ( listDiv.offsetHeight / 2 ) ) + 'px';
         }
 
         enableMoveResize( listDiv, listDiv.querySelector( '.list-container' ), bounds => {
@@ -4203,8 +4203,8 @@ function renderListAction( component, restore ) {
         component.dom.style.minWidth = listObj.bounds.width + 'px';
     } else {
         // Put it on the center of the main monitor.
-        component.dom.style.left = ( origin.x + ( screen.getPrimaryDisplay().workArea.width / 2 ) - ( component.dom.offsetWidth / 2 ) ) + 'px';
-        component.dom.style.top = ( origin.y + ( screen.getPrimaryDisplay().workArea.height / 2 ) - ( component.dom.offsetHeight / 2 ) ) + 'px';
+        component.dom.style.left = ( origin.x + ( getPrimaryDisplay().workArea.width / 2 ) - ( component.dom.offsetWidth / 2 ) ) + 'px';
+        component.dom.style.top = ( origin.y + ( getPrimaryDisplay().workArea.height / 2 ) - ( component.dom.offsetHeight / 2 ) ) + 'px';
     }
 
     // Re-apply the css classes
@@ -6130,7 +6130,7 @@ function renderGlow( color, duration, flash ) {
     duration = flash && duration % 2000 > 0 ? duration + ( 2000 - duration % 2000 ) : duration;
 
     if ( !screenGlower ) {
-        let bounds = screen.getPrimaryDisplay().bounds;
+        const bounds = getPrimaryDisplay().bounds;
         let content = createElement( 'div' );
 
         // box-shadow: inset 0 0 30px #00f;
