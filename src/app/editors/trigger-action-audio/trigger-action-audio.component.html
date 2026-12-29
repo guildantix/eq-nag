@@ -48,5 +48,14 @@
         </div>
 
     </mat-tab>
+    <mat-tab label="End Early">
+        <div class="card-tab-content">
+
+            <app-phrases [(phrases)]="action.endEarlyPhrases">
+                <span style="font-size: 12px; font-weight: 400; line-height: 10px;">If any of these phrases match a new log entry, the sound stops early.</span>
+            </app-phrases>
+
+        </div>
+    </mat-tab>
 </mat-tab-group>
 <input type="file" #audioFileSelector style="display:none;" accept="audio/mpeg, audio/ogg, audio/mp4, audio/x-m4a, audio/opus, audio/webm, audio/aac, .mp3, .ogg, .m4a, .opus, .webm, .aac" (change)="onAudioFileSelected($event)" />
