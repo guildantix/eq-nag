@@ -1199,14 +1199,18 @@ class WindowManager {
         let lastCursorSent = 0;
         // The cursor poll runs about 30 times a second, so only 1 call in 10 is timed (scaled up).
         let perfCursorPolls = 0;
-        rendererCursorId = setInterval( () => {
+        // False while the overlay window has nothing that the player can click.
+        let isCursorNeeded = true;
+        const pollCursor = () => {
             if ( this.#renderer?.isDestroyed() !== false ) {
                 return;
             }
             const perfStart = perf.enabled && ++perfCursorPolls % 10 === 0 ? perf.now() : 0;
             const cursor = screen.getCursorScreenPoint();
             const now = Date.now();
-            if ( cursor.x !== lastCursor?.x || cursor.y !== lastCursor?.y || now - lastCursorSent >= rendererCursorResendMs ) {
+            // The slow poll sends each time. A timer that fires early must not skip a send.
+            if ( !isCursorNeeded || cursor.x !== lastCursor?.x || cursor.y !== lastCursor?.y
+                || now - lastCursorSent >= rendererCursorResendMs ) {
                 lastCursor = cursor;
                 lastCursorSent = now;
                 this.#renderer.webContents.send( 'renderer:cursor', cursor );
@@ -1214,7 +1218,38 @@ class WindowManager {
             if ( perfStart > 0 ) {
                 perf.record( 'window-manager: cursor poll', perfStart, 10 );
             }
-        }, rendererCursorPollMs );
+        };
+
+
+
+
+
+
+
+
+
+
+        /**
+         * Starts the cursor poll again at the speed that the overlay window needs.
+         *
+         * @param {boolean} isNeeded True while the overlay window has something to click.
+         */
+        const setCursorPollSpeed = ( isNeeded ) => {
+            clearInterval( rendererCursorId );
+            isCursorNeeded = isNeeded;
+            rendererCursorId = setInterval( pollCursor, isNeeded ? rendererCursorPollMs : rendererCursorResendMs );
+            if ( isNeeded ) {
+                // The overlay window has an old position, so send the current one now.
+                lastCursor = null;
+                pollCursor();
+            }
+        };
+        setCursorPollSpeed( true );
+
+        // This listener hears only the overlay window. A new page knows nothing yet, so it
+        // starts at full speed.
+        renderer.webContents.ipc.on( 'renderer:cursor:needed', ( event, isNeeded ) => setCursorPollSpeed( isNeeded ) );
+        renderer.webContents.on( 'did-start-loading', () => setCursorPollSpeed( true ) );
 
         ipcMain.once( 'main:angular-ready', () => {
             if ( this.#userPrefDb.enableCheckWindowPosition ) {
