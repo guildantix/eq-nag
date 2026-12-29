@@ -47,7 +47,7 @@
 
                         <ng-container matColumnDef="timestamp">
                             <th mat-header-cell *matHeaderCellDef style="padding-left: 15px;"> Timestamp </th>
-                            <td mat-cell *matCellDef="let element; let i = index" style="padding-left: 15px;"> {{element.timestamp | date:'medium'}} </td>
+                            <td mat-cell *matCellDef="let element; let i = index" style="padding-left: 15px;"> {{element.timestamp | date:'MMM d, y, HH:mm:ss'}} </td>
                         </ng-container>
 
                         <tr mat-header-row *matHeaderRowDef="['description', 'timestamp']"></tr>

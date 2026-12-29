@@ -104,14 +104,14 @@
                     </ng-template>
                     <mat-form-field class="archiveTimeOfDay">
                         <mat-label>Archive time of day</mat-label>
-                        <input matInput [ngxMatTimepicker]="picker" [(ngModel)]="logTime" (ngModelChange)="saveLogMaintenance()" [disabled]="!logMaintenanceRules.enableLogFileMaintenance">
+                        <input matInput [ngxMatTimepicker]="picker" [format]="24" [(ngModel)]="logTime" (ngModelChange)="saveLogMaintenance()" [disabled]="!logMaintenanceRules.enableLogFileMaintenance">
                         <button mat-icon-button matSuffix >
                             <mat-icon matSuffix
                             (click)="picker.open()">
                                 watch_later
                             </mat-icon>
                         </button>
-                        <ngx-mat-timepicker #picker [cancelBtnTmpl]="timePickerCancel" [confirmBtnTmpl]="timePickerConfirm" [format]="12"></ngx-mat-timepicker>
+                        <ngx-mat-timepicker #picker [cancelBtnTmpl]="timePickerCancel" [confirmBtnTmpl]="timePickerConfirm" [format]="24"></ngx-mat-timepicker>
                     </mat-form-field>
 
                 </div>

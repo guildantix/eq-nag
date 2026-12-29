@@ -22,7 +22,7 @@
                     <span class="contest-head">
                         <span class="contest-range">{{ contest.min }}–{{ contest.max }}</span>
                         <span class="contest-status open" *ngIf="contest.closedAt == null">OPEN · {{ countdown( contest ) }}</span>
-                        <span class="contest-status" *ngIf="contest.closedAt != null">{{ contest.closedAt | localeTime:'short' }}</span>
+                        <span class="contest-status" *ngIf="contest.closedAt != null">{{ contest.closedAt | date:'HH:mm' }}</span>
                     </span>
                     <span class="contest-info">
                         {{ contest.ranked.length }} {{ contest.ranked.length === 1 ? 'roll' : 'rolls' }} ·
@@ -42,9 +42,9 @@
             <div>
                 <h1>Rolls {{ contest.min }}–{{ contest.max }}</h1>
                 <div class="detail-info">
-                    Started {{ contest.startedAt | localeTime }} · {{ contest.ranked.length }} counted
+                    Started {{ contest.startedAt | date:'HH:mm:ss' }} · {{ contest.ranked.length }} counted
                     <ng-container *ngIf="contest.closedAt == null"> · closes after {{ settings?.closeAfterSeconds }} s with no new rolls</ng-container>
-                    <ng-container *ngIf="contest.closedAt != null"> · closed {{ contest.closedAt | localeTime }}</ng-container>
+                    <ng-container *ngIf="contest.closedAt != null"> · closed {{ contest.closedAt | date:'HH:mm:ss' }}</ng-container>
                 </div>
             </div>
             <div class="detail-actions">
@@ -70,7 +70,7 @@
                         <td class="rank">{{ row.rank ?? '–' }}</td>
                         <td class="player">{{ row.player }}</td>
                         <td class="roll">{{ row.roll }}</td>
-                        <td class="time">{{ row.timestamp | localeTime }}</td>
+                        <td class="time">{{ row.timestamp | date:'HH:mm:ss' }}</td>
                         <td>
                             <span class="tie" *ngIf="row.tie">TIE</span>
                             <strong *ngIf="row.label">{{ row.label }}</strong> {{ row.note }}
