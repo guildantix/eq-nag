@@ -411,6 +411,9 @@ class CombatParser {
     /** @type {EntityStatsModel[]} */
     _entityStats = [];
 
+    /** @type {Set<string>} Names with changed stats or lists after the last classification. */
+    _namesToClassify = new Set();
+
     /** @type {CharacterModel[]} */
     _fctCharacters = [];
 
@@ -618,6 +621,9 @@ class CombatParser {
                 
             }
     
+            // The new lists can drop a name that only its stats verified, so read every name again.
+            this._entityStats.forEach( stats => this._namesToClassify.add( stats.name ) );
+
             if ( scheduleSave ) {
                 window.setTimeout( () => this._updateServerModel(), 0 );
             }
@@ -1645,67 +1651,116 @@ class CombatParser {
             
         }
 
-        for ( let i = 0; i < this._entityStats.length; i++ ) {
-            const stats = this._entityStats[ i ];
-            let ui = this._unknownEntities.indexOf( stats.name );
-            let playerNameMaybe = !this._verifiedPets.includes( stats.name ) && !this._verifiedPlayers.includes( stats.name ) && stats.name.indexOf( ' ' ) === -1;
-
-            if ( playerNameMaybe ) {
-                if ( stats.attackPlayer === 0 && ( stats.attackNpc > 10 || stats.healPlayer > 10 ) ) {
-                    this._verifiedPlayers.push( stats.name );
-                    let eNpcIdx = this._encounterStats.npcs.indexOf( stats.name );
-                    if ( eNpcIdx > -1 ) {
-                        this._encounterStats.npcs.splice( eNpcIdx, 1 );
-                    }
-                    if ( ui > -1 ) {
-                        this._unknownEntities.splice( ui, 1 );
-                        ui = -1;
-                    }
-                    let npcIdx = this._verifiedNpcs.indexOf( stats.name );
-                    if ( npcIdx > -1 ) {
-                        this._verifiedNpcs.splice( npcIdx, 1 );
-                    }
-                    let petIdx = this._verifiedPets.indexOf( stats.name );
-                    if ( petIdx > -1 ) {
-                        this._verifiedPets.splice( petIdx, 1 );
-                    }
-                    this._updateServerStatistics = true;
-                }
-            }
-
-            if ( ui === -1 ) {
-                continue;
-            }
-
-            if ( stats.attackedByPlayer > 0 && stats.attackNpc === 0 && stats.healPlayer === 0 ) {
-
-                this._verifiedNpcs.push( stats.name );
-                this._unknownEntities.splice( ui, 1 );
-                this._updateServerStatistics = true;
-
-            } else if ( stats.attackNpc === 0 && stats.healPlayer === 0 && stats.attackPlayer > 0 ) {
-
-                this._verifiedNpcs.push( stats.name );
-                this._unknownEntities.splice( ui, 1 );
-                this._updateServerStatistics = true;
-
-            } else if ( stats.attackPlayer > 0 && stats.attackNpc > 0 ) {
-
-                if ( stats.attackNpc / stats.attackPlayer <= 0.5 ) {
-                    this._verifiedNpcs.push( stats.name );
-                    this._unknownEntities.splice( ui, 1 );
-                    this._updateServerStatistics = true;
-                        
-                }
-
-            }
-        }
+        this._classifyEntities();
 
         if ( this._updateServerStatistics ) {
             this._updateServerModel();
             this._updateServerStatistics = false;
         }
         
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Uses the entity stats to verify players and NPCs. It reads only the names in
+     * _namesToClassify, because no other name can get a new result.
+     */
+    _classifyEntities() {
+
+        if ( this._namesToClassify.size === 0 ) {
+            return;
+        }
+
+        // The stats order is the order in which names go into the verified lists.
+        for ( let i = 0; i < this._entityStats.length; i++ ) {
+            if ( this._namesToClassify.has( this._entityStats[ i ].name ) ) {
+                this._classifyEntity( this._entityStats[ i ] );
+            }
+        }
+
+        this._namesToClassify.clear();
+
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Uses the stats of one entity to verify it as a player or an NPC.
+     * 
+     * @param {EntityStatsModel} stats The stats of the entity.
+     */
+    _classifyEntity( stats ) {
+
+        let unknownIndex = this._unknownEntities.indexOf( stats.name );
+
+        // Test the stats first, because the verified lists can hold thousands of names.
+        if ( stats.attackPlayer === 0 && ( stats.attackNpc > 10 || stats.healPlayer > 10 ) ) {
+            const isPlayerNameMaybe = stats.name.indexOf( ' ' ) === -1 &&
+                !this._verifiedPlayers.includes( stats.name ) &&
+                !this._verifiedPets.includes( stats.name );
+            if ( isPlayerNameMaybe ) {
+                this._verifiedPlayers.push( stats.name );
+                const encounterNpcIndex = this._encounterStats.npcs.indexOf( stats.name );
+                if ( encounterNpcIndex > -1 ) {
+                    this._encounterStats.npcs.splice( encounterNpcIndex, 1 );
+                }
+                if ( unknownIndex > -1 ) {
+                    this._unknownEntities.splice( unknownIndex, 1 );
+                    unknownIndex = -1;
+                }
+                const npcIndex = this._verifiedNpcs.indexOf( stats.name );
+                if ( npcIndex > -1 ) {
+                    this._verifiedNpcs.splice( npcIndex, 1 );
+                }
+                const petIndex = this._verifiedPets.indexOf( stats.name );
+                if ( petIndex > -1 ) {
+                    this._verifiedPets.splice( petIndex, 1 );
+                }
+                this._updateServerStatistics = true;
+            }
+        }
+
+        if ( unknownIndex === -1 ) {
+            return;
+        }
+
+        if ( stats.attackedByPlayer > 0 && stats.attackNpc === 0 && stats.healPlayer === 0 ) {
+
+            this._verifiedNpcs.push( stats.name );
+            this._unknownEntities.splice( unknownIndex, 1 );
+            this._updateServerStatistics = true;
+
+        } else if ( stats.attackNpc === 0 && stats.healPlayer === 0 && stats.attackPlayer > 0 ) {
+
+            this._verifiedNpcs.push( stats.name );
+            this._unknownEntities.splice( unknownIndex, 1 );
+            this._updateServerStatistics = true;
+
+        } else if ( stats.attackPlayer > 0 && stats.attackNpc > 0 ) {
+
+            if ( stats.attackNpc / stats.attackPlayer <= 0.5 ) {
+                this._verifiedNpcs.push( stats.name );
+                this._unknownEntities.splice( unknownIndex, 1 );
+                this._updateServerStatistics = true;
+            }
+
+        }
+
     }
 
 
@@ -2525,6 +2580,7 @@ class CombatParser {
                 || this._unknownEntities.includes( rec.actor );
             if ( !known ) {
                 this._unknownEntities.push( rec.actor );
+                this._namesToClassify.add( rec.actor );
                 this._updateServerStatistics = true;
             }
         }
@@ -2536,6 +2592,7 @@ class CombatParser {
                 || this._unknownEntities.includes( rec.target );
             if ( !known ) {
                 this._unknownEntities.push( rec.target );
+                this._namesToClassify.add( rec.target );
                 this._updateServerStatistics = true;
             }
         }
@@ -2608,6 +2665,9 @@ class CombatParser {
         
         // Let's keep track of this pet.
         this._charmPets.push( petName );
+
+        // A charm can remove the name from the pets list, and then its stats can give a new result.
+        this._namesToClassify.add( petName );
 
         // If the pet is not already in the pet list, add it.
         this._petOwners[ petName ] = this._petOwners[ petName ] ?? undefined;
@@ -2726,6 +2786,8 @@ class CombatParser {
      */
     _updateEntityStats( name, targetName, damage, heal ) {
         
+        this._namesToClassify.add( name );
+
         let stats = this._entityStats.find( f => f.name === name );
 
         if ( !stats ) {
@@ -2750,6 +2812,7 @@ class CombatParser {
 
         if ( this._verifiedPlayers.includes( name ) && damage === true ) {
             // If 'name' is a player, then we need to update the stats for the target's attacked by player.
+            this._namesToClassify.add( targetName );
             let targetStats = this._entityStats.find( f => f.name === targetName );
 
             if ( !targetStats ) {
@@ -2762,6 +2825,7 @@ class CombatParser {
 
         } else if ( this._verifiedNpcs.includes( name ) && damage === true ) {
             // If 'name' is an NPC, then we need to update the stats for the target's attacked by NPC.
+            this._namesToClassify.add( targetName );
             let targetStats = this._entityStats.find( f => f.name === targetName );
 
             if ( !targetStats ) {
