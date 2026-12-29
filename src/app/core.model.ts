@@ -1030,7 +1030,8 @@ export class TriggerAction extends TriggerActionProperties {
             variableNames = Array.prototype.concat( variableNames, StringUtility.MatchAll( f.phrase, r, 'variableName' ) );
         } );
 
-        return _.uniq( variableNames );
+        // A modifier is not part of the name, so ${Target.upper} asks for no value of its own.
+        return _.uniq( variableNames.map( name => name.replace( /(?:\.(?:number|upper|lower|capitalize)){1,3}\}$/i, '}' ) ) );
     }
 
 
