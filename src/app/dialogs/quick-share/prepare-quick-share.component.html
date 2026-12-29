@@ -26,21 +26,37 @@
         </mat-tree>
     </div>
 
-    <div class="share-options">
-        <div class="share-options-title">How to share</div>
-        <mat-checkbox [(ngModel)]="shareToServer">Share to server</mat-checkbox>
-        <div class="share-option-hint">Uploads to the share server and copies a {{shareCodeExample}} code to your clipboard</div>
-        <mat-checkbox [(ngModel)]="saveAsFile">Save as file</mat-checkbox>
-        <div class="share-option-hint">Saves a .nag file you can send on Discord, a forum, or keep as a backup. Includes your author name and Discord handle.</div>
-        <div class="share-option-hint share-option-warning" *ngIf="!canShare">Pick at least one way to share.</div>
-    </div>
-
 </mat-dialog-content>
 
-<mat-dialog-actions>
+<mat-dialog-actions class="share-footer">
+
+    <div class="share-footer-hint">
+        <div>Share code: Nag uploads your triggers. Post the code in game chat, and other players can import them.</div>
+        <div>File: you send the .nag file yourself. It includes your author name and Discord handle.</div>
+    </div>
 
     <!-- cdk-focus-start -->
     <button mat-button [mat-dialog-close]="null" class="t-confirm-no" color="warn">Cancel</button>
-    <button mat-button (click)="createQuickShare()" class="t-confirm-yes" color="accent" [disabled]="creatingQuickShare || !canShare">{{shareButtonLabel}} <div *ngIf="creatingQuickShare" style="display: inline-block; margin-left: 10px;"><mat-spinner [diameter]="24" color="accent"></mat-spinner></div></button>
+    <button mat-button (click)="createQuickShare('copyCode')" class="t-confirm-yes" color="accent"
+        [disabled]="creatingQuickShare || !hasSelectedTriggers">
+        Copy share code
+        <div *ngIf="creatingQuickShare && clickedShareChoice === 'copyCode'" style="display: inline-block; margin-left: 10px;">
+            <mat-spinner [diameter]="24" color="accent"></mat-spinner>
+        </div>
+    </button>
+    <button mat-button (click)="createQuickShare('saveFile')" class="t-confirm-yes" color="accent"
+        [disabled]="creatingQuickShare || !hasSelectedTriggers">
+        Save as file...
+        <div *ngIf="creatingQuickShare && clickedShareChoice === 'saveFile'" style="display: inline-block; margin-left: 10px;">
+            <mat-spinner [diameter]="24" color="accent"></mat-spinner>
+        </div>
+    </button>
+    <button mat-button (click)="createQuickShare('both')" class="t-confirm-yes" color="accent"
+        [disabled]="creatingQuickShare || !hasSelectedTriggers">
+        Do both
+        <div *ngIf="creatingQuickShare && clickedShareChoice === 'both'" style="display: inline-block; margin-left: 10px;">
+            <mat-spinner [diameter]="24" color="accent"></mat-spinner>
+        </div>
+    </button>
 
 </mat-dialog-actions>
