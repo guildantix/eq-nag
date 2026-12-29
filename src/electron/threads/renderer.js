@@ -1065,6 +1065,8 @@ function updateDpsWindowSettings() {
             dpsWindow.classList.add( 'no-mouse' );
             dpsWindow.style.visibility = 'hidden';
         }
+        // The meter can become clickable here, and the main process must know at once.
+        MouseUtilities.refreshDom();
 
         // TODO: Hide clear button if there is no encounter.
         let clearFightBtn = dpsWindow.querySelector( '.clear-encounter' );
