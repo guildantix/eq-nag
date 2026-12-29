@@ -36,6 +36,11 @@ export class TriggerDialogComponent implements OnInit {
     public isDev: boolean = false;
     public isActionsTabSelected: boolean = false;
     @ViewChild( TriggerActionsComponent ) private triggerActions?: TriggerActionsComponent;
+    /**
+     * Set only on load and by the Add button, so the card does not fold while the player clears
+     * the text.
+     */
+    public isCommentCardOpen: boolean = false;
     private _fullName: string = '';
     public get fullName(): string {
         return this._fullName;
@@ -109,6 +114,7 @@ export class TriggerDialogComponent implements OnInit {
             if ( this.triggerId != null ) {
                 this.ipcService.getTrigger( this.triggerId ).subscribe( trigger => {
                     this.model = trigger;
+                    this.isCommentCardOpen = !!trigger.comments;
                 } );
                 this.ipcService.getTriggerFullName( this.triggerId ).subscribe( fullName => this.fullName = fullName );
             }
@@ -156,6 +162,27 @@ export class TriggerDialogComponent implements OnInit {
      */
     public addNewAction(): void {
         this.triggerActions?.addNewAction();
+    }
+
+
+
+
+
+
+
+
+
+
+    /**
+     * Opens the comment card and puts the cursor in the comment field.
+     *
+     * @param commentField The comment field.
+     */
+    public openCommentCard( commentField: HTMLTextAreaElement ): void {
+        this.isCommentCardOpen = true;
+
+        // The field is hidden until the view updates, and a hidden field can not take the cursor.
+        setTimeout( () => commentField.focus() );
     }
 
     public save(): Observable<boolean> {

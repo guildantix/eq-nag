@@ -35,6 +35,17 @@ legend.full-width {
     min-width: 100%;
 }
 
+// An empty comment card is only its title bar.
+// The bar is absolute, so the padding sets the height.
+.comment-card.folded {
+    padding-top: 57px;
+    padding-bottom: 0;
+
+    mat-form-field {
+        display: none;
+    }
+}
+
 .sub-title {
     padding-top: 0.65em;
     font-size: .65em;
