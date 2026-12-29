@@ -36,6 +36,7 @@
                         <mat-option [value]="operatorTypes.Equals">Equals</mat-option>
                         <mat-option [value]="operatorTypes.DoesNotEqual">Is not equal to</mat-option>
                         <mat-option [value]="operatorTypes.Contains" *ngIf="element.conditionType !== triggerConditionTypes.CounterValue">Contains</mat-option>
+                        <mat-option [value]="operatorTypes.DoesNotContain" *ngIf="element.conditionType !== triggerConditionTypes.CounterValue">Does not contain</mat-option>
                         <mat-option [value]="operatorTypes.LessThan" *ngIf="element.conditionType === triggerConditionTypes.CounterValue">Is less than</mat-option>
                         <mat-option [value]="operatorTypes.GreaterThan" *ngIf="element.conditionType === triggerConditionTypes.CounterValue">Is greater than</mat-option>
                     </mat-select>

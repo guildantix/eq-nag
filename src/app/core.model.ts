@@ -553,6 +553,7 @@ export enum OperatorTypes {
     LessThan =              1 << 2,
     GreaterThan =           1 << 3,
     Contains =              1 << 4,
+    DoesNotContain =        1 << 5,
 
 }
 
