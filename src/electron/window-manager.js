@@ -303,8 +303,6 @@ class WindowManager {
                 }
             } );
 
-            require( "@electron/remote/main" ).enable( triggerWindow.webContents );
-
             let url = `file://${this.#dirname}/dist/index.html#/trigger/new`;
             if ( arg ) {
                 url += `/${arg}`;
@@ -334,8 +332,6 @@ class WindowManager {
                 }
             } );
 
-            require( "@electron/remote/main" ).enable( triggerWindow.webContents );
-
             triggerWindow.loadURL( `file://${this.#dirname}/dist/index.html#/trigger/${arg}` );
             triggerWindow.once( "ready-to-show", () => {
                 triggerWindow.show();
@@ -361,6 +357,48 @@ class WindowManager {
             let bwin = BrowserWindow.fromWebContents( event.sender );
             bwin?.close();
         } );
+
+        ipcMain.on( 'window:primary-display:get',
+            /**
+             * Answers with the primary display. Windows get only these three values.
+             *
+             * @param {Electron.IpcMainEvent} event The event args.
+             */
+            ( event ) => {
+                const { bounds, workArea, size } = screen.getPrimaryDisplay();
+                event.returnValue = { bounds, workArea, size };
+            } );
+
+        ipcMain.on( 'window:cursor:get',
+            /**
+             * Answers with the position of the cursor at this moment.
+             *
+             * @param {Electron.IpcMainEvent} event The event args.
+             */
+            ( event ) => {
+                const { x, y } = screen.getCursorScreenPoint();
+                event.returnValue = { x, y };
+            } );
+
+        ipcMain.on( 'window:click-through:set',
+            /**
+             * Lets mouse clicks go through the overlay window, or lets the overlay window get them.
+             * Only the overlay window can change this.
+             *
+             * @param {Electron.IpcMainEvent} event The event args.
+             * @param {boolean} isClickThrough True to let clicks go through the window.
+             */
+            ( event, isClickThrough ) => {
+                if ( event.sender !== this.#renderer?.webContents ) {
+                    return;
+                }
+
+                if ( isClickThrough ) {
+                    this.#renderer.setIgnoreMouseEvents( true, { forward: false } );
+                } else {
+                    this.#renderer.setIgnoreMouseEvents( false );
+                }
+            } );
         
         ipcMain.on( 'window:death-recap',
             /**
@@ -543,8 +581,6 @@ class WindowManager {
                 }
             } );
 
-            require( "@electron/remote/main" ).enable( overlayEditorDialog.webContents );
-
             overlayEditorDialog.setBackgroundColor( '#1a1a1a' );
             overlayEditorDialog.loadURL( `file://${this.#dirname}/dist/index.html#/overlay/${overlayId}` );
             overlayEditorDialog.once( 'dom-read', () => {
@@ -592,8 +628,6 @@ class WindowManager {
                     preload: path.join( __dirname, '/preloaders/main.js' ),
                 }
             } );
-
-            require( "@electron/remote/main" ).enable( overlayMoveDialog.webContents );
 
             overlayMoveDialog.loadURL( `file://${this.#dirname}/dist/index.html#/overlay/arrange` );
             overlayMoveDialog.once( 'dom-read', () => {
@@ -784,8 +818,6 @@ class WindowManager {
                 }
             } );
 
-            require( "@electron/remote/main" ).enable( this.ginaImportWindow.webContents );
-
             let url = `file://${this.#dirname}/dist/index.html#/gina/import`;
             if ( arg ) {
                 url += `/${arg}`;
@@ -825,8 +857,6 @@ class WindowManager {
                 }
             } );
 
-            require( "@electron/remote/main" ).enable( this.triggerLibraryWindow.webContents );
-
             if ( app.isDev() ) {
                 this.triggerLibraryWindow.webContents.openDevTools( { mode: 'undocked' } );
             }
@@ -862,8 +892,6 @@ class WindowManager {
                     preload: path.join( __dirname, '/preloaders/main.js' ),
                 }
             } );
-
-            require( "@electron/remote/main" ).enable( this.logSimulatorWindow.webContents );
 
             if ( app.isDev() ) {
                 this.logSimulatorWindow.webContents.openDevTools( { mode: 'undocked' } );
@@ -907,8 +935,6 @@ class WindowManager {
                     preload: path.join( __dirname, '/preloaders/main.js' ),
                 }
             } );
-
-            require( "@electron/remote/main" ).enable( this.easyWindow.webContents );
 
             if ( app.isDev() ) {
                 this.easyWindow.webContents.openDevTools( { mode: 'undocked' } );
@@ -997,8 +1023,6 @@ class WindowManager {
                 sandbox: false,
             }
         } );
-
-        require( "@electron/remote/main" ).enable( this.updateNotesWindow.webContents );
 
         if ( app.isDev() ) {
             this.updateNotesWindow.webContents.openDevTools( { mode: 'undocked' } );
@@ -1096,8 +1120,6 @@ class WindowManager {
             enableLargerThanScreen: true,
         } );
 
-        require( "@electron/remote/main" ).enable( renderer.webContents );
-        
         // TODO: Put the padding in the size calculations and not here.
         // Reducing the height by 1 pixel will allow access to a hidden taskbar.
         renderer.setBounds( {
@@ -1235,8 +1257,6 @@ class WindowManager {
             maximizable: false,
         } );
 
-        require( "@electron/remote/main" ).enable( deathRecap.webContents );
-
         let size = { width: 1100, height: 800 };
         let workAreaSize = screen.getPrimaryDisplay().workAreaSize;
 
@@ -1298,8 +1318,6 @@ class WindowManager {
         } );
 
         this.settingsWindows[ name ] = settingsWindow;
-
-        require( "@electron/remote/main" ).enable( settingsWindow.webContents );
 
         if ( app.isDev() ) {
             settingsWindow.webContents.openDevTools( { mode: 'undocked' } );
@@ -1397,8 +1415,6 @@ class WindowManager {
             maximizable: true,
             minimizable: true,
         } );
-
-        require( "@electron/remote/main" ).enable( deathRecap.webContents );
 
         let size = { width: 1100, height: 800 };
         let workAreaSize = screen.getPrimaryDisplay().workAreaSize;

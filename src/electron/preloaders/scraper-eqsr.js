@@ -1,6 +1,5 @@
 const { contextBridge, ipcRenderer } = require( 'electron' );
 const { sanitizeScrapedHtml } = require( '../utilities/html' );
-// const { getCurrentWindow, screen } = require( '@electron/remote' );
 
 const channelPrefixes = [
     'app',
@@ -26,8 +25,5 @@ contextBridge.exposeInMainWorld( 'api', {
     sanitizeHtml: ( html ) => sanitizeScrapedHtml( html ),
     setIndex: ( index ) => {
         i = +index;
-    },
-    close: () => {
-        getCurrentWindow().close();
     },
 } );

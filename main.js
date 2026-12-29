@@ -162,9 +162,6 @@ const configRootPath = path.join( __dirname, 'config.json' );
 
 const config = JSON.parse( fs.readFileSync( configRootPath, 'utf-8' ) );
 
-import remoteMain from '@electron/remote/main/index.js';
-remoteMain.initialize();
-
 unhandled( {
     logger: log.error,
     showDialog: false,
@@ -366,8 +363,6 @@ function createWindow() {
         },
         show: false,
     } );
-
-    remoteMain.enable( mainWindow.webContents );
 
     isMaximizePending = userPreferences.windowMaximized;
 
@@ -1155,11 +1150,6 @@ ipcMain.on( 'context:store:pseudo-clipboard', ( event, model ) => {
 } );
 ipcMain.on( 'context:get:pseudo-clipboard', ( event, key ) => {
     event.sender.send( `context:get:pseudo-clipboard:${key}`, pseudoClipboard[ key ] );
-} );
-
-ipcMain.on( 'window:unfocus', ( event ) => {
-    const win = BrowserWindow.fromId( event.sender.id );
-    win?.blur();
 } );
 
 ipcMain.on( 'death-recap:find-deaths',

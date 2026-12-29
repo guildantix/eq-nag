@@ -1,5 +1,5 @@
 const { contextBridge, ipcRenderer } = require( 'electron' );
-const { getCurrentWindow, screen } = require( '@electron/remote' );
+const { getPrimaryDisplay } = require( '../utilities/primary-display' );
 const { DateUtilities } = require( '../utilities/dates' );
 const StyleSheetUtil = require( '../utilities/style-sheet' );
 const log = require( 'electron-log' );
@@ -94,7 +94,7 @@ contextBridge.exposeInMainWorld( 'api', {
         }
     },
     close: () => {
-        getCurrentWindow().close();
+        ipcRenderer.send( 'window:child:close' );
     },
     setVersionNumberViewed: ( value ) => {
         ipcRenderer.send( 'settings:set:lastViewedUpdateNotes', value );
@@ -114,7 +114,7 @@ contextBridge.exposeInMainWorld( 'api', {
             toggleFlag: NumberUtilities.toggleFlag,
         },
         screens: {
-            primaryDisplaySize: () => screen.getPrimaryDisplay().size,
+            primaryDisplaySize: () => getPrimaryDisplay().size,
         },
         colors: {
             pSBCr: pSBCr,
