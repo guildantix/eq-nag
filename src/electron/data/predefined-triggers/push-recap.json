@@ -8,7 +8,6 @@
             "useRegEx": true
         }
     ],
-    "comments": "Opens the Push Recap window for your last boss kill.\nUsage: /em wonders who is pushing\nThe \"~ \" prefix is added to personal emotes on live servers, and is optional for emulators.",
     "actions": [
         {
             "actionType": 11,
@@ -20,11 +19,11 @@
             "onlyExecuteInDev": false
         }
     ],
+    "comments": "Opens the Push Recap window for your last boss kill.\nUsage: /em wonders who is pushing\nThe \"~ \" prefix is added to personal emotes on live servers, and is optional for emulators.",
     "captureMethod": "Any match",
     "conditions": [],
     "classLevels": [],
     "predefined": true,
     "onlyExecuteInDev": false,
-    "enabled": true,
-    "sequentialRestartBehavior": "none"
+    "enabled": true
 }

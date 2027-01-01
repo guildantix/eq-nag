@@ -1,7 +1,6 @@
 {
     "triggerId": "trGkfio6z2xs6hAh",
     "name": "Capture spell casting",
-    "enabled": true,
     "capturePhrases": [
         {
             "ignoreCase": false,
@@ -68,7 +67,6 @@
             "useRegEx": true
         }
     ],
-    "comments": "This trigger will capture the spell casting of the caster and store the spell being cast into a variable for use with other triggers.",
     "actions": [
         {
             "actionType": 5,
@@ -105,9 +103,11 @@
             "variableStorageType": "localVariable"
         }
     ],
+    "comments": "This trigger will capture the spell casting of the caster and store the spell being cast into a variable for use with other triggers.",
     "captureMethod": "Any match",
     "conditions": [],
     "classLevels": [],
     "predefined": true,
-    "onlyExecuteInDev": false
+    "onlyExecuteInDev": false,
+    "enabled": true
 }

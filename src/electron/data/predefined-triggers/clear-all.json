@@ -8,7 +8,6 @@
             "useRegEx": true
         }
     ],
-    "comments": "Stop all timers, text, sounds, reset all counters, reset all variables\nUsage: /em clears their mind\nOct 2026, Syntax change in the game log: Adding a tilde and space \"~ \" in front of any personal emotes. For compatibility with Emu servers it is added as optional.",
     "actions": [
         {
             "actionType": 13,
@@ -19,11 +18,11 @@
             "onlyExecuteInDev": false
         }
     ],
+    "comments": "Stop all timers, text, sounds, reset all counters, reset all variables\nUsage: /em clears their mind\nOct 2026, Syntax change in the game log: Adding a tilde and space \"~ \" in front of any personal emotes. For compatibility with Emu servers it is added as optional.",
     "captureMethod": "Any match",
     "conditions": [],
     "classLevels": [],
     "predefined": true,
     "onlyExecuteInDev": false,
-    "enabled": true,
-    "sequentialRestartBehavior": "none"
+    "enabled": true
 }

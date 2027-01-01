@@ -1,7 +1,6 @@
 {
     "triggerId": "hzOXzyXsZANWGcJq",
     "name": "Display Variable SpellBeingCast",
-    "enabled": true,
     "capturePhrases": [
         {
             "useRegEx": true,
@@ -11,7 +10,6 @@
             "phrase": "^Eryndhel requests an update."
         }
     ],
-    "comments": "",
     "actions": [
         {
             "phrases": [
@@ -25,6 +23,7 @@
             "restartBehavior": 0
         }
     ],
+    "comments": "",
     "captureMethod": "Any match",
     "conditions": [
         {
@@ -36,5 +35,6 @@
     ],
     "classLevels": [],
     "predefined": true,
-    "onlyExecuteInDev": true
+    "onlyExecuteInDev": true,
+    "enabled": true
 }

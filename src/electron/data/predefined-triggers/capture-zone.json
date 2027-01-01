@@ -15,7 +15,6 @@
             "ignoreCase": false
         }
     ],
-    "comments": "Sets your character's ${CurrentZone} variable from:\n- The 'You have entered' message.\n- Your own non-anon /who line.",
     "actions": [
         {
             "phrases": [
@@ -41,6 +40,7 @@
             "storeValueText": "${ZoneName}"
         }
     ],
+    "comments": "Sets your character's ${CurrentZone} variable from:\n- The 'You have entered' message.\n- Your own non-anon /who line.",
     "captureMethod": "Any match",
     "conditions": [],
     "classLevels": [],
