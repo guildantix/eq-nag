@@ -1,7 +1,6 @@
 {
     "triggerId": "Gpc9KuTz80s3Rw2g",
     "name": "Capture Zone",
-    "enabled": true,
     "capturePhrases": [
         {
             "useRegEx": true,
@@ -17,8 +16,6 @@
         }
     ],
     "comments": "Sets your character's ${CurrentZone} variable from:\n- The 'You have entered' message.\n- Your own non-anon /who line.",
-    "conditions": [],
-    "classLevels": [],
     "actions": [
         {
             "phrases": [
@@ -45,8 +42,9 @@
         }
     ],
     "captureMethod": "Any match",
+    "conditions": [],
+    "classLevels": [],
     "predefined": true,
     "onlyExecuteInDev": false,
-    "importType": 0,
-    "folderId": "njGANuCzIncWIMzU"
+    "enabled": true
 }
