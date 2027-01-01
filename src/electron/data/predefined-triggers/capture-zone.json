@@ -6,19 +6,13 @@
         {
             "useRegEx": true,
             "phraseId": "PhraseEnterZoneX",
-            "phrase": "^You have entered ([A-Z].*)\\.$",
-            "ignoreCase": false
-        },
-        {
-            "useRegEx": true,
-            "phraseId": "PhraseLoadingPls",
-            "phrase": "^LOADING, PLEASE WAIT\\.\\.\\.",
+            "phrase": "^You have entered (?<ZoneName>[A-Z].*)\\.$",
             "ignoreCase": false
         },
         {
             "useRegEx": true,
             "phraseId": "PhraseCharInZone",
-            "phrase": "^\\[\\d.*\\] ${Character} .*ZONE: (.*?)(?: \\d+)? \\(\\w+\\)\\s*$",
+            "phrase": "^\\[\\d.*\\] ${Character} .*ZONE: (?<ZoneName>.*?)(?: \\d+)? \\(\\w+\\)\\s*$",
             "ignoreCase": false
         }
     ],
@@ -32,18 +26,9 @@
             ],
             "actionType": 0,
             "overlayId": "hQqWbu1vumF9GRJv",
-            "displayText": "You have entered {1}.",
+            "displayText": "You have entered ${ZoneName}.",
             "duration": 5,
             "actionId": "ActionTextEnterd"
-        },
-        {
-            "phrases": [
-                "PhraseLoadingPls",
-                "PhraseCharInZone"
-            ],
-            "actionType": 7,
-            "variableName": "CurrentZone",
-            "actionId": "ActionClearZoneV"
         },
         {
             "phrases": [
@@ -54,7 +39,9 @@
             "variableName": "CurrentZone",
             "actionId": "ActionSetZoneVar",
             "loopBackForValue": true,
-            "variableStorageType": "localVariable"
+            "variableStorageType": "localVariable",
+            "alwaysReplaceValue": true,
+            "storeValueText": "${ZoneName}"
         }
     ],
     "captureMethod": "Any match",
