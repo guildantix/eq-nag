@@ -1,30 +1,20 @@
 {
     "triggerId": "Gpc9KuTz80s3Rw2g",
-    "name": "Capture Zone",
-    "enabled": true,
+    "name": "Capture Zone (🔸Nag Predefined)",
     "capturePhrases": [
         {
             "useRegEx": true,
             "phraseId": "PhraseEnterZoneX",
-            "phrase": "^You have entered ([A-Z].*)\\.$",
-            "ignoreCase": false
-        },
-        {
-            "useRegEx": true,
-            "phraseId": "PhraseLoadingPls",
-            "phrase": "^LOADING, PLEASE WAIT\\.\\.\\.",
+            "phrase": "^You have entered (?<ZoneName>[A-Z].*)\\.$",
             "ignoreCase": false
         },
         {
             "useRegEx": true,
             "phraseId": "PhraseCharInZone",
-            "phrase": "^\\[\\d.*\\] ${Character} .*ZONE: (.*?)(?: \\d+)? \\(\\w+\\)\\s*$",
+            "phrase": "^\\[\\d.*\\] ${Character} .*ZONE: (?<ZoneName>.*?)(?: \\d+)? \\(\\w+\\)\\s*$",
             "ignoreCase": false
         }
     ],
-    "comments": "Sets your character's ${CurrentZone} variable from:\n- The 'You have entered' message.\n- Your own non-anon /who line.",
-    "conditions": [],
-    "classLevels": [],
     "actions": [
         {
             "phrases": [
@@ -32,18 +22,9 @@
             ],
             "actionType": 0,
             "overlayId": "hQqWbu1vumF9GRJv",
-            "displayText": "You have entered {1}.",
+            "displayText": "You have entered ${ZoneName}.",
             "duration": 5,
             "actionId": "ActionTextEnterd"
-        },
-        {
-            "phrases": [
-                "PhraseLoadingPls",
-                "PhraseCharInZone"
-            ],
-            "actionType": 7,
-            "variableName": "CurrentZone",
-            "actionId": "ActionClearZoneV"
         },
         {
             "phrases": [
@@ -54,12 +35,16 @@
             "variableName": "CurrentZone",
             "actionId": "ActionSetZoneVar",
             "loopBackForValue": true,
-            "variableStorageType": "localVariable"
+            "variableStorageType": "localVariable",
+            "alwaysReplaceValue": true,
+            "storeValueText": "${ZoneName}"
         }
     ],
+    "comments": "Sets your character's ${CurrentZone} variable from:\n- The 'You have entered' message.\n- Your own non-anon /who line.",
     "captureMethod": "Any match",
+    "conditions": [],
+    "classLevels": [],
     "predefined": true,
     "onlyExecuteInDev": false,
-    "importType": 0,
-    "folderId": "njGANuCzIncWIMzU"
+    "enabled": true
 }

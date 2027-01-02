@@ -1,113 +1,92 @@
 {
     "triggerId": "trGkfio6z2xs6hAh",
-    "name": "Capture spell casting",
-    "enabled": true,
+    "name": "Capture spell casting (🔸Nag Predefined)",
     "capturePhrases": [
         {
             "ignoreCase": false,
             "useRegEx": true,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phrase": "^You begin casting (.*)\\.$",
-            "phraseId": "v7GDFrDCcFwhTAOP"
+            "phraseId": "PhraseCasting000",
+            "phrase": "^You begin casting (.*)\\.$"
         },
         {
             "ignoreCase": false,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phraseId": "1nl8HaPwOjAFOoFO",
             "useRegEx": true,
+            "phraseId": "PhraseActivate00",
             "phrase": "^You activate (.*)\\.$"
         },
         {
             "ignoreCase": false,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phraseId": "7iax6y76baIan4jq",
             "useRegEx": true,
+            "phraseId": "PhraseSinging000",
             "phrase": "^You begin singing (.*)\\.$"
         },
         {
             "ignoreCase": true,
             "useRegEx": true,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phraseId": "SmZAE0oEzuhq1cqh",
+            "phraseId": "PhraseInterrupte",
             "phrase": "^Your ${SpellBeingCast} spell is interrupted\\."
         },
         {
             "ignoreCase": true,
             "useRegEx": true,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phraseId": "iNy1LoUUFcXnaHws",
+            "phraseId": "PhraseResisted00",
             "phrase": "^(.*) resisted your ${SpellBeingCast}"
         },
         {
             "ignoreCase": true,
             "useRegEx": true,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phraseId": "CC31CtgDiqwi8xV4",
+            "phraseId": "PhraseNoTakeHold",
             "phrase": "^Your ${SpellBeingCast} spell did not take hold\\."
         },
         {
             "ignoreCase": true,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phraseId": "9ccr5pJj08H9rEi7",
-            "phrase": "^Your ${SpellBeingCast} spell fizzles!$",
-            "useRegEx": true
+            "useRegEx": true,
+            "phraseId": "PhraseFizzles000",
+            "phrase": "^Your ${SpellBeingCast} spell fizzles!$"
         },
         {
             "ignoreCase": true,
-            "requirePreviousPhrase": false,
-            "duration": null,
-            "phraseId": "z4i5GLKVp79M5FAV",
-            "phrase": "^${Character}'s ${SpellBeingCast} spell has been reflected",
-            "useRegEx": true
+            "useRegEx": true,
+            "phraseId": "PhraseReflected0",
+            "phrase": "^${Character}'s ${SpellBeingCast} spell has been reflected"
         }
     ],
-    "comments": "This trigger will capture the spell casting of the caster and store the spell being cast into a variable for use with other triggers.",
     "actions": [
         {
             "actionType": 5,
             "variableName": "SpellBeingCast",
             "actionId": "xygXKRSFpi3vYQ4D",
-            "phraseId": "v7GDFrDCcFwhTAOP",
             "phrases": [
-                "v7GDFrDCcFwhTAOP",
-                "1nl8HaPwOjAFOoFO",
-                "7iax6y76baIan4jq"
+                "PhraseCasting000",
+                "PhraseActivate00",
+                "PhraseSinging000"
             ],
             "restartBehavior": 0,
             "onlyExecuteInDev": false,
             "onlyStoreUsedValues": true,
-            "variableStorageType": "localVariable"
+            "variableStorageType": "localVariable",
+            "alwaysReplaceValue": true
         },
         {
             "actionType": 7,
-            "phraseId": "SmZAE0oEzuhq1cqh",
-            "overlayId": "gx4ySJU9Cj35xR1n",
-            "duration": 15,
-            "displayText": "Spell ${SpellBeingCast} was interrupted.",
             "actionId": "2779yyKWjlmJvIhn",
             "phrases": [
-                "SmZAE0oEzuhq1cqh",
-                "iNy1LoUUFcXnaHws",
-                "CC31CtgDiqwi8xV4",
-                "9ccr5pJj08H9rEi7",
-                "z4i5GLKVp79M5FAV"
+                "PhraseInterrupte",
+                "PhraseResisted00",
+                "PhraseNoTakeHold",
+                "PhraseFizzles000",
+                "PhraseReflected0"
             ],
             "variableName": "SpellBeingCast",
-            "restartBehavior": 0,
             "onlyExecuteInDev": false,
             "variableStorageType": "localVariable"
         }
     ],
+    "comments": "This trigger will capture the spell casting of the caster and store the spell being cast into a variable for use with other triggers.",
     "captureMethod": "Any match",
     "conditions": [],
     "classLevels": [],
     "predefined": true,
-    "onlyExecuteInDev": false
+    "onlyExecuteInDev": false,
+    "enabled": true
 }
