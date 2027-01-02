@@ -1,6 +1,6 @@
 {
     "triggerId": "hzOXzyXsZANWGcJq",
-    "name": "Display Variable SpellBeingCast",
+    "name": "Display Variable SpellBeingCast (🔸Nag Predefined)",
     "capturePhrases": [
         {
             "useRegEx": true,
